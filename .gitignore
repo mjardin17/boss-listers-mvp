@@ -32,3 +32,4 @@ __pycache__/
 .stock-intake-key.txt
 *-key.txt
 demo/
+data/whatnot-sync-state.json

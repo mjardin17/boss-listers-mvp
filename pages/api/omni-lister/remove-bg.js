@@ -98,10 +98,29 @@ export default async function handler(req, res) {
         });
       }
     } catch {
-      // Sidecar not listening, fall through to CLI execution
+      // Sidecar not listening, fall through to Pinokio then CLI
     }
 
-    // 2. Fallback: run CLI wrapper directly
+    // 2. Optional Pinokio local background-removal API (if an installed app is live)
+    try {
+      const { tryPinokioRemoveBg } = require("../../../lib/localAi");
+      const pinokio = await tryPinokioRemoveBg({
+        imageBase64,
+        inputPath: resolvedInputPath,
+        outputPath,
+      });
+      if (pinokio && pinokio.ok) {
+        return res.status(200).json({
+          ok: true,
+          provider: "pinokio",
+          url: `/cutouts/${filename}`,
+        });
+      }
+    } catch {
+      // No usable Pinokio rembg API, fall through to CLI
+    }
+
+    // 3. Fallback: run CLI wrapper directly
     if (imageBase64) {
       tempInput = path.join(cutoutsDir, `temp-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.jpg`);
       fs.writeFileSync(tempInput, Buffer.from(imageBase64, "base64"));
