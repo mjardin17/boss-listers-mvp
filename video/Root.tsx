@@ -15,6 +15,10 @@ import {
 } from "./CardShowcaseComposition";
 
 import {
+  CARD_SHOWCASE_FORMAT
+} from "../lib/video-studio/cardShowcase";
+
+import {
   PLATFORM_PRESETS
 } from "../lib/video-studio/presets";
 
@@ -217,19 +221,19 @@ export const RemotionRoot:
           }
 
           durationInFrames={
-            360
+            CARD_SHOWCASE_FORMAT.durationInFrames
           }
 
           fps={
-            30
+            CARD_SHOWCASE_FORMAT.fps
           }
 
           width={
-            1080
+            CARD_SHOWCASE_FORMAT.width
           }
 
           height={
-            1920
+            CARD_SHOWCASE_FORMAT.height
           }
 
           defaultProps={{

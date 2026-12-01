@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import CommercialPresenterLibrary from "./CommercialPresenterLibrary";
+import BackgroundRemovalTool from "./BackgroundRemovalTool";
 
 export default function CommercialStudio({
   product = {},
@@ -18,6 +19,7 @@ export default function CommercialStudio({
   const [isRecording, setIsRecording] = useState(false);
   const [recordProgress, setRecordProgress] = useState(0);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState(null);
+  const [commercialCutout, setCommercialCutout] = useState(null);
 
   const canvasRef = useRef(null);
   const playTimerRef = useRef(null);
@@ -37,10 +39,12 @@ export default function CommercialStudio({
         body: JSON.stringify({
           name: product.title || product.name,
           description: product.description || product.materials || "",
-          price: product.price || 0,
+          price: Number.isFinite(Number(product.price)) && Number(product.price) > 0
+            ? Number(product.price)
+            : null,
           sku: product.sku || "SKU-ITEM",
           image_url: product.image_url || null,
-          cutout_url: cutoutUrl || product.cutout_url || null,
+          cutout_url: commercialCutout?.cutoutDataUrl || cutoutUrl || product.cutout_url || null,
           reviews: product.reviews || {},
           variantIndex: activeVariant,
           aspect: aspectRatio,
@@ -55,11 +59,11 @@ export default function CommercialStudio({
         .catch((err) => console.error("Error generating ad copy:", err))
         .finally(() => setLoading(false));
     }
-  }, [product, activeVariant, aspectRatio, mission, cutoutUrl]);
+  }, [product, activeVariant, aspectRatio, mission, cutoutUrl, commercialCutout]);
 
   // Load product cutout / main image
   useEffect(() => {
-    const src = cutoutUrl || product.image_url || "/cutouts/wc-shorts-cutout.png";
+    const src = commercialCutout?.cutoutDataUrl || cutoutUrl || product.image_url || "/cutouts/wc-shorts-cutout.png";
     if (src) {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -68,7 +72,7 @@ export default function CommercialStudio({
         productImgRef.current = img;
       };
     }
-  }, [cutoutUrl, product.image_url]);
+  }, [cutoutUrl, product.image_url, commercialCutout]);
 
   // Preload background images
   useEffect(() => {
@@ -234,18 +238,20 @@ export default function CommercialStudio({
         ctx.font = "bold 14px sans-serif";
         ctx.fillText(currentScene?.overlay_text || "Premium Quality & Authentic", width / 2, height * 0.165);
       } else if (activeSceneIndex === 3) {
-        // Scene 4: Price & Urgency Flash
+        // Only render a price when it exists on the saved product record.
+        const storedPrice = Number(product.price);
+        const hasStoredPrice = product.price !== null && product.price !== undefined && Number.isFinite(storedPrice) && storedPrice > 0;
         ctx.fillStyle = "rgba(255, 153, 0, 0.95)";
         ctx.fillRect(width * 0.18, height * 0.10, width * 0.64, 46);
-
         ctx.fillStyle = "#000000";
         ctx.font = "900 20px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(`ONLY ${currentScene?.price_text || `$${product.price}`}`, width / 2, height * 0.14);
-
-        ctx.fillStyle = "#ff4444";
-        ctx.font = "bold 12px sans-serif";
-        ctx.fillText("⚡ LIMITED STOCK REMAINING", width / 2, height * 0.18);
+        ctx.fillText(hasStoredPrice ? `$${storedPrice.toFixed(2)}` : "PRODUCT SHOWCASE", width / 2, height * 0.14);
+        if (hasStoredPrice) {
+          ctx.fillStyle = "#ff4444";
+          ctx.font = "bold 12px sans-serif";
+          ctx.fillText("PRICE FROM SAVED PRODUCT", width / 2, height * 0.18);
+        }
       } else if (activeSceneIndex === 4) {
         // Scene 5: Finale & Social Proof
         ctx.fillStyle = "#ffdd00";
@@ -371,6 +377,12 @@ export default function CommercialStudio({
       </div>
 
       <CommercialPresenterLibrary />
+      <BackgroundRemovalTool
+        imageUrl={cutoutUrl || product.image_url || "/cutouts/wc-shorts-cutout.png"}
+        onApply={setCommercialCutout}
+        onUndo={() => setCommercialCutout(null)}
+        compact
+      />
 
       {loading && (
         <div style={styles.loadingBox}>

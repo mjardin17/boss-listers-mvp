@@ -77,9 +77,9 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
     name: "Card Showcase Reel",
     projectType: "CARD_SHOWCASE",
     description:
-      "Daily vault-card reel with logo open, gold frame, verified facts poster, and dark loop.",
+      "12-second 9:16 vault-card poster reel with a dark brand open, gold CTA, framed real card photo, stored facts, and handle close.",
     defaultSceneSeconds: 12,
-    defaultCta: "From the Vault"
+    defaultCta: "FOLLOW FOR DAILY FINDS"
   }
 ];
 
