@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/router";
 import { requireSession, authedFetch, clearSession } from "../lib/clientAuth";
 import { safeRandomUUID } from "../lib/safeUuid";
 
@@ -197,6 +198,7 @@ export default function Capture() {
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
+  const router = useRouter();
   const [result, setResult] = useState(null);
   const [priceSignals, setPriceSignals] = useState(null);
   useEffect(() => {
@@ -501,49 +503,25 @@ export default function Capture() {
         return;
       }
 
-      const payload = {
-        product: {
-          sku: result.inventorySku,
-          title: ebayListing.title,
-          description: ebayListing.description,
-          price: listingPrice,
-          quantity: 1,
-          condition: mapConditionToEbay(result.analysis?.condition),
-          category_id: categoryData.best.categoryId,
-          image_urls: imageUrls,
-        },
-        policies: {
-          fulfillment_policy_id: policiesData.fulfillmentPolicies[0].id,
-          payment_policy_id: policiesData.paymentPolicies[0].id,
-          return_policy_id: policiesData.returnPolicies[0].id,
-          merchant_location_key: policiesData.merchantLocations[0].key,
-        },
-        dryRun: false,
-        confirm: "PUBLISH_LIVE", // the seller pressing Publish is the explicit confirmation
+      // Everything is filled in — open the listing page already loaded with it
+      // (photos, name, set, number, condition, price) so the seller checks it and
+      // presses OK there. Nothing is posted from this screen.
+      const prefill = {
+        sku: result.inventorySku || null,
+        title: ebayListing.title,
+        description: ebayListing.description,
+        price: listingPrice,
+        quantity: 1,
+        condition: mapConditionToEbay(result.analysis?.condition),
+        ebay_category_id: categoryData.best.categoryId,
+        category: categoryData.best.categoryId,
+        image_urls: imageUrls,
       };
-
-      const res = await authedFetch("/api/channels/ebay/create-listing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok || !data.ok) {
-        setError(data.error || "Failed to publish listing");
-        setPublishing(false);
-        return;
-      }
-
-      // Only claim success when eBay actually returned a live listing.
-      if (data.published !== true) {
-        setError(`eBay created the offer but did not publish it${data.note ? ": " + data.note : "."}`);
-        setPublishing(false);
-        return;
-      }
-      alert(`✓ Published to eBay! Listing ID: ${data.listingId}`);
-      startOver();
+      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(prefill))))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      router.push(`/channels/create-listing?prefill=${encoded}`);
     } catch (err) {
       setError(err.message || "Publish failed");
     } finally {
@@ -767,7 +745,7 @@ export default function Capture() {
               disabled={publishing || !listingCards.length}
               onClick={handlePublish}
             >
-              {publishing ? "Publishing..." : "Publish to eBay →"}
+              {publishing ? "Opening the listing page…" : "List this item →"}
             </button>
             <button type="button" className="btn-secondary" onClick={startOver}>
               Add another

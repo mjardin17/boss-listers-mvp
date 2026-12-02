@@ -548,7 +548,9 @@ export default function CardScan() {
                   {savedProduct.sku && (
                     <>
                       {" · "}
-                      <Link href={`/post?sku=${encodeURIComponent(savedProduct.sku)}`}>Post this item</Link>
+                      <Link href={`/channels/create-listing?sku=${encodeURIComponent(savedProduct.sku)}`}>
+                        List this card
+                      </Link>
                     </>
                   )}
                 </p>
@@ -569,6 +571,14 @@ export default function CardScan() {
               {vaultSavedCard && (
                 <p style={{ color: "var(--accent-strong, #34d399)", fontSize: "0.8rem", marginTop: "0.75rem" }}>
                   Card saved privately. <Link href="/card-vault">Open Card Vault</Link>
+                  {vaultSavedCard.id && (
+                    <>
+                      {" · "}
+                      <Link href={`/channels/create-listing?sku=${encodeURIComponent(`VAULT-${vaultSavedCard.id}`)}`}>
+                        List this card
+                      </Link>
+                    </>
+                  )}
                 </p>
               )}
             </div>
