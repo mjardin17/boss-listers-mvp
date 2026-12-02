@@ -4,8 +4,9 @@
 // The order is the rule the owner asked for:
 //   1. Gemini      — free tier, best quality per dollar, tried first
 //   2. Local       — Ollama on the owner's own Windows machine, free forever
-//   3. OpenAI      — paid, only as a backup
-//   4. Anthropic   — paid, only as a backup
+//   3. DeepSeek    — paid but very cheap, first paid backup
+//   4. OpenAI      — paid, only as a backup
+//   5. Anthropic   — paid, only as a backup
 //
 // Every key is read from the server environment at call time. A key is never
 // written into a file, returned to the browser, or printed in a log line.
@@ -13,13 +14,14 @@
 import { z } from "zod";
 import { AiReplySchema, type AiReply } from "./types";
 
-export type AiProviderId = "gemini" | "local" | "openai" | "anthropic";
+export type AiProviderId = "gemini" | "local" | "deepseek" | "openai" | "anthropic";
 
-export const PROVIDER_ORDER: AiProviderId[] = ["gemini", "local", "openai", "anthropic"];
+export const PROVIDER_ORDER: AiProviderId[] = ["gemini", "local", "deepseek", "openai", "anthropic"];
 
 export const PROVIDER_LABELS: Record<AiProviderId, string> = {
   gemini: "Gemini",
   local: "Local model",
+  deepseek: "DeepSeek",
   openai: "OpenAI",
   anthropic: "Anthropic",
 };
@@ -176,6 +178,38 @@ async function callLocal(request: AiRequest, options: ProviderOptions): Promise<
   return { provider: "local", model, text };
 }
 
+async function callDeepSeek(request: AiRequest, options: ProviderOptions): Promise<AiResult> {
+  const env = envOf(options);
+  const apiKey = trimmed(env.DEEPSEEK_API_KEY);
+  if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not set.");
+  const model = trimmed(env.ASSISTANT_DEEPSEEK_MODEL) || "deepseek-chat";
+  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const messages: { role: string; content: string }[] = [];
+  if (request.system) messages.push({ role: "system", content: request.system });
+  messages.push({ role: "user", content: `${request.prompt}
+
+Answer in JSON.` });
+  const res = await fetchImpl("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: request.temperature ?? 0.4,
+      max_tokens: request.maxTokens ?? 1024,
+      response_format: { type: "json_object" },
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`DeepSeek failed (${res.status}): ${String(detail).slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const text = json?.choices?.[0]?.message?.content || "";
+  if (!text.trim()) throw new Error("DeepSeek sent back an empty answer.");
+  return { provider: "deepseek", model, text };
+}
+
 async function callOpenAi(request: AiRequest, options: ProviderOptions): Promise<AiResult> {
   const env = envOf(options);
   const apiKey = trimmed(env.OPENAI_API_KEY);
@@ -250,6 +284,7 @@ export async function generateText(request: AiRequest, options: ProviderOptions 
       let result: AiResult;
       if (provider === "gemini") result = await callGemini(request, options);
       else if (provider === "local") result = await callLocal(request, options);
+      else if (provider === "deepseek") result = await callDeepSeek(request, options);
       else if (provider === "openai") result = await callOpenAi(request, options);
       else result = await callAnthropic(request, options);
       return skipped.length ? { ...result, skipped } : result;
@@ -278,6 +313,7 @@ export async function generateReply(
       let result: AiResult;
       if (provider === "gemini") result = await callGemini(request, options);
       else if (provider === "local") result = await callLocal(request, options);
+      else if (provider === "deepseek") result = await callDeepSeek(request, options);
       else if (provider === "openai") result = await callOpenAi(request, options);
       else result = await callAnthropic(request, options);
       const parsed = extractJson(result.text);
@@ -301,7 +337,9 @@ export function providerStatus(options: ProviderOptions = {}) {
     const ready =
       provider === "gemini"
         ? Boolean(trimmed(env.GEMINI_API_KEY))
-        : provider === "openai"
+        : provider === "deepseek"
+          ? Boolean(trimmed(env.DEEPSEEK_API_KEY))
+          : provider === "openai"
           ? Boolean(trimmed(env.OPENAI_API_KEY))
           : provider === "anthropic"
             ? Boolean(trimmed(env.ANTHROPIC_API_KEY))
