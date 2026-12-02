@@ -7,6 +7,10 @@
 
 import { sendEbayMessage } from "./sources/ebay";
 import { readMailSettings } from "./sources/email";
+import { sendMetaMessage, readMetaSettings } from "./sources/meta";
+import { sendTikTokShopMessage, tiktokShopSettings } from "./sources/tiktokShop";
+import { bonanzaSettings, sendBonanzaMessage } from "./sources/bonanza";
+import { STORE_BY_ID } from "./stores/registry";
 import type { ReplyDraft } from "./types";
 
 export type SendResult = {
@@ -93,8 +97,80 @@ export async function sendEmailReply(
 }
 
 /**
- * Sends a reply the way that source needs it. Whatnot is not included: its
- * Seller API has no buyer-message endpoint, so there is nowhere to send to.
+ * Sends a reply to the Facebook Page or to Instagram, through the Graph API.
+ */
+export async function sendMetaReply(
+  draft: ReplyDraft,
+  body: string,
+  options: { env?: Record<string, string | undefined>; fetchImpl?: (url: string, init?: Record<string, any>) => Promise<any> } = {},
+): Promise<SendResult> {
+  const env = options.env || process.env;
+  const settings = readMetaSettings(env);
+  const platform = draft.source === "instagram" ? "instagram" : "messenger";
+  const recipient = trimmed(draft.recipientId);
+  if (!recipient) {
+    return {
+      ok: false,
+      detail: "The buyer id for this chat is not known, so it was not sent.",
+      messageId: null,
+    };
+  }
+  const result = await sendMetaMessage({
+    platform,
+    settings,
+    recipientId: recipient,
+    body,
+    fetchImpl: options.fetchImpl,
+  });
+  return { ok: result.ok, detail: result.detail, messageId: null };
+}
+
+/**
+ * Sends a reply to a TikTok Shop conversation, through the Customer Service
+ * API.
+ */
+export async function sendTikTokReply(
+  draft: ReplyDraft,
+  body: string,
+  options: { env?: Record<string, string | undefined>; fetchImpl?: (url: string, init?: Record<string, any>) => Promise<any> } = {},
+): Promise<SendResult> {
+  const env = options.env || process.env;
+  const settings = tiktokShopSettings(env);
+  const result = await sendTikTokShopMessage({
+    settings,
+    conversationId: trimmed(draft.conversationId),
+    body,
+    fetchImpl: options.fetchImpl,
+  });
+  return { ok: result.ok, detail: result.detail, messageId: null };
+}
+
+/**
+ * Sends a reply to a Bonanza buyer, through the Bonapitit createMessage
+ * call.
+ */
+export async function sendBonanzaReply(
+  draft: ReplyDraft,
+  body: string,
+  options: { env?: Record<string, string | undefined>; fetchImpl?: (url: string, init?: Record<string, any>) => Promise<any> } = {},
+): Promise<SendResult> {
+  const env = options.env || process.env;
+  const settings = bonanzaSettings(env);
+  const result = await sendBonanzaMessage({
+    settings,
+    conversationId: trimmed(draft.conversationId),
+    body,
+    fetchImpl: options.fetchImpl,
+  });
+  return { ok: result.ok, detail: result.detail, messageId: null };
+}
+
+/**
+ * Sends a reply the way that store needs it.
+ *
+ * Only four stores can send a reply through an official API: eBay, the
+ * Facebook Page, Instagram and TikTok Shop. Every other store has no
+ * message API, so the page shows "Copy reply" and "Open on site" instead.
  */
 export async function sendReply(
   draft: ReplyDraft,
@@ -115,12 +191,22 @@ export async function sendReply(
       env: options.env,
     });
   }
+  if (draft.source === "facebook_page" || draft.source === "instagram") {
+    return sendMetaReply(draft, body, { env: options.env, fetchImpl: options.fetchImpl });
+  }
+  if (draft.source === "tiktok_shop") {
+    return sendTikTokReply(draft, body, { env: options.env, fetchImpl: options.fetchImpl });
+  }
+  if (draft.source === "bonanza") {
+    return sendBonanzaReply(draft, body, { env: options.env, fetchImpl: options.fetchImpl });
+  }
   if (draft.source === "email") {
     return sendEmailReply(draft, body, { env: options.env });
   }
+  const label = STORE_BY_ID[draft.source]?.label || draft.source;
   return {
     ok: false,
-    detail: "Whatnot has no buyer-message API, so a reply cannot be sent from here. Copy the text and send it in Whatnot.",
+    detail: `${label} has no buyer-message API, so a reply cannot be sent from here. Copy the text and send it on ${label}.`,
     messageId: null,
   };
 }

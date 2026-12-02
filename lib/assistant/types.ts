@@ -11,8 +11,30 @@
 
 import { z } from "zod";
 
+/* ------------------------------------------------------------------ stores */
+
+/** Every store the owner sells on. */
+export const StoreIdSchema = z.enum([
+  "ebay",
+  "whatnot",
+  "etsy",
+  "mercari",
+  "poshmark",
+  "depop",
+  "facebook_marketplace",
+  "facebook_page",
+  "instagram",
+  "tiktok_shop",
+  "bonanza",
+  "amazon",
+  "shopify",
+  "storefront",
+  "email",
+]);
+export type StoreId = z.infer<typeof StoreIdSchema>;
+
 /** Where a piece of real information came from. */
-export const AssistantSourceSchema = z.enum(["ebay", "whatnot", "email"]);
+export const AssistantSourceSchema = StoreIdSchema;
 export type AssistantSource = z.infer<typeof AssistantSourceSchema>;
 
 /** What a source can do for the assistant. */
@@ -46,9 +68,18 @@ export const SourceConnectionSchema = z.object({
 });
 export type SourceConnection = z.infer<typeof SourceConnectionSchema>;
 
-/** A real message from a real buyer. Never invented. */
+/* ----------------------------------------------------------------- message */
+
+/**
+ * One real message about a sale, from any store.
+ *
+ * The same shape is used whether the message came from a store's API or
+ * from the notification email the store sent — so the inbox does not have to
+ * care where it came from.
+ */
 export const BuyerMessageSchema = z.object({
   id: z.string(),
+  /** The store this message belongs to. */
   source: AssistantSourceSchema,
   /** The thread it belongs to, so a reply goes back to the right place. */
   conversationId: z.string().nullable(),
@@ -58,11 +89,27 @@ export const BuyerMessageSchema = z.object({
   to: z.string(),
   receivedAt: z.string(),
   unread: z.boolean(),
-  orderId: z.string().nullable(),
-  itemTitle: z.string().nullable(),
-  itemUrl: z.string().nullable(),
+  /** in = the buyer wrote it, out = we wrote it. */
+  direction: z.enum(["in", "out"]).default("in"),
+  orderId: z.string().nullable().default(null),
+  itemTitle: z.string().nullable().default(null),
+  itemUrl: z.string().nullable().default(null),
+  /** The buyer's name, when the store or the email gives one. */
+  buyer: z.string().nullable().default(null),
+  /** The listing this is about, when it is known. */
+  listingId: z.string().nullable().default(null),
+  /** Where to open this chat on the store's own site. */
+  openUrl: z.string().nullable().default(null),
+  /** What the conversation is about, when it is known. */
+  kind: z.enum(["question", "offer", "counter_offer", "promise", "return", "problem", "order", "other"]).nullable().default(null),
+  /** How this message reached us: a store's API, or the store's email. */
+  via: z.enum(["api", "email"]).default("api"),
+  /** The links found in the email, so the chat on the site can be opened. */
+  links: z.array(z.string()).default([]),
 });
 export type BuyerMessage = z.infer<typeof BuyerMessageSchema>;
+
+/* ------------------------------------------------------------------ orders */
 
 /** A real order from a real marketplace. */
 export const OrderRecordSchema = z.object({
@@ -101,6 +148,10 @@ export const ReplyDraftSchema = z.object({
   messageId: z.string(),
   source: AssistantSourceSchema,
   conversationId: z.string().nullable(),
+  /** The buyer to reply to, when the store needs one. */
+  buyer: z.string().nullable().default(null),
+  /** The buyer id the store's API needs, when it has one. */
+  recipientId: z.string().nullable().default(null),
   to: z.string(),
   subject: z.string(),
   body: z.string(),
@@ -169,6 +220,125 @@ export const AiReplySchema = z.object({
 });
 export type AiReply = z.infer<typeof AiReplySchema>;
 
+/* ------------------------------------------------------------------ stores */
+
+/** Where a store's buyer messages come from. */
+export const MessageSourceModeSchema = z.enum(["api", "email", "none"]);
+export type MessageSourceMode = z.infer<typeof MessageSourceModeSchema>;
+
+/** How a reply gets back to the buyer. */
+export const SendModeSchema = z.enum(["api", "manual"]);
+export type SendMode = z.infer<typeof SendModeSchema>;
+
+/** The panel state for one store. */
+export const StoreStateSchema = z.enum(["connected", "email_only", "not_connected", "error"]);
+export type StoreState = z.infer<typeof StoreStateSchema>;
+
+export const StoreStatusSchema = z.object({
+  id: StoreIdSchema,
+  label: z.string(),
+  state: StoreStateSchema,
+  /** The official API the assistant uses, when there is one. */
+  apiName: z.string().nullable(),
+  /** Where buyer messages come from. */
+  messageSource: MessageSourceModeSchema,
+  /** How a reply can be sent. */
+  sendMode: SendModeSchema,
+  /** Plain words for the owner: why it is like this. */
+  detail: z.string(),
+  /** What the owner must do to connect it. Empty when nothing is needed. */
+  connectSteps: z.array(z.string()),
+  /** Where the owner opens the chat on the site by hand. */
+  inboxUrl: z.string().nullable(),
+  /** How many buyer messages are waiting, per store. */
+  unanswered: z.number().int().nonnegative(),
+  checkedAt: z.string(),
+});
+export type StoreStatus = z.infer<typeof StoreStatusSchema>;
+
+/* ------------------------------------------------------------------- inbox */
+
+/** Where a conversation sits in the owner's work. */
+export const ConversationStatusSchema = z.enum([
+  "new",
+  "needs_reply",
+  "waiting_on_buyer",
+  "done",
+]);
+export type ConversationStatus = z.infer<typeof ConversationStatusSchema>;
+
+/** What the conversation is about. */
+export const ConversationKindSchema = z.enum([
+  "question",
+  "offer",
+  "counter_offer",
+  "promise",
+  "return",
+  "problem",
+  "order",
+  "other",
+]);
+export type ConversationKind = z.infer<typeof ConversationKindSchema>;
+
+export const ConversationSchema = z.object({
+  id: z.string(),
+  store: StoreIdSchema,
+  buyer: z.string(),
+  /** The same buyer across every store. */
+  buyerKey: z.string(),
+  subject: z.string(),
+  itemTitle: z.string().nullable(),
+  itemSku: z.string().nullable(),
+  listingId: z.string().nullable(),
+  /** A link to open this chat on the store's own site. */
+  openUrl: z.string().nullable(),
+  status: ConversationStatusSchema,
+  kind: ConversationKindSchema,
+  /** How the message reached us: a store API, or the store's email. */
+  via: z.enum(["api", "email"]),
+  unread: z.boolean(),
+  messageCount: z.number().int().nonnegative(),
+  lastMessageAt: z.string(),
+  lastInboundAt: z.string().nullable(),
+  lastOutboundAt: z.string().nullable(),
+  /** How long the buyer has been waiting for a reply. */
+  waitingHours: z.number().nonnegative(),
+  /** True when the buyer has waited longer than the owner's limit. */
+  overdue: z.boolean(),
+  /** True when the store has no way to send a reply by API. */
+  manualReplyOnly: z.boolean(),
+  /** The messages in this conversation, oldest first. */
+  messages: z.array(BuyerMessageSchema),
+});
+export type Conversation = z.infer<typeof ConversationSchema>;
+
+/** A buyer seen on more than one store. */
+export const BuyerHistorySchema = z.object({
+  buyerKey: z.string(),
+  buyer: z.string(),
+  stores: z.array(StoreIdSchema),
+  conversations: z.array(ConversationSchema),
+  messageCount: z.number().int().nonnegative(),
+});
+export type BuyerHistory = z.infer<typeof BuyerHistorySchema>;
+
+/** The whole inbox in one object. */
+export const UnifiedInboxSchema = z.object({
+  conversations: z.array(ConversationSchema),
+  buyers: z.array(BuyerHistorySchema),
+  stores: z.array(StoreStatusSchema),
+  /** How many buyer messages are waiting, per store. */
+  unansweredByStore: z.record(z.string(), z.number()),
+  /** Conversations that have waited too long. */
+  overdue: z.array(ConversationSchema),
+  /** The waiting limit in hours. */
+  waitHours: z.number(),
+  generatedAt: z.string(),
+});
+export type UnifiedInbox = z.infer<typeof UnifiedInboxSchema>;
+
+/* ------------------------------------------------------------ morning list */
+
 /** The morning list the owner sees each day. */
 export const MorningListSchema = z.object({
   date: z.string(),
@@ -178,6 +348,8 @@ export const MorningListSchema = z.object({
   lowStock: z.array(LowStockItemSchema),
   promisesDue: z.array(PromiseRecordSchema),
   connections: z.array(SourceConnectionSchema),
+  /** How many buyer messages are waiting, per store. */
+  unansweredByStore: z.record(z.string(), z.number()).default({}),
   generatedAt: z.string(),
 });
 export type MorningList = z.infer<typeof MorningListSchema>;

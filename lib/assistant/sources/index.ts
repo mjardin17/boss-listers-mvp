@@ -19,6 +19,7 @@ import {
 } from "./ebay";
 import { WHATNOT_NO_MESSAGES, fetchWhatnotOrders, whatnotConfigured, whatnotConnection } from "./whatnot";
 import { emailConnection, fetchMailMessages, readMailSettings } from "./email";
+import { attributeEmail } from "../stores/emailIntake";
 import type { BuyerMessage, LowStockItem, OrderRecord, SourceConnection } from "../types";
 
 export type SourceBundle = {
@@ -176,9 +177,33 @@ export async function readEmail(options: ReadOptions = {}): Promise<{
   if (result.error) {
     return { connection: emailConnection("error", plain(result.error)), messages: [] };
   }
+  // Each email is filed under the store it came from, so the morning list
+  // names the store rather than only saying "email".
+  const messages = result.messages.map((message) => {
+    const filed = attributeEmail({
+      id: message.id,
+      from: message.from,
+      subject: message.subject,
+      body: message.body,
+      links: message.links || [],
+      receivedAt: message.receivedAt,
+      unread: message.unread,
+    });
+    return {
+      ...message,
+      source: filed.store,
+      conversationId: filed.conversationId,
+      buyer: filed.buyer || null,
+      listingId: filed.listingId,
+      itemTitle: filed.itemTitle,
+      openUrl: filed.openUrl,
+      kind: filed.kind,
+      via: "email" as const,
+    };
+  });
   return {
     connection: emailConnection("connected", `Connected. ${result.messages.length} recent message(s) read.`),
-    messages: result.messages,
+    messages,
   };
 }
 

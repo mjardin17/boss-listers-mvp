@@ -227,6 +227,8 @@ export default function AssistantPage() {
               <h1 style={{ fontSize: 26, margin: "0 0 4px" }}>Jardins Assistant</h1>
               <p style={{ margin: 0, fontSize: 13, color: MUTED }}>
                 <Link href="/" style={{ color: MUTED }}>← back to the outpost</Link>
+                {" · "}
+                <Link href="/inbox" style={{ color: MUTED }}>one inbox for every store</Link>
               </p>
             </div>
             <button

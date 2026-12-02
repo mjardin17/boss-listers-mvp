@@ -1,15 +1,20 @@
 // pages/api/assistant/draft.ts
-// POST { messageId } → writes a reply to one buyer message and saves it as a
-// draft. Owner only.
+// POST { conversationId } or POST { messageId } → writes a reply in the
+// owner's own voice and saves it as a draft. Owner only.
 //
-// Nothing is sent. The draft sits on the screen until the owner approves it
-// and presses OK. The model only sees facts that came from a real account.
+// Nothing is sent. The draft sits on the screen until the owner approves the
+// exact words and presses OK. The model only sees facts that came from a real
+// account, and the reply is checked with Zod before it is shown.
 
 import type { NextApiRequest, NextApiResponse } from "next";
-import { fail, loadAssistantContext, ok, requireOwner } from "../../../lib/assistant/apiHelpers";
+import { fail, ok, requireOwner } from "../../../lib/assistant/apiHelpers";
 import { composeDraft } from "../../../lib/assistant/draftComposer";
 import { findUnknownNumbers } from "../../../lib/assistant/approval";
 import { makeId, loadDrafts, saveDraft, updateDraft } from "../../../lib/assistant/store";
+import { loadInboxContext } from "../../../lib/assistant/inboxContext";
+import { STORE_BY_ID } from "../../../lib/assistant/stores/registry";
+import { recipientForConversation } from "../../../lib/assistant/sources/recipients";
+import { loadVoiceProfile } from "../../../lib/assistant/store";
 import type { OrderRecord } from "../../../lib/assistant/types";
 
 function trimmed(value: unknown) {
@@ -37,29 +42,58 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await requireOwner(req, res);
   if (!session) return;
 
-  const messageId = trimmed((req.body || {}).messageId);
-  if (!messageId) return fail(res, 400, "Choose the message to reply to.");
+  const body = req.body || {};
+  const conversationId = trimmed(body.conversationId);
+  const messageId = trimmed(body.messageId);
+  if (!conversationId && !messageId) {
+    return fail(res, 400, "Choose the conversation to reply to.");
+  }
 
   try {
-    const context = await loadAssistantContext();
-    const message = context.sources.messages.find((row) => row.id === messageId);
-    if (!message) {
-      return fail(res, 404, "That message is not waiting any more. Refresh the list and try again.");
+    const context = await loadInboxContext();
+    const conversations = context.inbox.conversations;
+
+    const conversation = conversationId
+      ? conversations.find((row) => row.id === conversationId)
+      : conversations.find((row) => row.messages.some((message) => message.id === messageId));
+    if (!conversation) {
+      return fail(res, 404, "That conversation is not waiting any more. Refresh the list and try again.");
     }
 
-    const order = matchOrder(message, context.sources.orders);
+    // The newest message from the buyer is the one to answer.
+    const inbound = conversation.messages.filter((message) => message.direction !== "out");
+    const message = inbound[inbound.length - 1] || conversation.messages[conversation.messages.length - 1];
+    if (!message) {
+      return fail(res, 404, "There is nothing to reply to in that conversation.");
+    }
+
+    const order = matchOrder(message, []);
+    const voice = await loadVoiceProfile();
+    const recipient = recipientForConversation(conversation);
+    // A plain email goes back to the address it came from. A store's
+    // notification email cannot be replied to by mail, so those are sent by
+    // hand on the store's site.
+    const replyTo =
+      conversation.store === "email" ? trimmed(message.from) : conversation.buyer;
     const composed = await composeDraft({
       message,
       order,
-      voice: context.voice,
+      voice,
+      extraFacts: [
+        conversation.itemTitle ? `Item: ${conversation.itemTitle}` : "",
+        conversation.listingId ? `Listing id: ${conversation.listingId}` : "",
+        `Store: ${STORE_BY_ID[conversation.store]?.label || conversation.store}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
     });
 
     const now = new Date().toISOString();
 
-    // Only one live draft per message: an older draft for the same buyer
-    // message is put away so the list stays honest.
+    // Only one live draft per conversation: an older draft for the same
+    // conversation is put away so the list stays honest.
     for (const previous of await loadDrafts()) {
-      if (previous.messageId === message.id && previous.status === "draft") {
+      if (previous.conversationId === conversation.id && previous.status === "draft") {
         await updateDraft(previous.id, { status: "discarded" });
       }
     }
@@ -67,10 +101,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const draft = await saveDraft({
       id: makeId("draft"),
       messageId: message.id,
-      source: message.source,
-      conversationId: message.conversationId,
-      to: message.from,
-      subject: composed.reply.subject || message.subject,
+      source: conversation.store,
+      conversationId: conversation.id,
+      buyer: conversation.buyer,
+      recipientId: trimmed(body.recipientId) || recipient.id || null,
+      to: replyTo || conversation.buyer,
+      subject: composed.reply.subject || conversation.subject,
       body: composed.reply.body,
       provider: composed.provider,
       model: composed.model,
@@ -92,6 +128,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       facts: composed.facts,
       unknownNumbers: findUnknownNumbers(composed.reply.body, composed.facts),
       skipped: composed.skipped || [],
+      canSendByApi: recipient.canSend,
+      openUrl: conversation.openUrl,
+      recipient,
     });
   } catch (error: any) {
     const message = String(error?.message || error);

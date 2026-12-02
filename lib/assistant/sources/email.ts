@@ -128,6 +128,7 @@ export function normalizeMailMessage(input: {
   const body = trimmed(input.text) || htmlToText(input.html || "");
   if (!body) return null;
   const subject = trimmed(input.subject) || "(no subject)";
+  const links = extractMailLinks(input.html || input.text || "");
   return BuyerMessageSchema.parse({
     id: `email:${input.uid}`,
     source: "email",
@@ -138,10 +139,31 @@ export function normalizeMailMessage(input: {
     to: trimmed(input.to) || "",
     receivedAt: trimmed(input.date) || "",
     unread: input.seen === false,
+    direction: "in",
     orderId: null,
     itemTitle: null,
     itemUrl: null,
+    buyer: null,
+    listingId: null,
+    openUrl: links[0] || null,
+    kind: null,
+    via: "email",
+    links,
   });
+}
+
+/** Every http link found in an email, in the order they appear. */
+export function extractMailLinks(text: string): string[] {
+  const source = String(text || "");
+  const links: string[] = [];
+  const pattern = /https?:\/\/[^\s"'<>\)]+/gi;
+  let match = pattern.exec(source);
+  while (match) {
+    const link = match[0].replace(/[.,;:]+$/, "");
+    if (!links.includes(link)) links.push(link);
+    match = pattern.exec(source);
+  }
+  return links.slice(0, 25);
 }
 
 /**

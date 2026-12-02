@@ -105,19 +105,27 @@ export function normalizeEbayConversation(conversation: any): BuyerMessage | nul
   const body = trimmed(latest.messageBody) || trimmed(latest.messageText);
   const conversationId = trimmed(conversation.conversationId);
   if (!conversationId || !body) return null;
+  const referenceId = trimmed(conversation.referenceId) || null;
+  const sender = trimmed(latest.senderUsername) || trimmed(latest.senderUserName) || "buyer";
   return BuyerMessageSchema.parse({
     id: `ebay:${conversationId}`,
     source: "ebay",
     conversationId,
     subject: trimmed(conversation.conversationTitle) || trimmed(latest.subject) || "(no subject)",
     body,
-    from: trimmed(latest.senderUsername) || trimmed(latest.senderUserName) || "buyer",
+    from: sender,
     to: trimmed(latest.recipientUsername) || trimmed(latest.recipientUserName) || "",
     receivedAt: trimmed(latest.createdDate) || trimmed(conversation.createdDate) || "",
     unread: Number(conversation.unreadCount || 0) > 0,
-    orderId: trimmed(conversation.referenceId) || null,
+    direction: "in",
+    orderId: referenceId,
     itemTitle: null,
-    itemUrl: null,
+    itemUrl: referenceId ? `https://www.ebay.com/itm/${referenceId}` : null,
+    buyer: sender,
+    listingId: referenceId,
+    openUrl: `https://www.ebay.com/messages/`,
+    kind: null,
+    via: "api",
   });
 }
 
@@ -228,19 +236,26 @@ export async function fetchEbayConversation(
     .map((message: any) => {
       const body = trimmed(message?.messageBody) || trimmed(message?.messageText);
       if (!body) return null;
+      const sender = trimmed(message?.senderUsername) || trimmed(message?.senderUserName) || "buyer";
       return BuyerMessageSchema.parse({
         id: `ebay:${trimmed(message?.messageId) || conversationId}`,
         source: "ebay",
         conversationId,
         subject: trimmed(message?.subject) || "(no subject)",
         body,
-        from: trimmed(message?.senderUsername) || trimmed(message?.senderUserName) || "buyer",
+        from: sender,
         to: trimmed(message?.recipientUsername) || trimmed(message?.recipientUserName) || "",
         receivedAt: trimmed(message?.createdDate) || "",
         unread: message?.readStatus === false,
+        direction: "in",
         orderId: null,
         itemTitle: null,
         itemUrl: null,
+        buyer: sender,
+        listingId: null,
+        openUrl: `https://www.ebay.com/messages/`,
+        kind: null,
+        via: "api",
       });
     })
     .filter((message: BuyerMessage | null): message is BuyerMessage => Boolean(message));

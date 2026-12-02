@@ -28,6 +28,10 @@ export type MorningListInput = {
   soldWindowHours?: number;
   /** How far back "messages waiting" looks. One day by default. */
   waitingWindowHours?: number;
+  /** How many buyer messages are waiting, per store. */
+  unansweredByStore?: Record<string, number>;
+  /** The conversations that have waited too long. */
+  overdue?: { id: string; store: string; buyer: string; waitingHours: number }[];
 };
 
 function hoursAgo(now: Date, hours: number) {
@@ -73,6 +77,7 @@ export function buildMorningList(input: MorningListInput): MorningList {
     lowStock,
     promisesDue: promisesDue.map((reminder) => reminder.promise),
     connections: input.connections,
+    unansweredByStore: input.unansweredByStore || {},
     generatedAt: now.toISOString(),
   });
 }
@@ -87,4 +92,16 @@ export function summarizeMorningList(list: MorningList): string {
   ];
   if (list.promisesDue.length) parts.push(`${list.promisesDue.length} promise(s) due`);
   return parts.join(" · ");
+}
+
+/**
+ * The waiting count for each store, for the morning list. Only the stores
+ * with something waiting are listed, so the line stays short.
+ */
+export function unansweredByStoreLine(counts: Record<string, number>): string {
+  const entries = Object.entries(counts || {})
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (!entries.length) return "No buyer messages are waiting.";
+  return entries.map(([store, count]) => `${store}: ${count}`).join(" · ");
 }

@@ -8,6 +8,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { readAllSources } from "./sources";
 import { loadPromises, loadVoiceProfile } from "./store";
 import { buildMorningList } from "./morningList";
+import { loadInboxContext } from "./inboxContext";
 import type { MorningList, SourceConnection } from "./types";
 
 const { requireOwnerSession } = require("../requireSession");
@@ -34,13 +35,18 @@ export type AssistantContext = {
   sources: Awaited<ReturnType<typeof readAllSources>>;
   promises: Awaited<ReturnType<typeof loadPromises>>;
   voice: Awaited<ReturnType<typeof loadVoiceProfile>>;
+  /** The one inbox, across every store. */
+  inbox: Awaited<ReturnType<typeof loadInboxContext>>;
 };
 
 /** Reads every source and builds the morning list from what came back. */
 export async function loadAssistantContext(options: { env?: Record<string, string | undefined> } = {}): Promise<AssistantContext> {
-  const sources = await readAllSources({ env: options.env });
-  const promises = await loadPromises();
-  const voice = await loadVoiceProfile();
+  const [sources, inbox, promises, voice] = await Promise.all([
+    readAllSources({ env: options.env }),
+    loadInboxContext({ env: options.env }),
+    loadPromises(),
+    loadVoiceProfile(),
+  ]);
   const morningList = buildMorningList({
     orders: sources.orders,
     toShip: sources.toShip,
@@ -48,6 +54,7 @@ export async function loadAssistantContext(options: { env?: Record<string, strin
     lowStock: sources.lowStock,
     promises,
     connections: sources.connections,
+    unansweredByStore: inbox.inbox.unansweredByStore,
   });
-  return { connections: sources.connections, morningList, sources, promises, voice };
+  return { connections: sources.connections, morningList, sources, promises, voice, inbox };
 }

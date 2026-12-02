@@ -16,6 +16,8 @@ import { learnVoiceProfile } from "../../../lib/assistant/voiceProfile";
 import { extractPromises } from "../../../lib/assistant/promiseTracker";
 import { getEbayAccessToken } from "../../../lib/assistant/sources/ebay";
 import { sendReply } from "../../../lib/assistant/outbound";
+import { API_SEND_STORES } from "../../../lib/assistant/sources/recipients";
+import { STORE_BY_ID } from "../../../lib/assistant/stores/registry";
 
 function trimmed(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -119,6 +121,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (action === "send") {
       const check = checkSendAllowed(draft, text, confirmation);
       if (!check.ok) return fail(res, 409, check.reason);
+
+      // A store with no send API cannot be sent to from here. The page
+      // shows "Copy reply" and "Open on site" for those.
+      if (!API_SEND_STORES.includes(draft.source)) {
+        const label = STORE_BY_ID[draft.source]?.label || draft.source;
+        await addAudit({
+          action: "send-draft",
+          source: draft.source,
+          detail: `Not sent: ${label} has no buyer-message API.`,
+          ok: false,
+        });
+        return fail(
+          res,
+          409,
+          `${label} has no buyer-message API, so the reply cannot be sent from here. Copy the text and send it on ${label}.`,
+        );
+      }
 
       let ebayToken: string | undefined;
       if (draft.source === "ebay") {

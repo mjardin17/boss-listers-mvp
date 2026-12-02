@@ -32,7 +32,7 @@ export default function HomePage() {
     <main style={{ minHeight: "100vh", background, color: "#f1e9d6", padding: "28px 18px", fontFamily: "system-ui, sans-serif" }}>
       <div style={{ maxWidth: 1000, margin: "0 auto" }}>
         <h1 style={{ fontSize: 26, margin: "0 0 4px" }}>Joshua's Outpost</h1>
-        <p style={{ margin: "0 0 14px", fontSize: 13 }}><a href="https://jardinsoutpost.com" target="_blank" rel="noreferrer" style={{ color: "#8e9db3" }}>jardinsoutpost.com</a>{" · "}<Link href="/assistant" style={{ color: "#8e9db3" }}>Jardins Assistant</Link></p>
+        <p style={{ margin: "0 0 14px", fontSize: 13 }}><a href="https://jardinsoutpost.com" target="_blank" rel="noreferrer" style={{ color: "#8e9db3" }}>jardinsoutpost.com</a>{" · "}<Link href="/assistant" style={{ color: "#8e9db3" }}>Jardins Assistant</Link>{" · "}<Link href="/inbox" style={{ color: "#8e9db3" }}>Inbox</Link></p>
         <p style={{ color: "#8e9db3", margin: "0 0 22px", fontSize: 14 }}>
           {home ? `Updated ${home.updated}. ${home.projects.filter((p) => p.state === "waiting on you").length} things wait on you.` : "Loading…"}
         </p>
