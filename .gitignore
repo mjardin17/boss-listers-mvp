@@ -40,3 +40,4 @@ data/whatnot-sync-state.json
 .taste-skill/
 orchestra.db
 public/commercials/
+.next-check/
