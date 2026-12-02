@@ -33,7 +33,8 @@ function fakeWhatnot({ orders = [], items = {}, variants = {}, failOrders = fals
 
 function fakeEbay() {
   const calls = [];
-  return { calls, set: async (id, qty) => { calls.push(`set:${id}:${qty}`); }, end: async (id) => { calls.push(`end:${id}`); } };
+  // A group listing's choice passes its SKU as the third argument — the revise must carry it.
+  return { calls, set: async (id, qty, sku) => { calls.push(`set:${id}:${qty}${sku ? `:${sku}` : ""}`); }, end: async (id) => { calls.push(`end:${id}`); } };
 }
 
 const syncState = (extra = {}) => ({ items: { "ebay-111": { productId: "900", quantity: 0, createdAt: CREATED, ...extra } } });
@@ -55,7 +56,7 @@ test("Whatnot -> eBay: a Whatnot order lowers eBay by 1, and the count step then
   // The existing planner sees eBay one below its baseline and lowers the BossListers count by 1.
   const plan = planCounts({ products: [{ sku: "ebay-111", ebay_listing_id: "111", quantity: 3, last_ebay_quantity: 3, status: "active" }], ebay: ebayMap, shopify: new Map() });
   const steps = autoSteps(plan, { ebayWrites: false });
-  assert.deepStrictEqual(steps.apply, [{ sku: "ebay-111", ebayListingId: "111", from: 3, to: 2, needsEbayProof: false }]);
+  assert.deepStrictEqual(steps.apply, [{ sku: "ebay-111", ebayListingId: "111", from: 3, to: 2, needsEbayProof: false, baseline: 2 }]);
   assert.deepStrictEqual(steps.held, []);
 });
 
@@ -169,4 +170,124 @@ test("sync script: a Whatnot failure is logged and the run carries on", async ()
     assert.deepStrictEqual(out.lowered, []);
     assert.strictEqual(ebay.map.get("111"), 3);
   } finally { console.log = log; }
+});
+
+// ---- group listings: one eBay listing, several items, counted per item ----
+
+const groupWorld = () => ({
+  groupVariations: new Map([["999", new Map([["pick-a", 3], ["pick-b", 5]])]]),
+  groupModes: new Map([["pick-a", "choices"], ["pick-b", "choices"], ["lot-a", "lot"], ["lot-b", "lot"]]),
+  finder: listingIdFinder([
+    { sku: "pick-a", ebay_listing_id: "999" },
+    { sku: "pick-b", ebay_listing_id: "999" },
+    { sku: "lot-a", ebay_listing_id: "888" },
+    { sku: "lot-b", ebay_listing_id: "888" },
+  ]),
+});
+const groupOrder = (sku, qty = 1) => ({
+  orders: [order("o1")],
+  items: { o1: [{ ...line("l1", "o1", qty), product_external_id: sku }] },
+});
+
+test("Whatnot -> eBay: a group CHOICES sale revises only that choice and never ends the listing", async () => {
+  const { groupVariations, groupModes, finder } = groupWorld();
+  const ebay = fakeEbay();
+  const ordersState = freshOrders();
+  const whatnot = fakeWhatnot(groupOrder("pick-a"));
+  const ebayMap = new Map([["999", 8]]); // listing total = 3 + 5 choices
+  const out = await applyWhatnotOrders({
+    whatnot, syncState: { items: { "pick-a": { productId: "900", quantity: 3, createdAt: CREATED } } }, ordersState, ebayMap, listingIdFor: finder,
+    enabled: true, changeEbay: ebay, groupVariations, groupModes,
+  });
+  assert.deepStrictEqual(ebay.calls, ["set:999:2:pick-a"]); // 3 - 1, targeted by SKU
+  assert.strictEqual(groupVariations.get("999").get("pick-a"), 2);
+  assert.strictEqual(ebayMap.get("999"), 7); // the listing total moves with the choice
+  assert.strictEqual(out.ebayLowered[0].variation, true);
+  assert.strictEqual(out.failed.length, 0);
+  assert.ok(ordersState.items["o1:l1"], "the sale is recorded, so the next run never counts it twice");
+});
+
+test("Whatnot -> eBay: a group CHOICES sale with no count for that item is held, not guessed", async () => {
+  const { groupModes, finder } = groupWorld();
+  const ebay = fakeEbay();
+  const ordersState = freshOrders();
+  const whatnot = fakeWhatnot(groupOrder("pick-a"));
+  const groupVariations = new Map([["999", new Map([["pick-b", 5]])]]); // pick-a missing
+  const out = await applyWhatnotOrders({
+    whatnot, syncState: { items: { "pick-a": { productId: "900", quantity: 3, createdAt: CREATED } } }, ordersState, ebayMap: new Map([["999", 8]]),
+    listingIdFor: finder, enabled: true, changeEbay: ebay, groupVariations, groupModes,
+  });
+  assert.deepStrictEqual(ebay.calls, []);
+  assert.strictEqual(ordersState.items["o1:l1"], undefined); // retried next run
+  assert.match(out.held[0].reason, /no stock count for this item/);
+});
+
+test("Whatnot -> eBay: a LOT sale never touches eBay — the surplus count drops through the database instead", async () => {
+  const { groupModes, finder } = groupWorld();
+  const ebay = fakeEbay();
+  const dbCalls = [];
+  const changeDb = async ({ sku, sold, externalId }) => {
+    dbCalls.push({ sku, sold, externalId });
+    return { ok: true, from: 5, to: 5 - sold };
+  };
+  const whatnot = fakeWhatnot(groupOrder("lot-a", 1));
+  const out = await applyWhatnotOrders({
+    whatnot, syncState: { items: { "lot-a": { productId: "900", quantity: 5, createdAt: CREATED } } }, ordersState: freshOrders(), ebayMap: new Map([["888", 2]]),
+    listingIdFor: finder, enabled: true, changeEbay: ebay, groupModes, changeDb,
+  });
+  assert.deepStrictEqual(ebay.calls, []);
+  assert.deepStrictEqual(dbCalls, [{ sku: "lot-a", sold: 1, externalId: "whatnot-order:o1:l1" }]);
+  assert.strictEqual(out.dbLowered.length, 1);
+  assert.strictEqual(out.failed.length, 0);
+});
+
+test("Whatnot -> eBay: a LOT sale with no database step in the run is held for the next run", async () => {
+  const { groupModes, finder } = groupWorld();
+  const ebay = fakeEbay();
+  const whatnot = fakeWhatnot(groupOrder("lot-a"));
+  const ordersState = freshOrders();
+  const out = await applyWhatnotOrders({
+    whatnot, syncState: { items: { "lot-a": { productId: "900", quantity: 5, createdAt: CREATED } } }, ordersState, ebayMap: new Map([["888", 2]]),
+    listingIdFor: finder, enabled: true, changeEbay: ebay, groupModes, changeDb: null,
+  });
+  assert.deepStrictEqual(ebay.calls, []);
+  assert.strictEqual(ordersState.items["o1:l1"], undefined);
+  assert.match(out.held[0].reason, /no database step/);
+});
+
+test("eBay -> Whatnot: a group CHOICES item follows its own choice's count", async () => {
+  const { groupVariations, groupModes, finder } = groupWorld();
+  const whatnot = fakeWhatnot({ variants: { "900": [{ id: "v1", inventory: { available_quantity: 5 } }] } });
+  const state = { items: { "pick-a": { productId: "900", quantity: 5, createdAt: CREATED } } };
+  const out = await pushWhatnotQuantities({
+    whatnot, syncState: state, ebayMap: new Map([["999", 8]]), listingIdFor: finder,
+    groupVariations, groupModes, counts: new Map(),
+  });
+  assert.deepStrictEqual(whatnot.calls.inventory, [{ variant_id: "v1", quantity: 3 }]); // pick-a has 3
+  assert.deepStrictEqual(out.lowered, [{ sku: "pick-a", from: 5, to: 3 }]);
+});
+
+test("eBay -> Whatnot: a LOT item only offers Whatnot the units beyond the live lots", async () => {
+  const { groupModes, finder } = groupWorld();
+  const whatnot = fakeWhatnot({ variants: { "900": [{ id: "v1", inventory: { available_quantity: 5 } }] } });
+  const state = { items: { "lot-a": { productId: "900", quantity: 5, createdAt: CREATED } } };
+  const out = await pushWhatnotQuantities({
+    whatnot, syncState: state, ebayMap: new Map([["888", 2]]), listingIdFor: finder,
+    groupModes, counts: new Map([["lot-a", 5]]),
+  });
+  // 5 on hand, 2 committed to the live lot -> Whatnot may only hold 3
+  assert.deepStrictEqual(whatnot.calls.inventory, [{ variant_id: "v1", quantity: 3 }]);
+  assert.deepStrictEqual(out.lowered, [{ sku: "lot-a", from: 5, to: 3 }]);
+});
+
+test("eBay -> Whatnot: a LOT item with no database count in the run is left alone", async () => {
+  const { groupModes, finder } = groupWorld();
+  const whatnot = fakeWhatnot({ variants: { "900": [{ id: "v1", inventory: { available_quantity: 5 } }] } });
+  const state = { items: { "lot-a": { productId: "900", quantity: 5, createdAt: CREATED } } };
+  const out = await pushWhatnotQuantities({
+    whatnot, syncState: state, ebayMap: new Map([["888", 2]]), listingIdFor: finder,
+    groupModes, counts: new Map(),
+  });
+  assert.deepStrictEqual(whatnot.calls.inventory, []);
+  assert.match(out.held[0].reason, /no database count/);
 });
