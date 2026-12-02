@@ -121,3 +121,98 @@ test("/empire/* is rewritten to the API routes and skips the site's Basic Auth p
     assert.ok(fs.existsSync(file), `missing ${file}`);
   }
 });
+
+test("book draft: an approved book becomes an unlisted, unapproved draft package with the $4.99 default", async () => {
+  let saved = null;
+  let calls = 0;
+  const input = { title: "Little Zeus and the Cloud", description: "A brave god races the sunset.", keywords: ["greek myths for kids", "zeus"], targets: ["store", "kdp", "etsy", "nope"], cover_file: "cover.png", cover_url: "https://example.com/c.png", author: "Jardins Outpost Press", book_id: "b_1" };
+  const r = await c.addBookDraft({ tenantId: "tenant-1", input, insertStockItem: async (row) => { calls++; saved = row; return { ...row, updated_at: "now" }; }, now: 2000 });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(calls, 1);
+  assert.strictEqual(saved.tenant_id, "tenant-1");
+  assert.strictEqual(saved.price, 4.99);
+  assert.strictEqual(saved.status, "draft");
+  assert.strictEqual(saved.published, false);
+  assert.strictEqual(saved.approved_at, null);
+  assert.strictEqual(saved.image_url, "https://example.com/c.png");
+  assert.match(saved.description, /Keywords: greek myths for kids, zeus/);
+  assert.match(saved.description, /Targets: store, kdp, etsy/);
+  assert.ok(!/nope/.test(saved.description));
+  assert.deepStrictEqual(r.body.package.targets, ["store", "kdp", "etsy"]);
+  assert.strictEqual(r.body.item.stage, "needs_review");
+  assert.ok(!("tenant_id" in r.body.item));
+  assert.match(r.body.note, /Nothing was posted/);
+});
+
+test("book draft: dryRun saves nothing; no title, bad price or no valid target is refused", async () => {
+  const boom = async () => assert.fail("must not save");
+  const dry = await c.addBookDraft({ tenantId: "t", input: { title: "A Book", dryRun: true }, insertStockItem: boom });
+  assert.strictEqual(dry.status, 200);
+  assert.strictEqual(dry.body.dryRun, true);
+  assert.strictEqual(dry.body.wouldCreate.price, 4.99);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: " " }, insertStockItem: boom })).status, 400);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", price: -1 }, insertStockItem: boom })).status, 400);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", targets: ["nope"] }, insertStockItem: boom })).status, 400);
+});
+
+test("book draft: a cover that is not https is not used as the photo; the cover name is kept in the package text", async () => {
+  let saved = null;
+  await c.addBookDraft({ tenantId: "t", input: { title: "A Book", cover_url: "http://insecure/x.png", cover_file: "cover.png" }, insertStockItem: async (row) => { saved = row; return row; } });
+  assert.strictEqual(saved.image_url, null);
+  assert.match(saved.description, /Cover: cover\.png/);
+});
+
+test("book draft: the route needs the key and only answers POST", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "pages", "api", "empire", "books", "draft.js"), "utf8");
+  assert.match(src, /requireEmpireKey\(req, res\)/);
+  assert.match(src, /req\.method !== "POST"/);
+  assert.ok(c.EMPIRE_ROUTES.includes("/empire/books/draft"));
+});
+
+const PNG = "data:image/png;base64," + Buffer.from("89504e470d0a1a0a00000000", "hex").toString("base64");
+
+test("book draft cover: a data URL is uploaded with the existing photo storage and becomes the draft photo", async () => {
+  let saved = null, up = null;
+  const r = await c.addBookDraft({
+    tenantId: "t", input: { title: "A Book", cover_data_url: PNG, cover_file: "cover.png" },
+    insertStockItem: async (row) => { saved = row; return row; },
+    uploadImage: async (buf, name, type) => { up = { len: buf.length, name, type }; return "https://img.example/public/product-photos/uploads/1-cover.png"; },
+    now: 3000,
+  });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(up.type, "image/png");
+  assert.match(up.name, /^IH-.*-cover\.png$/);
+  assert.ok(up.len > 0);
+  assert.strictEqual(saved.image_url, "https://img.example/public/product-photos/uploads/1-cover.png");
+  assert.match(saved.description, /Cover: https:\/\/img\.example/);
+  assert.strictEqual(r.body.package.coverUploaded, true);
+  assert.strictEqual(r.body.item.stage, "needs_review");     // photo present: complete, waiting for Josh
+  assert.strictEqual(saved.published, false);
+  assert.strictEqual(saved.approved_at, null);
+});
+
+test("book draft cover: dryRun checks the cover but uploads nothing", async () => {
+  const r = await c.addBookDraft({ tenantId: "t", input: { title: "A Book", cover_data_url: PNG, dryRun: true }, insertStockItem: async () => assert.fail("no save"), uploadImage: async () => assert.fail("no upload") });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.wouldCreate.coverReceived, true);
+  assert.strictEqual(r.body.wouldCreate.coverUploaded, false);
+});
+
+test("book draft cover: a bad cover is refused; a failed upload still saves the draft without a photo and leaks nothing", async () => {
+  const boom = async () => assert.fail("must not save");
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", cover_data_url: "data:text/html;base64,AAAA" }, insertStockItem: boom })).status, 400);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", cover_data_url: "not a data url" }, insertStockItem: boom })).status, 400);
+  let saved = null;
+  const r = await c.addBookDraft({ tenantId: "t", input: { title: "A", cover_data_url: PNG }, insertStockItem: async (row) => { saved = row; return row; }, uploadImage: async () => { throw new Error("Supabase service-secret-xyz refused"); } });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(saved.image_url, null);
+  assert.strictEqual(r.body.package.coverUploaded, false);
+  assert.ok(!JSON.stringify(r.body).includes("service-secret-xyz"));
+  assert.strictEqual(r.body.item.stage, "intake");
+});
+
+test("book draft cover: the route uses the Stock page's photo storage and allows a cover-sized body", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "pages", "api", "empire", "books", "draft.js"), "utf8");
+  assert.match(src, /uploadPublicImage/);
+  assert.match(src, /sizeLimit: "12mb"/);
+});
