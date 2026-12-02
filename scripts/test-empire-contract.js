@@ -121,3 +121,50 @@ test("/empire/* is rewritten to the API routes and skips the site's Basic Auth p
     assert.ok(fs.existsSync(file), `missing ${file}`);
   }
 });
+
+test("book draft: an approved book becomes an unlisted, unapproved draft package with the $4.99 default", async () => {
+  let saved = null;
+  let calls = 0;
+  const input = { title: "Little Zeus and the Cloud", description: "A brave god races the sunset.", keywords: ["greek myths for kids", "zeus"], targets: ["store", "kdp", "etsy", "nope"], cover_file: "cover.png", cover_url: "https://example.com/c.png", author: "Jardins Outpost Press", book_id: "b_1" };
+  const r = await c.addBookDraft({ tenantId: "tenant-1", input, insertStockItem: async (row) => { calls++; saved = row; return { ...row, updated_at: "now" }; }, now: 2000 });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(calls, 1);
+  assert.strictEqual(saved.tenant_id, "tenant-1");
+  assert.strictEqual(saved.price, 4.99);
+  assert.strictEqual(saved.status, "draft");
+  assert.strictEqual(saved.published, false);
+  assert.strictEqual(saved.approved_at, null);
+  assert.strictEqual(saved.image_url, "https://example.com/c.png");
+  assert.match(saved.description, /Keywords: greek myths for kids, zeus/);
+  assert.match(saved.description, /Targets: store, kdp, etsy/);
+  assert.ok(!/nope/.test(saved.description));
+  assert.deepStrictEqual(r.body.package.targets, ["store", "kdp", "etsy"]);
+  assert.strictEqual(r.body.item.stage, "needs_review");
+  assert.ok(!("tenant_id" in r.body.item));
+  assert.match(r.body.note, /Nothing was posted/);
+});
+
+test("book draft: dryRun saves nothing; no title, bad price or no valid target is refused", async () => {
+  const boom = async () => assert.fail("must not save");
+  const dry = await c.addBookDraft({ tenantId: "t", input: { title: "A Book", dryRun: true }, insertStockItem: boom });
+  assert.strictEqual(dry.status, 200);
+  assert.strictEqual(dry.body.dryRun, true);
+  assert.strictEqual(dry.body.wouldCreate.price, 4.99);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: " " }, insertStockItem: boom })).status, 400);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", price: -1 }, insertStockItem: boom })).status, 400);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", targets: ["nope"] }, insertStockItem: boom })).status, 400);
+});
+
+test("book draft: a cover that is not https is not used as the photo; the cover name is kept in the package text", async () => {
+  let saved = null;
+  await c.addBookDraft({ tenantId: "t", input: { title: "A Book", cover_url: "http://insecure/x.png", cover_file: "cover.png" }, insertStockItem: async (row) => { saved = row; return row; } });
+  assert.strictEqual(saved.image_url, null);
+  assert.match(saved.description, /Cover: cover\.png/);
+});
+
+test("book draft: the route needs the key and only answers POST", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "pages", "api", "empire", "books", "draft.js"), "utf8");
+  assert.match(src, /requireEmpireKey\(req, res\)/);
+  assert.match(src, /req\.method !== "POST"/);
+  assert.ok(c.EMPIRE_ROUTES.includes("/empire/books/draft"));
+});
