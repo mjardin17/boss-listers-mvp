@@ -29,7 +29,7 @@ const { loadEnvConfig } = require("@next/env");
 const { XMLParser } = require("fast-xml-parser");
 const fs = require("fs");
 const path = require("path");
-const { planCounts, classifyEbayItem, autoSteps } = require("../lib/inventoryCountPlan");
+const { planCounts, classifyEbayItem, autoSteps, groupModesFor } = require("../lib/inventoryCountPlan");
 
 const CONFIRM_WORD = "SYNC_ONE_ITEM";
 const AUTO_CONFIRM_WORD = "SYNC_ALL_SAFE";
@@ -46,8 +46,19 @@ async function readEbay(tenantId) {
   const fetcher = new EbayInventoryFetcher();
   const listings = await fetcher.fetchAllListings(tenantId, {});
   const map = new Map();
-  for (const l of listings) if (l.ebayListingId) map.set(String(l.ebayListingId), Number(l.quantity));
-  return { map, fetcher };
+  // Group listings: listing id -> (choice SKU -> units still available), so each item in a
+  // group listing counts on its own instead of from the listing's total.
+  const variations = new Map();
+  for (const l of listings) {
+    if (!l.ebayListingId) continue;
+    map.set(String(l.ebayListingId), Number(l.quantity));
+    if (Array.isArray(l.variations) && l.variations.length) {
+      const bySku = new Map();
+      for (const v of l.variations) if (v && v.sku != null) bySku.set(String(v.sku), Math.max(0, Number(v.quantity) || 0));
+      variations.set(String(l.ebayListingId), bySku);
+    }
+  }
+  return { map, variations, fetcher };
 }
 
 async function readShopify() {
@@ -110,11 +121,16 @@ async function setShopify(gql, inventoryItemId, quantity) {
   return { changed: quantities.map((q) => ({ location: levels.find((l) => l.locationId === q.locationId).name, from: q.compareQuantity, to: q.quantity })) };
 }
 
-async function setEbay(fetcher, tenantId, itemId, quantity) {
+// variationSku (a group listing's choice) targets just that variation; without one the revise
+// applies to the whole listing, exactly as before.
+async function setEbay(fetcher, tenantId, itemId, quantity, variationSku) {
   const token = await fetcher.connector._getAccessToken(tenantId);
+  const skuXml = variationSku
+    ? `<SKU>${String(variationSku).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]))}</SKU>`
+    : "";
   const body =
     `<?xml version="1.0" encoding="utf-8"?><ReviseInventoryStatusRequest xmlns="urn:ebay:apis:eBLBaseComponents">` +
-    `<InventoryStatus><ItemID>${Number(itemId)}</ItemID><Quantity>${Number(quantity)}</Quantity></InventoryStatus></ReviseInventoryStatusRequest>`;
+    `<InventoryStatus><ItemID>${Number(itemId)}</ItemID>${skuXml}<Quantity>${Number(quantity)}</Quantity></InventoryStatus></ReviseInventoryStatusRequest>`;
   const res = await fetch(fetcher.tradingApiUrl, {
     method: "POST",
     headers: { "Content-Type": "text/xml", "X-EBAY-API-SITEID": "0", "X-EBAY-API-COMPATIBILITY-LEVEL": "1155", "X-EBAY-API-CALL-NAME": "ReviseInventoryStatus", "X-EBAY-API-IAF-TOKEN": token },
@@ -198,15 +214,18 @@ async function main() {
   const listingByProduct = new Map(listings.map((r) => [r.product_id, r]));
   const rows = products.map((p) => ({ ...p, shopify_baseline: listingByProduct.get(p.id)?.listed_quantity ?? null }));
   const config = require("../config/inventory-sync.json");
+  // Which products sit in a group listing, and how each counts: "choices" follows its own
+  // variation on eBay, "lot" follows the shared lot count.
+  const groupModes = groupModesFor(products, ebay.variations);
   // Whatnot sales first: they lower eBay (and the eBay map), so the plan below lowers the database.
-  const whatnot = args.auto ? await whatnotSalesStep({ ebay, tenantId, products, config }) : null;
-  const plan = planCounts({ products: rows, ebay: ebay.map, shopify: shopify.map, digitalSkus: config.digitalSkus || [], acceptGone: args.acceptGone });
+  const whatnot = args.auto ? await whatnotSalesStep({ ebay, tenantId, products, config, rest, groupModes }) : null;
+  const plan = planCounts({ products: rows, ebay: ebay.map, shopify: shopify.map, digitalSkus: config.digitalSkus || [], acceptGone: args.acceptGone, groupVariations: ebay.variations });
 
   console.log(`eBay live listings: ${ebay.map.size} | Shopify products: ${shopify.map.size} | database products: ${products.length}`);
   printPlan(plan, args.sku);
   if (args.auto) {
     const result = await runAuto({ plan, ebay, tenantId, rest, ebayWrites: config.ebayWritesEnabled === true });
-    if (whatnot) result.whatnot = await whatnotQuantityStep({ whatnot, ebay, tenantId, blocked: plan.blocked });
+    if (whatnot) result.whatnot = await whatnotQuantityStep({ whatnot, ebay, tenantId, blocked: plan.blocked, products, groupModes });
     logRun(result, ebay.map.size);
     if (result.blocked || result.failed.length) process.exitCode = 1;
     return;
@@ -274,7 +293,7 @@ async function runAuto({ plan, ebay, tenantId, rest, ebayWrites = false, changeE
       }
       const out = await rest("rpc/set_inventory_count", {
         method: "POST",
-        body: JSON.stringify({ p_tenant_id: tenantId, p_sku: step.sku, p_expected: step.from, p_new: step.to, p_source: "reconcile", p_external_id: `${step.sku}:${step.from}>${step.to}:${stamp}`, p_ebay_baseline: ebay.map.get(step.ebayListingId) ?? 0, p_note: note }),
+        body: JSON.stringify({ p_tenant_id: tenantId, p_sku: step.sku, p_expected: step.from, p_new: step.to, p_source: "reconcile", p_external_id: `${step.sku}:${step.from}>${step.to}:${stamp}`, p_ebay_baseline: step.baseline !== undefined ? step.baseline : (ebay.map.get(step.ebayListingId) ?? 0), p_note: note }),
       });
       const r = Array.isArray(out) ? out[0] : out;
       if (!r || !r.applied) { result.failed.push({ sku: step.sku, reason: r ? r.reason : "no answer from the database" }); continue; }
@@ -290,7 +309,7 @@ async function runAuto({ plan, ebay, tenantId, rest, ebayWrites = false, changeE
     if (notReady.has(step.sku)) continue;
     try {
       if (step.end) await changeEbay.end(ebay.fetcher, tenantId, step.ebayListingId);
-      else await changeEbay.set(ebay.fetcher, tenantId, step.ebayListingId, step.set);
+      else await changeEbay.set(ebay.fetcher, tenantId, step.ebayListingId, step.set, step.variationSku);
       result.ebayChanged.push({ sku: step.sku, set: step.set, ended: step.end });
       console.log(`  eBay ${step.sku}: ${step.end ? "listing ended" : "quantity -> " + step.set}`);
     } catch (err) {
@@ -306,16 +325,22 @@ async function runAuto({ plan, ebay, tenantId, rest, ebayWrites = false, changeE
 /**
  * Whatnot leg, part 1 (before the plan): new Whatnot orders lower eBay. Never throws: a Whatnot
  * problem is reported and the eBay sync carries on. Returns null when Whatnot isn't set up.
+ * Group listings count per item: a "choices" sale lowers that choice on eBay, a "lot" sale
+ * lowers the database count directly (only surplus units are sellable on Whatnot, so the lot
+ * itself never moves) through set_inventory_count — the same count function the plan uses.
  */
-async function whatnotSalesStep({ ebay, tenantId, products, config, deps = {} }) {
+async function whatnotSalesStep({ ebay, tenantId, products, config, rest = null, groupModes = null, deps = {} }) {
   if (!deps.whatnot && !process.env.WHATNOT_API_TOKEN) return null;
   const ws = require("../lib/whatnotSync");
   const ctx = {
     whatnot: deps.whatnot || new (require("../lib/channels/WhatnotConnector").WhatnotConnector)(),
     syncState: deps.syncState || ws.loadState(),
     listingIdFor: ws.listingIdFinder(products),
-    sales: { ordersRead: 0, ebayLowered: [], held: [], failed: [] },
+    sales: { ordersRead: 0, ebayLowered: [], dbLowered: [], held: [], failed: [] },
   };
+  const changeDb = deps.changeDb !== undefined
+    ? deps.changeDb
+    : (rest ? makeWhatnotDbLower({ rest, tenantId }) : null);
   try {
     ctx.sales = await ws.applyWhatnotOrders({
       whatnot: ctx.whatnot,
@@ -325,19 +350,47 @@ async function whatnotSalesStep({ ebay, tenantId, products, config, deps = {} })
       ebayMap: ebay.map,
       listingIdFor: ctx.listingIdFor,
       enabled: config.whatnotSalesLowerEbay === true,
-      changeEbay: deps.changeEbay || { set: (id, qty) => setEbay(ebay.fetcher, tenantId, id, qty), end: (id) => endEbay(ebay.fetcher, tenantId, id) },
+      changeEbay: deps.changeEbay || { set: (id, qty, sku) => setEbay(ebay.fetcher, tenantId, id, qty, sku), end: (id) => endEbay(ebay.fetcher, tenantId, id) },
+      groupVariations: ebay.variations,
+      groupModes: deps.groupModes || groupModes,
+      changeDb,
       logChange: deps.logChange || logWhatnotChange,
     });
   } catch (err) {
     ctx.sales.failed.push({ reason: `Whatnot orders: ${String(err.message).slice(0, 200)}` });
   }
-  for (const c of ctx.sales.ebayLowered) console.log(`  Whatnot sale ${c.order}: eBay ${c.sku} ${c.from} -> ${c.to}${c.ended ? " (listing ended)" : ""}`);
+  for (const c of ctx.sales.ebayLowered) console.log(`  Whatnot sale ${c.order}: eBay ${c.sku} ${c.from} -> ${c.to}${c.ended ? " (listing ended)" : c.variation ? " (one choice)" : ""}`);
+  for (const c of ctx.sales.dbLowered) console.log(`  Whatnot sale ${c.order}: ${c.sku} in stock ${c.already ? "already counted" : `${c.from} -> ${c.to}`}`);
   return ctx;
 }
 
+/**
+ * Lowers one product's BossListers count for a Whatnot sale of an item that lives in an eBay
+ * lot. Uses set_inventory_count — the one count function — with an idempotency key from the
+ * order line, so a retried run can never count the same sale twice.
+ */
+function makeWhatnotDbLower({ rest, tenantId }) {
+  return async ({ sku, sold, externalId, note }) => {
+    const rows = await rest(`products?select=sku,quantity&tenant_id=eq.${tenantId}&sku=eq.${encodeURIComponent(sku)}&limit=1`);
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return { ok: false, reason: "no such product" };
+    const from = Number(row.quantity);
+    const to = Math.max(0, from - sold);
+    const out = await rest("rpc/set_inventory_count", {
+      method: "POST",
+      body: JSON.stringify({ p_tenant_id: tenantId, p_sku: sku, p_expected: from, p_new: to, p_source: "reconcile", p_external_id: externalId, p_ebay_baseline: null, p_note: note || "Whatnot sale of a lot item" }),
+    });
+    const r = Array.isArray(out) ? out[0] : out;
+    if (r && r.applied) return { ok: true, from, to };
+    if (r && r.reason === "already applied") return { ok: true, already: true };
+    return { ok: false, reason: r ? r.reason : "no answer from the database" };
+  };
+}
+
 /** Whatnot leg, part 2 (after the plan): Whatnot quantities follow eBay down. Never throws. */
-async function whatnotQuantityStep({ whatnot, ebay, tenantId, blocked, deps = {} }) {
+async function whatnotQuantityStep({ whatnot, ebay, tenantId, blocked, products = [], groupModes = null, deps = {} }) {
   const ws = require("../lib/whatnotSync");
+  const counts = new Map(products.filter((p) => p && p.sku != null).map((p) => [String(p.sku), Number(p.quantity)]));
   let qty = { lowered: [], raised: [], held: [], failed: [] };
   try {
     qty = await ws.pushWhatnotQuantities({
@@ -347,6 +400,9 @@ async function whatnotQuantityStep({ whatnot, ebay, tenantId, blocked, deps = {}
       listingIdFor: whatnot.listingIdFor,
       blocked,
       whyGone: deps.whyGone || ((id) => whyGone(ebay.fetcher, tenantId, id)),
+      groupVariations: ebay.variations,
+      groupModes: deps.groupModes || groupModes,
+      counts: deps.counts || counts,
       saveSync: deps.saveSync || ws.saveState,
       logChange: deps.logChange || logWhatnotChange,
     });
@@ -379,7 +435,7 @@ function logRun(result, ebayLive) {
   appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.whatnot ? { whatnot: result.whatnot } : {}) });
 }
 
-module.exports = { parseArgs, readShopify, setShopify, whyGone, runAuto, whatnotSalesStep, whatnotQuantityStep, CONFIRM_WORD, AUTO_CONFIRM_WORD };
+module.exports = { parseArgs, readShopify, setShopify, whyGone, runAuto, whatnotSalesStep, whatnotQuantityStep, makeWhatnotDbLower, CONFIRM_WORD, AUTO_CONFIRM_WORD };
 
 if (require.main === module) {
   main().catch((err) => {

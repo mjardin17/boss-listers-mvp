@@ -7,7 +7,7 @@ const { extractPromises, promiseReminders, readDueDate, nextWeekday, reminderLab
 );
 
 // A Wednesday, so weekday maths is easy to check by eye.
-const NOW = new Date("2026-11-25T10:00:00.000Z"); // Wednesday
+const NOW = new Date(2026, 10, 25, 10, 0, 0, 0); // Wednesday, local time
 
 function promise(over) {
   return {
@@ -31,17 +31,17 @@ test("a promise to ship by a weekday gets that day", () => {
   const found = extractPromises("Hi! I will ship it by Friday. Thanks!", NOW);
   assert.equal(found.length, 1);
   assert.equal(found[0].kind, "ship_date");
-  assert.equal(found[0].dueDate, new Date("2026-11-27T12:00:00.000Z").toISOString());
+  assert.equal(found[0].dueDate, new Date(2026, 10, 27, 12, 0, 0, 0).toISOString());
 });
 
 test("tomorrow means tomorrow", () => {
   const found = extractPromises("No problem, I will ship tomorrow.", NOW);
-  assert.equal(found[0].dueDate, new Date("2026-11-26T12:00:00.000Z").toISOString());
+  assert.equal(found[0].dueDate, new Date(2026, 10, 26, 12, 0, 0, 0).toISOString());
 });
 
 test("in three days means three days from now", () => {
   const found = extractPromises("I will ship in 3 days.", NOW);
-  assert.equal(found[0].dueDate, new Date("2026-11-28T12:00:00.000Z").toISOString());
+  assert.equal(found[0].dueDate, new Date(2026, 10, 28, 12, 0, 0, 0).toISOString());
 });
 
 test("a discount is caught and the money is read", () => {

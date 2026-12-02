@@ -276,7 +276,7 @@ test("a full email is classified with the store, buyer, item and link", () => {
 
 test("the storefront site's own contact mail is filed under the site", () => {
   const result = detectStore({
-    from: "Jardins Outpost <jardinsoutpost@gmail.com>",
+    from: "Jardins Outpost <contact@jardinsoutpost.com>",
     subject: "Contact form enquiry",
     body: "Hi, I would like to ask about the blue vase I ordered from jardinsoutpost.com.",
   });
