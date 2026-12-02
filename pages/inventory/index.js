@@ -66,6 +66,7 @@ export default function InventoryPage() {
           <p className="panel-sub">Stock on hand that feeds the posting pipeline.</p>
         </div>
         <nav>
+          <Link className="nav-link" href="/listofa">Listofa tools</Link>
           <Link className="nav-link" href="/inventory/add-product">Add product</Link>
           <Link className="nav-link" href="/card-scan">Scan a card</Link>
           <Link className="nav-link" href="/post">Post an item</Link>
