@@ -33,3 +33,9 @@ __pycache__/
 *-key.txt
 demo/
 data/whatnot-sync-state.json
+
+# local-only, not code (build backups, tools, local db, rendered videos)
+.next.bak-*/
+.taste-skill/
+orchestra.db
+public/commercials/
