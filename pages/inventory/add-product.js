@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { requireSession, authedFetch } from "../../lib/clientAuth";
 import { LIVE_CONFIRM } from "../../lib/liveConfirm";
+import BackgroundRemovalTool from "../../components/BackgroundRemovalTool";
 
 const PLATFORMS = [
   { id: "ebay", label: "eBay" },
@@ -52,6 +53,7 @@ export default function AddProduct() {
 
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
+  const [cutoutResult, setCutoutResult] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -75,6 +77,7 @@ export default function AddProduct() {
 
     if (imagePreview) URL.revokeObjectURL(imagePreview);
     setImageFile(file);
+    setCutoutResult(null);
     setImagePreview(URL.createObjectURL(file));
     setAnalyzing(true);
     setError(null);
@@ -159,10 +162,11 @@ export default function AddProduct() {
         category: formData.category || null,
       };
 
-      if (imageFile) {
-        payload.imageBase64 = await fileToBase64(imageFile);
-        payload.imageMediaType = imageFile.type || "image/jpeg";
-        payload.imageFilename = imageFile.name || "product.jpg";
+      const selectedImage = cutoutResult?.cutoutFile || imageFile;
+      if (selectedImage) {
+        payload.imageBase64 = await fileToBase64(selectedImage);
+        payload.imageMediaType = selectedImage.type || "image/jpeg";
+        payload.imageFilename = selectedImage.name || "product.jpg";
       }
 
       const response = await authedFetch("/api/inventory", {
@@ -227,6 +231,7 @@ export default function AddProduct() {
           <Link className="nav-link" href="/inventory">Inventory</Link>
           <Link className="nav-link" href="/post">Post an item</Link>
           <Link className="nav-link" href="/card-scan">Scan a card</Link>
+          <Link className="nav-link" href="/card-vault">Card vault</Link>
         </nav>
       </header>
 
@@ -243,6 +248,15 @@ export default function AddProduct() {
         {imagePreview && (
           <img src={imagePreview} alt="Selected product" style={{ marginTop: 12, maxHeight: 220, borderRadius: 8, objectFit: "contain" }} />
         )}
+        {imageFile && (
+          <BackgroundRemovalTool
+            file={imageFile}
+            disabled={analyzing || saving}
+            onApply={setCutoutResult}
+            onUndo={() => setCutoutResult(null)}
+          />
+        )}
+        {cutoutResult && <p style={{ color: "var(--accent-strong, #34d399)" }}>The transparent cutout will be saved as the product image. Undo keeps the original photo.</p>}
         {analyzing && <p>Analyzing image with AI…</p>}
         {imageAnalyzed && <p style={{ color: "var(--accent-strong, #34d399)" }}>Product info extracted. Review and edit below.</p>}
       </div>

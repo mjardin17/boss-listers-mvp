@@ -4,9 +4,12 @@ import {
   Audio,
   Img,
   interpolate,
-  useCurrentFrame,
-  useVideoConfig
+  useCurrentFrame
 } from "remotion";
+
+import {
+  CARD_SHOWCASE_DEFAULT_PROPS
+} from "../lib/video-studio/cardShowcase";
 
 export interface CardShowcaseProps {
   cardName: string;
@@ -14,28 +17,18 @@ export interface CardShowcaseProps {
   year?: string | null;
   cardNumber?: string | null;
   photoUrl: string;
-  suggestedPrice?: number | null;
+  customerPrice?: number | null;
   brandName?: string;
   subBrand?: string;
   callToAction?: string;
   handle?: string;
-  searchLine?: string;
   musicUrl?: string | null;
 }
 
+// Keep Remotion Studio's idle preview brand-only. A card, photo, facts, or price
+// are supplied only by the vault-backed render script.
 export const defaultCardShowcaseProps: CardShowcaseProps = {
-  cardName: "ODDISH",
-  setName: "Sword & Shield - Lost Origin",
-  year: "2022",
-  cardNumber: "001/196",
-  photoUrl: "/uploads/1788198862494-70707600-2813-47da-9b72-4251a81957cb.jpg",
-  suggestedPrice: 1.19,
-  brandName: "JARDIN'S OUTPOST",
-  subBrand: "BOSSLISTERS",
-  callToAction: "FROM THE VAULT",
-  handle: "@jardinsoutpost",
-  searchLine: "Find on eBay: Jardin's Outpost",
-  musicUrl: null
+  ...CARD_SHOWCASE_DEFAULT_PROPS
 };
 
 // Elegant gold circular brand logo SVG
@@ -102,7 +95,6 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   card = {}
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
 
   const data: CardShowcaseProps = {
     ...defaultCardShowcaseProps,
@@ -113,23 +105,22 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // Stage (a): Open (frames 0-45)
   // - dark navy/black screen
   // - small gold circular logo centered, brand name beneath
-  // Stage (b): Move to top & Gold pill (frames 45-75)
-  // - logo moves to top
-  // - a gold pill fades in with OUR line
-  // Stage (c): Card photo fades in at centre inside thin gold frame (frames 75-105)
-  // Stage (d): Full poster holds (frames 105-315)
+  // Stage (b): Move to top & gold pill (frames 45-90)
+  // - logo finishes moving before the gold CTA fades in, so the header stays clear
+  // Stage (c): Card photo fades in at centre inside thin gold frame (frames 90-115)
+  // Stage (d): Full poster holds (frames 130-315)
   // - card with slow zoom-in
   // - large white card name
   // - set + year
   // - card number
-  // - suggested price (ONLY if vault stored one)
-  // - bottom line with handle + search line
+  // - customer-entered price (only if explicitly stored in the vault)
+  // - bottom line with our handle
   // Stage (e): Close (frames 315-360)
-  // - fades back to logo-only dark screen and loops
+  // - card, pill, and poster fade away while the logo returns to a dark logo-only screen
 
   // 1. Logo position & scale
   const logoYCenter = 0; // centered in container
-  const logoYTop = -620; // top header position
+  const logoYTop = -760; // upper header, clear of the gold CTA pill
 
   const logoY = interpolate(
     frame,
@@ -152,25 +143,26 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
-  // 2. Brand name beneath centered logo (visible during open and close)
+  // 2. Brand name beneath the centered logo during the open only.
+  // The final beat is deliberately logo-only, as requested.
   const brandNameOpacity = interpolate(
     frame,
-    [0, 15, 45, 65, 325, 345],
-    [0, 1, 1, 0, 0, 1],
+    [0, 15, 45, 65, 315, 330, 360],
+    [0, 1, 1, 0, 0, 0, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
-  // 3. Gold Pill ("FROM THE VAULT")
+  // 3. Gold Pill with our own follow CTA
   const goldPillOpacity = interpolate(
     frame,
-    [58, 75, 310, 330],
+    [75, 90, 310, 330],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   const goldPillTranslateY = interpolate(
     frame,
-    [58, 75],
+    [75, 90],
     [-20, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -178,7 +170,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // 4. Card Photo in Thin Gold Frame
   const cardOpacity = interpolate(
     frame,
-    [75, 100, 315, 335],
+    [90, 115, 315, 335],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -186,7 +178,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // Slow zoom-in Ken Burns effect while holding
   const cardZoom = interpolate(
     frame,
-    [75, 100, 315],
+    [90, 115, 315],
     [0.96, 1.0, 1.06],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -194,24 +186,29 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // 5. Full poster typography (card name, set, number, price, bottom line)
   const posterTextOpacity = interpolate(
     frame,
-    [95, 115, 315, 335],
+    [110, 130, 315, 335],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   const posterTextY = interpolate(
     frame,
-    [95, 115],
+    [110, 130],
     [25, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   const formattedPrice =
-    typeof data.suggestedPrice === "number" &&
-    Number.isFinite(data.suggestedPrice) &&
-    data.suggestedPrice > 0
-      ? `$${data.suggestedPrice.toFixed(2)}`
+    typeof data.customerPrice === "number" &&
+    Number.isFinite(data.customerPrice) &&
+    data.customerPrice > 0
+      ? `$${data.customerPrice.toFixed(2)}`
       : null;
+
+  const setAndYear = [data.setName, data.year]
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <AbsoluteFill
@@ -230,26 +227,6 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
         <Audio src={data.musicUrl} volume={0.3} />
       ) : null}
 
-      {/* Subtle background ambient ring */}
-      <AbsoluteFill
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          pointerEvents: "none",
-          opacity: 0.12
-        }}
-      >
-        <div
-          style={{
-            width: 900,
-            height: 900,
-            borderRadius: "50%",
-            border: "1px solid #d4af37"
-          }}
-        />
-      </AbsoluteFill>
-
       {/* LOGO & TOP HEADER CONTAINER */}
       <AbsoluteFill
         style={{
@@ -263,19 +240,23 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
       >
         <div
           style={{
+            position: "relative",
+            width: 180,
+            height: 180,
             transform: `scale(${logoScale})`,
-            transformOrigin: "center center",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center"
+            transformOrigin: "center center"
           }}
         >
           <GoldBrandLogo size={180} />
 
-          {/* Centered brand name beneath logo (Open & Close only) */}
+          {/* Brand lockup beneath the centered logo during the opening only. */}
           <div
             style={{
-              marginTop: 28,
+              position: "absolute",
+              top: 208,
+              left: "50%",
+              width: 740,
+              transform: "translateX(-50%)",
               opacity: brandNameOpacity,
               textAlign: "center"
             }}
@@ -312,7 +293,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
           display: "flex",
           justifyContent: "flex-start",
           alignItems: "center",
-          paddingTop: 240,
+          paddingTop: 340,
           opacity: goldPillOpacity,
           transform: `translateY(${goldPillTranslateY}px)`,
           pointerEvents: "none"
@@ -404,37 +385,40 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
         }}
       >
         {/* Large White Card Name */}
-        <div
-          style={{
-            fontSize: 58,
-            fontWeight: 900,
-            letterSpacing: "2px",
-            color: "#ffffff",
-            textAlign: "center",
-            maxWidth: 960,
-            lineHeight: 1.1,
-            textShadow: "0 4px 24px rgba(0,0,0,0.9)"
-          }}
-        >
-          {data.cardName.toUpperCase()}
-        </div>
+        {data.cardName ? (
+          <div
+            style={{
+              fontSize: 58,
+              fontWeight: 900,
+              letterSpacing: "2px",
+              color: "#ffffff",
+              textAlign: "center",
+              maxWidth: 960,
+              lineHeight: 1.1,
+              textShadow: "0 4px 24px rgba(0,0,0,0.9)"
+            }}
+          >
+            {data.cardName.toUpperCase()}
+          </div>
+        ) : null}
 
-        {/* Set + Year */}
-        <div
-          style={{
-            marginTop: 16,
-            fontSize: 34,
-            fontWeight: 700,
-            letterSpacing: "1px",
-            color: "#d8e2ec",
-            textAlign: "center",
-            maxWidth: 960,
-            textShadow: "0 2px 14px rgba(0,0,0,0.85)"
-          }}
-        >
-          {data.year ? `${data.year} ` : ""}
-          {data.setName}
-        </div>
+        {/* Set + Year, shown only when stored facts are present. */}
+        {setAndYear ? (
+          <div
+            style={{
+              marginTop: 16,
+              fontSize: 34,
+              fontWeight: 700,
+              letterSpacing: "1px",
+              color: "#d8e2ec",
+              textAlign: "center",
+              maxWidth: 960,
+              textShadow: "0 2px 14px rgba(0,0,0,0.85)"
+            }}
+          >
+            {setAndYear}
+          </div>
+        ) : null}
 
         {/* Card Number */}
         {data.cardNumber ? (
@@ -452,7 +436,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
           </div>
         ) : null}
 
-        {/* Suggested Price: ONLY IF STORED IN THE VAULT */}
+        {/* Only a customer-entered price stored in the vault is shown. */}
         {formattedPrice ? (
           <div
             style={{
@@ -474,7 +458,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
                 color: "#e2e8f0"
               }}
             >
-              SUGGESTED
+              CUSTOMER-ENTERED
             </span>
             <span
               style={{
@@ -489,27 +473,27 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
           </div>
         ) : null}
 
-        {/* Bottom Line: Our eBay search line + handle */}
-        <div
-          style={{
-            marginTop: 40,
-            borderTop: "1px solid rgba(212, 175, 55, 0.35)",
-            paddingTop: 24,
-            width: 760,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            color: "#a0aec0",
-            fontSize: 24,
-            fontWeight: 600,
-            letterSpacing: "2px"
-          }}
-        >
-          <span>{data.searchLine}</span>
-          <span style={{ color: "#d4af37", fontWeight: 700 }}>
+        {/* Bottom line: our handle only. */}
+        {data.handle ? (
+          <div
+            style={{
+              marginTop: 40,
+              borderTop: "1px solid rgba(212, 175, 55, 0.35)",
+              paddingTop: 24,
+              width: 760,
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              color: "#d4af37",
+              fontSize: 24,
+              fontWeight: 700,
+              letterSpacing: "2px",
+              textAlign: "center"
+            }}
+          >
             {data.handle}
-          </span>
-        </div>
+          </div>
+        ) : null}
       </AbsoluteFill>
     </AbsoluteFill>
   );

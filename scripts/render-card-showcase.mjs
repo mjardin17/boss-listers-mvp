@@ -3,17 +3,18 @@
  * render-card-showcase.mjs
  * Standalone CLI render script: vault card → Card Showcase reel (1080×1920, 12s, h264)
  *
- * Usage:
- *   node scripts/render-card-showcase.mjs                        # first card with photo
- *   node scripts/render-card-showcase.mjs card-oddish-lost-origin-001  # specific card id
+ * Usage (run from the repository root):
+ *   node scripts/render-card-showcase.mjs          # first vault card with a photo
+ *   node scripts/render-card-showcase.mjs <card-id> # a specific vault card
  *
- * Output: public/commercials/<slug>_showcase_9_16.mp4
+ * Output: public/commercials/<card-id>_showcase_9_16.mp4
  *
  * Requirements:
- *   - data/card-vault.json must exist (not committed — personal data)
- *   - Remotion + bundler + renderer installed (pnpm)
+ *   - The existing local data/card-vault.json (or CARD_VAULT_FILE) and its real card photo
+ *     (personal vault data is not committed; the renderer never invents a demo card)
+ *   - Remotion + bundler + renderer installed (npm dependencies)
  *   - python + opencv-python-headless, numpy, pillow (scripts/crop_card.py isolates the card
- *     and takes any finger that lies over the card's edge off the result)
+ *     and removes eligible fingers from the card edge; versioned cache prevents stale crops)
  */
 
 import { bundle } from "@remotion/bundler";
@@ -21,7 +22,7 @@ import { getCompositions, renderMedia } from "@remotion/renderer";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
-import os from "os";
+import { createHash } from "node:crypto";
 import fs from "fs";
 import { spawnSync } from "child_process";
 
@@ -33,9 +34,13 @@ const require = createRequire(import.meta.url);
 const {
   createVault,
   getCard,
-  getFirstCardWithPhoto,
-  DEFAULT_VAULT_FILE,
 } = require("../lib/cardVault.js");
+const {
+  CARD_SHOWCASE_FORMAT,
+  buildCardShowcaseProps,
+  getFirstVaultCardWithPhoto,
+  getMissingCardShowcaseFacts,
+} = require("../lib/video-studio/cardShowcase.js");
 
 // ── Crop cache ────────────────────────────────────────────────────────────────
 // The folder is versioned: a crop made before the finger fix (which kept the
@@ -45,16 +50,15 @@ const { cropCacheDir, cropCachePath } = require("../lib/cardCropCache.js");
 // ── Arg parsing ────────────────────────────────────────────────────────────────
 const cardIdArg = process.argv[2] ?? null;
 
-// ── Load vault ─────────────────────────────────────────────────────────────────
-const vaultPath = DEFAULT_VAULT_FILE; // data/card-vault.json (relative to CWD)
-const absVaultPath = path.isAbsolute(vaultPath)
-  ? vaultPath
-  : path.join(ROOT, vaultPath);
+// ── Load the existing local vault ──────────────────────────────────────────────
+const vaultPath = process.env.CARD_VAULT_FILE || path.join(ROOT, "data", "card-vault.json");
+const absVaultPath = path.resolve(ROOT, vaultPath);
 
 if (!fs.existsSync(absVaultPath)) {
   console.error(
     `\n❌ Vault file not found: ${absVaultPath}\n` +
-      `   Create data/card-vault.json (see summary for the seed template).\n`
+      `   Restore the existing local vault or set CARD_VAULT_FILE to its path.\n` +
+      `   This renderer will not create a demo card or invent vault facts.\n`
   );
   process.exit(1);
 }
@@ -70,7 +74,8 @@ if (cardIdArg) {
     process.exit(1);
   }
 } else {
-  card = getFirstCardWithPhoto(vault);
+  // Follow vault order exactly; do not silently skip to a later card if the first photo needs review.
+  card = getFirstVaultCardWithPhoto(vault);
   if (!card) {
     console.error(`\n❌ No card with a photo found in the vault.\n`);
     process.exit(1);
@@ -84,13 +89,23 @@ if (card.needsReview) {
   process.exit(1);
 }
 
+const storedCardProps = buildCardShowcaseProps(card);
+const missingFacts = getMissingCardShowcaseFacts(storedCardProps);
+if (missingFacts.length) {
+  console.error(
+    `\n❌ Card "${card.id}" is missing stored showcase facts: ${missingFacts.join(", ")}.\n` +
+      `   Update/confirm the vault record first; the renderer will not fill them in.\n`
+  );
+  process.exit(1);
+}
+
 if (!card.frontImage) {
   console.error(`\n❌ Card "${card.id}" has no frontImage.\n`);
   process.exit(1);
 }
 
 console.log(`\n📦  Card selected: ${card.id}`);
-console.log(`    ${card.fields?.player ?? "?"} | ${card.fields?.set ?? "?"} | ${card.fields?.year ?? "?"} | ${card.fields?.cardNumber ?? "?"}`);
+console.log(`    ${storedCardProps.cardName} | ${storedCardProps.setName} | ${storedCardProps.year} | ${storedCardProps.cardNumber}`);
 
 // ── Resolve photo path & encode as base64 Data URI ─────────────────────────
 // Remotion renders inside Chrome headless. Local file:// URLs are blocked by Chrome security,
@@ -99,27 +114,60 @@ console.log(`    ${card.fields?.player ?? "?"} | ${card.fields?.set ?? "?"} | ${
 // with zero network requests and no security blocks.
 
 function frontImageToAbsPath(frontImage) {
-  const relative = frontImage.startsWith("/")
-    ? frontImage.slice(1)
-    : frontImage;
-  return path.join(ROOT, "public", relative);
+  const value = typeof frontImage === "string" ? frontImage.trim() : "";
+  if (!value) return null;
+  if (/^https?:\/\//i.test(value)) {
+    throw new Error("The vault photo must be a local file so the card can be isolated without a network service.");
+  }
+
+  const publicRelativePath = value.replace(/^[\\/]+/, "");
+  const candidates = path.isAbsolute(value)
+    ? [
+        value,
+        path.resolve(ROOT, "public", publicRelativePath),
+        path.resolve(ROOT, publicRelativePath),
+      ]
+    : [
+        path.resolve(ROOT, "public", publicRelativePath),
+        path.resolve(ROOT, value),
+      ];
+
+  return candidates.find((candidate) => {
+    try {
+      return fs.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  }) || candidates[0];
 }
 
-const photoAbsPath = frontImageToAbsPath(card.frontImage);
+let photoAbsPath;
+try {
+  photoAbsPath = frontImageToAbsPath(card.frontImage);
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`\n❌ Could not use the vault photo: ${message}\n`);
+  process.exit(1);
+}
 
-if (!fs.existsSync(photoAbsPath)) {
-  console.error(`\n❌ Photo not found on disk: ${photoAbsPath}\n`);
+if (!photoAbsPath || !fs.existsSync(photoAbsPath) || !fs.statSync(photoAbsPath).isFile()) {
+  console.error(`\n❌ Photo not found on disk: ${photoAbsPath || card.frontImage}\n`);
   process.exit(1);
 }
 
 // ── Card-only crop (no hands, no room) & base64 Data URL ─────────────────────
 // The reel must show ONLY the card. scripts/crop_card.py finds the card,
-// flattens it, cuts it out with rounded corners and takes any finger that
-// lies over the card's edge off the result. Results are cached in
-// public/uploads/cards-cropped/<version>/. If the crop fails we STOP:
-// rendering the raw phone photo is never an acceptable fallback.
+// flattens it, cuts it out with rounded corners and removes eligible fingers
+// from the card edge. Results are cached under the versioned folder so old crops
+// cannot survive a cropper fix; the content hash also prevents filename collisions.
+// If the crop fails we STOP: rendering the raw phone photo is never acceptable.
 const croppedDir = cropCacheDir(ROOT);
-const croppedPath = cropCachePath(ROOT, photoAbsPath);
+const sourceImageHash = createHash("sha256")
+  .update(fs.readFileSync(photoAbsPath))
+  .digest("hex")
+  .slice(0, 16);
+const versionedCropPath = cropCachePath(ROOT, photoAbsPath);
+const croppedPath = versionedCropPath.replace(/\.png$/i, `-${sourceImageHash}.png`);
 
 if (!fs.existsSync(croppedPath)) {
   fs.mkdirSync(croppedDir, { recursive: true });
@@ -148,34 +196,8 @@ const croppedBuffer = fs.readFileSync(croppedPath);
 const photoUrl = `data:image/png;base64,${croppedBuffer.toString("base64")}`;
 console.log(`    ✅ Card-only image: ${path.relative(ROOT, croppedPath)} (${Math.round(croppedBuffer.length / 1024)} KB)`);
 
-// ── Build CardShowcaseProps ───────────────────────────────────────────────────
-const f = card.fields ?? {};
-
-const cardName = (f.player || f.team || "CARD").toUpperCase();
-const setName = f.set ?? "";
-const year = f.year ?? null;
-const cardNumber = f.cardNumber ?? null;
-
-// Price: ONLY if vault has a finite positive number stored. NEVER invent.
-const suggestedPrice =
-  typeof card.price === "number" && Number.isFinite(card.price) && card.price > 0
-    ? card.price
-    : null;
-
-const cardShowcaseProps = {
-  cardName,
-  setName,
-  year,
-  cardNumber,
-  photoUrl,
-  suggestedPrice,
-  brandName: "JARDIN'S OUTPOST",
-  subBrand: "BOSSLISTERS",
-  callToAction: "FROM THE VAULT",
-  handle: "@jardinsoutpost",
-  searchLine: "Find on eBay: Jardin's Outpost",
-  musicUrl: null,
-};
+// ── Build props from this vault row; no card data is re-entered here ──────────
+const cardShowcaseProps = buildCardShowcaseProps(card, photoUrl);
 
 console.log(`\n🎬  Showcase props:`);
 console.log(`    Card Name  : ${cardShowcaseProps.cardName}`);
@@ -183,7 +205,7 @@ console.log(`    Set        : ${cardShowcaseProps.setName}`);
 console.log(`    Year       : ${cardShowcaseProps.year}`);
 console.log(`    Card #     : ${cardShowcaseProps.cardNumber}`);
 console.log(
-  `    Price      : ${cardShowcaseProps.suggestedPrice !== null ? `$${cardShowcaseProps.suggestedPrice.toFixed(2)}` : "(none — not stored in vault)"}`
+  `    Price      : ${cardShowcaseProps.customerPrice !== null ? `$${cardShowcaseProps.customerPrice.toFixed(2)}` : "(none — not stored in vault)"}`
 );
 console.log(`    Card image : ${path.relative(ROOT, croppedPath)}`);
 
@@ -220,6 +242,18 @@ if (!composition) {
   process.exit(1);
 }
 
+const actualFormat = {
+  width: composition.width,
+  height: composition.height,
+  fps: composition.fps,
+  durationInFrames: composition.durationInFrames,
+};
+if (Object.keys(CARD_SHOWCASE_FORMAT).some((key) => actualFormat[key] !== CARD_SHOWCASE_FORMAT[key])) {
+  throw new Error(
+    `CardShowcase format mismatch: expected ${JSON.stringify(CARD_SHOWCASE_FORMAT)}, got ${JSON.stringify(actualFormat)}`
+  );
+}
+
 console.log(
   `    ✅ Composition found: CardShowcase (${composition.width}×${composition.height}, ${composition.durationInFrames} frames @ ${composition.fps}fps)`
 );
@@ -254,17 +288,13 @@ console.log(`
   CARD SHOWCASE RENDER COMPLETE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Card used   : ${card.id}
-               ${card.fields?.player ?? "?"} · ${card.fields?.set ?? "?"} · ${card.fields?.year ?? "?"} · ${card.fields?.cardNumber ?? "?"}
+               ${cardShowcaseProps.cardName} · ${cardShowcaseProps.setName} · ${cardShowcaseProps.year} · ${cardShowcaseProps.cardNumber}
   Output file : ${outputFile}
   File size   : ${sizeMB} MB
-  Dimensions  : 1080×1920 (9:16) · 12s · h264
-  Price shown : ${suggestedPrice !== null ? `$${suggestedPrice.toFixed(2)} (from vault)` : "none (not stored)"}
+  Dimensions  : ${composition.width}×${composition.height} (9:16) · ${composition.durationInFrames / composition.fps}s · h264
+  Price shown : ${cardShowcaseProps.customerPrice !== null ? `$${cardShowcaseProps.customerPrice.toFixed(2)} (from vault)` : "none (not stored)"}
 
-  To re-render this card:
-    cd C:\\Users\\jjard\\claude\\BossListers
-    node scripts/render-card-showcase.mjs ${card.id}
-
-  To render any card by ID:
-    node scripts/render-card-showcase.mjs <card-id>
+  Re-render this card: node scripts/render-card-showcase.mjs ${card.id}
+  Render any card:     node scripts/render-card-showcase.mjs <card-id>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 `);

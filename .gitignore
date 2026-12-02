@@ -15,6 +15,7 @@ scripts/boss-kisters-mvp.txt
 data
 public/uploads/*
 !public/uploads/.gitkeep
+!public/uploads/oddish-lost-origin-test-placeholder.png
 .env
 .env.local
 .vercel

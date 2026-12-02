@@ -235,6 +235,20 @@ test("video studio: templates are data-driven and getTemplate falls back to the 
 
   assert.equal(VIDEO_TEMPLATES.length, 7); // includes card-showcase
   assert.equal(getTemplate("fast-product-sale").name, "Fast Product Sale");
+  assert.deepEqual(
+    {
+      id: getTemplate("card-showcase").id,
+      projectType: getTemplate("card-showcase").projectType,
+      defaultSceneSeconds: getTemplate("card-showcase").defaultSceneSeconds,
+      defaultCta: getTemplate("card-showcase").defaultCta,
+    },
+    {
+      id: "card-showcase",
+      projectType: "CARD_SHOWCASE",
+      defaultSceneSeconds: 12,
+      defaultCta: "FOLLOW FOR DAILY FINDS",
+    }
+  );
   assert.equal(getTemplate("does-not-exist"), VIDEO_TEMPLATES[0]);
 });
 

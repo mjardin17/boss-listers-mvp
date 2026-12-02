@@ -2,8 +2,21 @@
 // Saves extracted Omni-Lister product directly to Supabase products table
 
 const { createClient } = require("@supabase/supabase-js");
-const { ensurePublicUrl } = require("../../../lib/supabaseStorage");
+const { ensurePublicUrl, ensurePublicBucketExists, uploadPublicImage } = require("../../../lib/supabaseStorage");
 const { requireSession } = require("../../../lib/requireSession");
+
+export const config = { api: { bodyParser: { sizeLimit: "20mb" } } };
+
+function parseImageDataUrl(value) {
+  if (typeof value !== "string") return null;
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(value);
+  if (!match) return null;
+  const buffer = Buffer.from(match[2], "base64");
+  if (!buffer.length || buffer.length > 12 * 1024 * 1024) {
+    throw new Error("Processed product photo is too large.");
+  }
+  return { buffer, contentType: match[1] };
+}
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -53,7 +66,15 @@ export default async function handler(req, res) {
     }
 
     const rawImageUrl = product.image_url || (Array.isArray(product.keyframes) && (product.keyframes[0]?.url || product.keyframes[0]?.dataUrl)) || null;
-    const resolvedImageUrl = await ensurePublicUrl(rawImageUrl);
+    const imageData = parseImageDataUrl(rawImageUrl);
+    let resolvedImageUrl = rawImageUrl;
+    if (imageData) {
+      await ensurePublicBucketExists();
+      const extension = imageData.contentType === "image/png" ? "png" : imageData.contentType === "image/webp" ? "webp" : "jpg";
+      resolvedImageUrl = await uploadPublicImage(imageData.buffer, `omni-cutout-${Date.now()}.${extension}`, imageData.contentType);
+    } else {
+      resolvedImageUrl = await ensurePublicUrl(rawImageUrl);
+    }
 
     const inventoryRow = {
       tenant_id: targetTenantId,
