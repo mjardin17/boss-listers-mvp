@@ -168,3 +168,51 @@ test("book draft: the route needs the key and only answers POST", () => {
   assert.match(src, /req\.method !== "POST"/);
   assert.ok(c.EMPIRE_ROUTES.includes("/empire/books/draft"));
 });
+
+const PNG = "data:image/png;base64," + Buffer.from("89504e470d0a1a0a00000000", "hex").toString("base64");
+
+test("book draft cover: a data URL is uploaded with the existing photo storage and becomes the draft photo", async () => {
+  let saved = null, up = null;
+  const r = await c.addBookDraft({
+    tenantId: "t", input: { title: "A Book", cover_data_url: PNG, cover_file: "cover.png" },
+    insertStockItem: async (row) => { saved = row; return row; },
+    uploadImage: async (buf, name, type) => { up = { len: buf.length, name, type }; return "https://img.example/public/product-photos/uploads/1-cover.png"; },
+    now: 3000,
+  });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(up.type, "image/png");
+  assert.match(up.name, /^IH-.*-cover\.png$/);
+  assert.ok(up.len > 0);
+  assert.strictEqual(saved.image_url, "https://img.example/public/product-photos/uploads/1-cover.png");
+  assert.match(saved.description, /Cover: https:\/\/img\.example/);
+  assert.strictEqual(r.body.package.coverUploaded, true);
+  assert.strictEqual(r.body.item.stage, "needs_review");     // photo present: complete, waiting for Josh
+  assert.strictEqual(saved.published, false);
+  assert.strictEqual(saved.approved_at, null);
+});
+
+test("book draft cover: dryRun checks the cover but uploads nothing", async () => {
+  const r = await c.addBookDraft({ tenantId: "t", input: { title: "A Book", cover_data_url: PNG, dryRun: true }, insertStockItem: async () => assert.fail("no save"), uploadImage: async () => assert.fail("no upload") });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.wouldCreate.coverReceived, true);
+  assert.strictEqual(r.body.wouldCreate.coverUploaded, false);
+});
+
+test("book draft cover: a bad cover is refused; a failed upload still saves the draft without a photo and leaks nothing", async () => {
+  const boom = async () => assert.fail("must not save");
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", cover_data_url: "data:text/html;base64,AAAA" }, insertStockItem: boom })).status, 400);
+  assert.strictEqual((await c.addBookDraft({ tenantId: "t", input: { title: "A", cover_data_url: "not a data url" }, insertStockItem: boom })).status, 400);
+  let saved = null;
+  const r = await c.addBookDraft({ tenantId: "t", input: { title: "A", cover_data_url: PNG }, insertStockItem: async (row) => { saved = row; return row; }, uploadImage: async () => { throw new Error("Supabase service-secret-xyz refused"); } });
+  assert.strictEqual(r.status, 201);
+  assert.strictEqual(saved.image_url, null);
+  assert.strictEqual(r.body.package.coverUploaded, false);
+  assert.ok(!JSON.stringify(r.body).includes("service-secret-xyz"));
+  assert.strictEqual(r.body.item.stage, "intake");
+});
+
+test("book draft cover: the route uses the Stock page's photo storage and allows a cover-sized body", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "pages", "api", "empire", "books", "draft.js"), "utf8");
+  assert.match(src, /uploadPublicImage/);
+  assert.match(src, /sizeLimit: "12mb"/);
+});
