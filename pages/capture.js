@@ -198,6 +198,7 @@ export default function Capture() {
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
+  const [previewOnly, setPreviewOnly] = useState(false);
   const router = useRouter();
   const [result, setResult] = useState(null);
   const [priceSignals, setPriceSignals] = useState(null);
@@ -360,6 +361,7 @@ export default function Capture() {
       photosRef.current.forEach((p) => formData.append("photos", p.file, p.file.name || "photo.jpg"));
       formData.append("sessionId", getSessionId());
       formData.append("generate", "true");
+      if (previewOnly) formData.append("dryRun", "true");
 
       const timeoutError = Object.assign(
         new Error("Listing generation took too long. Your photos are still here — try again."),
@@ -638,6 +640,15 @@ export default function Capture() {
           {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
           {compressing && <p className="muted">Saving a smaller copy of your photo so the phone doesn't restart…</p>}
 
+          <label style={{ display: "flex", gap: "0.6rem", alignItems: "flex-start", margin: "0.75rem 0", fontSize: "0.95rem" }}>
+            <input
+              type="checkbox"
+              checked={previewOnly}
+              onChange={(event) => setPreviewOnly(event.target.checked)}
+              style={{ marginTop: "0.2rem" }}
+            />
+            <span>Preview only — don’t save a listing or add this to inventory</span>
+          </label>
           <button
             type="button"
             className="btn-primary"
@@ -679,6 +690,9 @@ export default function Capture() {
       {result && (
         <div>
           <h2 style={{ fontSize: "1.1rem" }}>{displayTitle}</h2>
+          {result.dryRun && (
+            <p className="muted">Preview only. Nothing was saved to inventory and no photo was published.</p>
+          )}
           {displaySummary && <p className="muted">{displaySummary}</p>}
           {result.scanStatus?.warning && result.scanStatus.warning !== displaySummary && (
             <p style={{ color: "var(--danger)" }}>{result.scanStatus.warning}</p>

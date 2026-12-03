@@ -52,6 +52,7 @@ export default function CardVaultPage() {
   const [reelBusyId, setReelBusyId] = useState("");
   const [reelErrors, setReelErrors] = useState({});
   const [reelUrls, setReelUrls] = useState({});
+  const [showcaseMode, setShowcaseMode] = useState(false);
 
   useEffect(() => {
     if (requireSession()) setReady(true);
@@ -237,6 +238,9 @@ export default function CardVaultPage() {
           <p className="muted" style={{ fontSize: 13, marginBottom: 0 }}>Private card photos and facts · no auto-listing or auto-posting</p>
         </div>
         <nav style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="nav-link" onClick={() => setShowcaseMode((on) => !on)}>
+            {showcaseMode ? "Exit showcase" : "Card showcase mode"}
+          </button>
           <Link className="nav-link" href="/card-scan">Scan a card</Link>
           <Link className="nav-link" href="/inventory">Inventory</Link>
           <Link className="nav-link" href="/omni-lister">Omni Lister</Link>
@@ -290,11 +294,21 @@ export default function CardVaultPage() {
       </section>
 
       <section>
-        <h2>Your cards</h2>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <h2 style={{ marginBottom: 0 }}>{showcaseMode ? "Card showcase" : "Your cards"}</h2>
+          <button type="button" className="btn-primary" onClick={() => setShowcaseMode((on) => !on)}>
+            {showcaseMode ? "Back to vault list" : "Open card showcase mode"}
+          </button>
+        </div>
+        {showcaseMode && (
+          <p className="muted" style={{ fontSize: 13 }}>
+            Showcase uses the photo and facts already stored on each card. Making a reel does not publish or change a price.
+          </p>
+        )}
         {loading && <p>Loading your private vault…</p>}
         {!loading && !cards.length && <p className="muted">No cards yet. Add one above or scan a card to save it here.</p>}
         {listError && <p role="alert" style={{ color: "var(--danger, #f87171)", fontSize: 13 }}>{listError}</p>}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 16 }}>
+        <div style={{ display: "grid", gridTemplateColumns: showcaseMode ? "repeat(auto-fit, minmax(320px, 1fr))" : "repeat(auto-fit, minmax(270px, 1fr))", gap: 16, marginTop: 16 }}>
           {cards.map((card) => {
             const reelUrl = reelUrls[card.id] || card.showcaseReelUrl || "";
             const itemPrice = typeof card.price === "number" && Number.isFinite(card.price) && card.price > 0

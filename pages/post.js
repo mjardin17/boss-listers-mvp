@@ -6,6 +6,7 @@ import { LIVE_CONFIRM } from "../lib/liveConfirm";
 
 const PLATFORMS = [
   { id: "ebay", label: "eBay", color: "#E53238" },
+  { id: "whatnot", label: "Whatnot", color: "#F5C518" },
   { id: "amazon", label: "Amazon", color: "#FF9900" },
   { id: "etsy", label: "Etsy", color: "#F1641E" },
   { id: "facebook", label: "Facebook Shop (Page catalog)", color: "#1877F2" },
