@@ -27,6 +27,7 @@ const PUBLIC_ALLOWLIST = new Set([
   "channels/tiktok-shop/callback.js",
   "oauth/[platform]/callback.js",
   "public/app-icon.js", // the public 1024px app icon for developer portals, no data
+  "market/search.js", // HomeCount lookups: constant-time check of the shared x-sync-key (HOMECOUNT_SYNC_KEY)
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token

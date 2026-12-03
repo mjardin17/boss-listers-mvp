@@ -1,12 +1,19 @@
 // lib/assistant/providerRouter.ts
 // Which AI writes the replies.
 //
-// The order is the rule the owner asked for:
-//   1. Gemini      — free tier, best quality per dollar, tried first
-//   2. Local       — Ollama on the owner's own Windows machine, free forever
-//   3. DeepSeek    — paid but very cheap, first paid backup
-//   4. OpenAI      — paid, only as a backup
-//   5. Anthropic   — paid, only as a backup
+// The order is the rule the owner asked for: free first, then cheap, and the
+// next one takes over when one fails, runs out of quota or answers badly.
+// Never remove a provider; add more.
+//   1. Gemini       — free tier
+//   2. Groq         — free tier, very fast
+//   3. Mistral      — free tier
+//   4. GitHub       — free GitHub Models
+//   5. NVIDIA       — free starter credits
+//   6. HuggingFace  — free router
+//   7. Local        — Ollama on the owner's own machine, free forever, works offline
+//   8. DeepSeek     — paid but very cheap, first paid backup
+//   9. OpenAI       — paid, only as a backup
+//  10. Anthropic    — paid, only as a backup
 //
 // Every key is read from the server environment at call time. A key is never
 // written into a file, returned to the browser, or printed in a log line.
@@ -14,17 +21,57 @@
 import { z } from "zod";
 import { AiReplySchema, type AiReply } from "./types";
 
-export type AiProviderId = "gemini" | "local" | "deepseek" | "openai" | "anthropic";
+export type AiProviderId =
+  | "gemini"
+  | "groq"
+  | "mistral"
+  | "github"
+  | "nvidia"
+  | "huggingface"
+  | "local"
+  | "deepseek"
+  | "openai"
+  | "anthropic";
 
-export const PROVIDER_ORDER: AiProviderId[] = ["gemini", "local", "deepseek", "openai", "anthropic"];
+export const PROVIDER_ORDER: AiProviderId[] = [
+  "gemini",
+  "groq",
+  "mistral",
+  "github",
+  "nvidia",
+  "huggingface",
+  "local",
+  "deepseek",
+  "openai",
+  "anthropic",
+];
 
 export const PROVIDER_LABELS: Record<AiProviderId, string> = {
   gemini: "Gemini",
+  groq: "Groq",
+  mistral: "Mistral",
+  github: "GitHub Models",
+  nvidia: "NVIDIA",
+  huggingface: "HuggingFace",
   local: "Local model",
   deepseek: "DeepSeek",
   openai: "OpenAI",
   anthropic: "Anthropic",
 };
+
+/** Free OpenAI-compatible providers: one table, one caller. */
+type FreeProviderId = "groq" | "mistral" | "github" | "nvidia" | "huggingface";
+const FREE_PROVIDERS: Record<FreeProviderId, { url: string; keyVar: string; modelVar: string; model: string; jsonMode: boolean }> = {
+  groq: { url: "https://api.groq.com/openai/v1/chat/completions", keyVar: "GROQ_API_KEY", modelVar: "ASSISTANT_GROQ_MODEL", model: "openai/gpt-oss-120b", jsonMode: true },
+  mistral: { url: "https://api.mistral.ai/v1/chat/completions", keyVar: "MISTRAL_API_KEY", modelVar: "ASSISTANT_MISTRAL_MODEL", model: "mistral-small-latest", jsonMode: true },
+  github: { url: "https://models.github.ai/inference/chat/completions", keyVar: "GITHUB_MODELS_TOKEN", modelVar: "ASSISTANT_GITHUB_MODEL", model: "openai/gpt-4.1-mini", jsonMode: true },
+  nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", keyVar: "NVIDIA_API_KEY", modelVar: "ASSISTANT_NVIDIA_MODEL", model: "nvidia/nemotron-3.5-lightning-30b-a3b", jsonMode: false },
+  huggingface: { url: "https://router.huggingface.co/v1/chat/completions", keyVar: "HF_TOKEN", modelVar: "ASSISTANT_HF_MODEL", model: "meta-llama/Llama-3.1-8B-Instruct", jsonMode: false },
+};
+
+function isFreeProvider(provider: AiProviderId): provider is FreeProviderId {
+  return provider in FREE_PROVIDERS;
+}
 
 export type AiRequest = {
   /** The instructions that tell the model how to behave. */
@@ -151,8 +198,9 @@ async function callLocal(request: AiRequest, options: ProviderOptions): Promise<
   let model = wanted;
   if (!model) {
     const preferred = ["qwen3", "qwen2.5", "llama3.2", "llama3.1", "mistral", "phi4", "gemma3"];
+    // Best model first: walk the preference list, not the install order.
     model =
-      installed.find((name: string) => preferred.some((pick) => name.toLowerCase().includes(pick))) ||
+      preferred.map((pick) => installed.find((name: string) => name.toLowerCase().includes(pick))).find(Boolean) ||
       installed[0] ||
       "";
   }
@@ -271,6 +319,46 @@ async function callAnthropic(request: AiRequest, options: ProviderOptions): Prom
   return { provider: "anthropic", model, text };
 }
 
+async function callFree(provider: FreeProviderId, request: AiRequest, options: ProviderOptions): Promise<AiResult> {
+  const env = envOf(options);
+  const spec = FREE_PROVIDERS[provider];
+  const apiKey = trimmed(env[spec.keyVar]);
+  if (!apiKey) throw new Error(`${spec.keyVar} is not set.`);
+  const model = trimmed(env[spec.modelVar]) || spec.model;
+  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const messages: { role: string; content: string }[] = [];
+  if (request.system) messages.push({ role: "system", content: request.system });
+  messages.push({ role: "user", content: `${request.prompt}\n\nAnswer in JSON.` });
+  const res = await fetchImpl(spec.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: request.temperature ?? 0.4,
+      max_tokens: request.maxTokens ?? 1024,
+      ...(spec.jsonMode ? { response_format: { type: "json_object" } } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`${PROVIDER_LABELS[provider]} failed (${res.status}): ${String(detail).slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const text = json?.choices?.[0]?.message?.content || "";
+  if (!text.trim()) throw new Error(`${PROVIDER_LABELS[provider]} sent back an empty answer.`);
+  return { provider, model, text };
+}
+
+function callProvider(provider: AiProviderId, request: AiRequest, options: ProviderOptions): Promise<AiResult> {
+  if (provider === "gemini") return callGemini(request, options);
+  if (isFreeProvider(provider)) return callFree(provider, request, options);
+  if (provider === "local") return callLocal(request, options);
+  if (provider === "deepseek") return callDeepSeek(request, options);
+  if (provider === "openai") return callOpenAi(request, options);
+  return callAnthropic(request, options);
+}
+
 /**
  * Asks the providers in order until one answers. The first one that works
  * wins; the ones that did not are listed so the page can say which model
@@ -281,12 +369,7 @@ export async function generateText(request: AiRequest, options: ProviderOptions 
   const skipped: { provider: AiProviderId; reason: string }[] = [];
   for (const provider of PROVIDER_ORDER) {
     try {
-      let result: AiResult;
-      if (provider === "gemini") result = await callGemini(request, options);
-      else if (provider === "local") result = await callLocal(request, options);
-      else if (provider === "deepseek") result = await callDeepSeek(request, options);
-      else if (provider === "openai") result = await callOpenAi(request, options);
-      else result = await callAnthropic(request, options);
+      const result = await callProvider(provider, request, options);
       return skipped.length ? { ...result, skipped } : result;
     } catch (error: any) {
       skipped.push({ provider, reason: String(error?.message || error).slice(0, 200) });
@@ -310,12 +393,7 @@ export async function generateReply(
   const attempts: { provider: AiProviderId; reason: string }[] = [];
   for (const provider of PROVIDER_ORDER) {
     try {
-      let result: AiResult;
-      if (provider === "gemini") result = await callGemini(request, options);
-      else if (provider === "local") result = await callLocal(request, options);
-      else if (provider === "deepseek") result = await callDeepSeek(request, options);
-      else if (provider === "openai") result = await callOpenAi(request, options);
-      else result = await callAnthropic(request, options);
+      const result = await callProvider(provider, request, options);
       const parsed = extractJson(result.text);
       const reply = AiReplySchema.parse(parsed);
       const skipped = [...attempts, ...(result.skipped || [])];
@@ -337,6 +415,8 @@ export function providerStatus(options: ProviderOptions = {}) {
     const ready =
       provider === "gemini"
         ? Boolean(trimmed(env.GEMINI_API_KEY))
+        : isFreeProvider(provider)
+          ? Boolean(trimmed(env[FREE_PROVIDERS[provider].keyVar]))
         : provider === "deepseek"
           ? Boolean(trimmed(env.DEEPSEEK_API_KEY))
           : provider === "openai"

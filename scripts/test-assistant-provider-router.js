@@ -24,8 +24,10 @@ function failingFetch(status, body) {
   });
 }
 
-test("the AI is tried in the order the owner asked for: Gemini, then local, then paid", () => {
-  assert.deepStrictEqual(PROVIDER_ORDER, ["gemini", "local", "openai", "anthropic"]);
+test("the AI is tried in the order the owner asked for: free cloud, then local, then cheap, then paid", () => {
+  assert.deepStrictEqual(PROVIDER_ORDER, [
+    "gemini", "groq", "mistral", "github", "nvidia", "huggingface", "local", "deepseek", "openai", "anthropic",
+  ]);
 });
 
 test("JSON is pulled out of a plain answer, a fenced answer and a noisy answer", () => {
@@ -95,7 +97,7 @@ test("a paid model is only used after the free ones are tried", async () => {
   assert.equal(result.provider, "openai");
   assert.deepStrictEqual(
     result.skipped.map((entry) => entry.provider),
-    ["gemini", "local"],
+    ["gemini", "groq", "mistral", "github", "nvidia", "huggingface", "local", "deepseek"],
   );
 });
 
@@ -141,6 +143,22 @@ test("a reply in the wrong shape is thrown away and the next model is tried", as
   assert.equal(call, 3);
   assert.equal(result.provider, "openai");
   assert.equal(result.reply.body, "b");
+});
+
+test("a free cloud model answers before the local model when its key is set", async () => {
+  const result = await generateText(
+    { prompt: "hello" },
+    {
+      env: { GROQ_API_KEY: "free-key" },
+      fetchImpl: async (url, init) => {
+        assert.ok(url.includes("api.groq.com"), "only Groq should be asked");
+        assert.equal(init.headers.Authorization, "Bearer free-key");
+        return { ok: true, json: async () => ({ choices: [{ message: { content: '{"ok":true}' } }] }) };
+      },
+    },
+  );
+  assert.equal(result.provider, "groq");
+  assert.deepStrictEqual(result.skipped.map((entry) => entry.provider), ["gemini"]);
 });
 
 test("the page is told which models could be used without spending anything", () => {
