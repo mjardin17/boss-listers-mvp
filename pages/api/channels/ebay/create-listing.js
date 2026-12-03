@@ -24,6 +24,7 @@
 
 const { EbayConnector } = require("../../../../lib/channels/apiConnectors");
 const groupListing = require("../../../../lib/channels/ebayGroupListing");
+const { MultiPlatformPoster } = require("../../../../lib/multiPlatformPoster");
 const { requireSession } = require("../../../../lib/requireSession");
 const { ensurePublicUrl } = require("../../../../lib/supabaseStorage");
 
@@ -46,7 +47,7 @@ const inFilter = (column, values) =>
 /** The members' real inventory rows, one query. Unknown SKUs are a 404, never silently skipped. */
 async function loadMembers(tenantId, skus) {
   const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/products?${inFilter("sku", skus)}&${inFilter("tenant_id", [tenantId])}&select=id,sku,quantity,status,ebay_listing_id&limit=500`,
+    `${SUPABASE_URL}/rest/v1/products?${inFilter("sku", skus)}&${inFilter("tenant_id", [tenantId])}&select=id,sku,quantity,status,ebay_listing_id,listing_config&limit=500`,
     { headers: supabaseHeaders() }
   );
   if (!res.ok) {
@@ -89,6 +90,17 @@ async function handleGroup(req, res, dryRun, confirm) {
   if (!group || skus.length !== (group.items || []).length || !skus.length) {
     return res.status(400).json({ ok: false, code: "missing_fields", error: "group.items with one SKU per item is required." });
   }
+
+  // Which sites take this group. eBay is always part of the flow (its group listing is the
+  // master the stock engine counts against); the others go through MultiPlatformPoster, which
+  // follows the support table: ONE listing with the options on Etsy/TikTok Shop/Whatnot, one
+  // listing per option on Depop/Bonanza/Amazon/Facebook/Instagram/WooCommerce.
+  const platforms = Array.isArray(req.body.platforms) && req.body.platforms.length
+    ? [...new Set(req.body.platforms.map(String))]
+    : ["ebay"];
+  const extraPlatforms = platforms.filter((p) => p !== "ebay");
+  const platformResults = {}; // per-site result, same shape in preview and live
+  const platformRefs = {}; // sku -> {platform: {listing_id}} recorded on the rows when live
 
   try {
     const members = await loadMembers(session.tenantId, skus);
@@ -138,7 +150,21 @@ async function handleGroup(req, res, dryRun, confirm) {
       confirm,
       tenantId: session.tenantId,
     });
-    if (dryRun || !result.published) return res.status(200).json(result);
+    if (dryRun || !result.published) {
+      // Preview every other selected site too — zero network per connector, same OK gate.
+      if (extraPlatforms.length) {
+        const poster = new MultiPlatformPoster();
+        Object.assign(platformResults, await poster.postGroupToPlatforms(session.tenantId, groupWithStock, extraPlatforms, { live: false }));
+        platformResults.ebay = {
+          success: false,
+          dryRun: true,
+          note: "eBay dry run — the group was planned, nothing was posted.",
+          plan: result.plan,
+        };
+        return res.status(200).json({ ...result, platforms: platformResults });
+      }
+      return res.status(200).json(result);
+    }
 
     // ── Live: link first, end old listings last ──────────────────────────
     const listingId = String(result.listingId);
@@ -191,6 +217,34 @@ async function handleGroup(req, res, dryRun, confirm) {
       }
     }
 
+    // The other selected sites, now that eBay is safely linked and the old listings are
+    // down. Same confirm as eBay (we only get here live). Each success records its
+    // listing id against the member rows so the automatic sync can push quantities back.
+    platformResults.ebay = { success: true, listingId, url: result.url, mode: "native" };
+    if (extraPlatforms.length) {
+      const poster = new MultiPlatformPoster();
+      const posted = await poster.postGroupToPlatforms(session.tenantId, groupWithStock, extraPlatforms, { live: true });
+      const at = new Date().toISOString();
+      for (const [platform, r] of Object.entries(posted)) {
+        platformResults[platform] = r;
+        if (!r || !r.success) continue;
+        if (r.mode === "native" && r.listingId) {
+          const ref = check.mode === "lot"
+            ? { listing_id: r.listingId, lot: true, sku: (group && group.parent_sku) || check.normalized.items[0].sku, at }
+            : { listing_id: r.listingId, at };
+          for (const it of check.normalized.items) {
+            platformRefs[it.sku] = { ...(platformRefs[it.sku] || {}), [platform]: ref };
+          }
+        } else if (r.mode === "separate-listings" && Array.isArray(r.options)) {
+          for (const o of r.options) {
+            if (o && o.success && o.listingId) {
+              platformRefs[o.sku] = { ...(platformRefs[o.sku] || {}), [platform]: { listing_id: o.listingId, at } };
+            }
+          }
+        }
+      }
+    }
+
     // Everything that was still a draft just went live: flip it. Variation parents and
     // their options arrive as drafts (so can anything listed straight from "List this"),
     // and only rows still in draft flip — published members are untouched. A variation
@@ -205,6 +259,16 @@ async function handleGroup(req, res, dryRun, confirm) {
           `${inFilter("sku", flipSkus)}&${inFilter("tenant_id", [session.tenantId])}&status=eq.draft`,
           { status: "active" }
         );
+        // The other sites' listing ids, recorded against each member row — this is
+        // what the automatic sync reads to push quantities back to Etsy/TikTok/…
+        for (const [sku, refs] of Object.entries(platformRefs)) {
+          const row = members.get(sku);
+          if (!row) continue;
+          const existing = row.listing_config || {};
+          const merged = { ...existing, platforms: { ...(existing.platforms || {}), ...refs }, updated_at: new Date().toISOString() };
+          await patchProducts(`${inFilter("sku", [sku])}&${inFilter("tenant_id", [session.tenantId])}`, { listing_config: merged });
+          row.listing_config = merged;
+        }
         if (parentSku) {
           const shellRes = await fetch(
             `${SUPABASE_URL}/rest/v1/products?${inFilter("sku", [parentSku])}&${inFilter("tenant_id", [session.tenantId])}&select=listing_config&limit=1`,
@@ -222,6 +286,7 @@ async function handleGroup(req, res, dryRun, confirm) {
       }
     }
 
+    const platformFailures = Object.entries(platformResults).filter(([, r]) => r && r.success === false).map(([p]) => p);
     return res.status(200).json({
       ok: true,
       published: true,
@@ -233,8 +298,9 @@ async function handleGroup(req, res, dryRun, confirm) {
       end_failed: endFailed,
       plan: result.plan,
       parent_activated: parent_activated,
-      ...(linkErrors.length || endFailed.length
-        ? { warning: "Posted, but some follow-up steps failed — see link_errors / end_failed." }
+      platforms: platformResults,
+      ...(linkErrors.length || endFailed.length || platformFailures.length
+        ? { warning: `Posted, but some follow-up steps failed — see link_errors / end_failed${platformFailures.length ? `, and the platforms map (${platformFailures.join(", ")})` : ""}.` }
         : {}),
     });
   } catch (err) {
