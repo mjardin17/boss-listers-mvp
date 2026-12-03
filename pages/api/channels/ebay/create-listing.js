@@ -191,6 +191,37 @@ async function handleGroup(req, res, dryRun, confirm) {
       }
     }
 
+    // Everything that was still a draft just went live: flip it. Variation parents and
+    // their options arrive as drafts (so can anything listed straight from "List this"),
+    // and only rows still in draft flip — published members are untouched. A variation
+    // parent shell keeps NO listing id: the stock engine counts each option, never the
+    // shell — but its listing_config records the published listing.
+    const parentSku = (group && group.parent_sku) || null;
+    let parent_activated = false;
+    {
+      const flipSkus = parentSku ? [parentSku, ...skusInGroup] : skusInGroup;
+      try {
+        await patchProducts(
+          `${inFilter("sku", flipSkus)}&${inFilter("tenant_id", [session.tenantId])}&status=eq.draft`,
+          { status: "active" }
+        );
+        if (parentSku) {
+          const shellRes = await fetch(
+            `${SUPABASE_URL}/rest/v1/products?${inFilter("sku", [parentSku])}&${inFilter("tenant_id", [session.tenantId])}&select=listing_config&limit=1`,
+            { headers: supabaseHeaders() }
+          );
+          const shellRows = shellRes.ok ? await shellRes.json() : [];
+          const config = (shellRows[0] && shellRows[0].listing_config) || {};
+          await patchProducts(`${inFilter("sku", [parentSku])}&${inFilter("tenant_id", [session.tenantId])}`, {
+            listing_config: { ...config, published: { listingId, at: new Date().toISOString() }, updated_at: new Date().toISOString() },
+          });
+          parent_activated = true;
+        }
+      } catch (err) {
+        linkErrors.push({ sku: parentSku || "members", step: "activate_rows", error: String(err.message).slice(0, 200) });
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       published: true,
@@ -201,6 +232,7 @@ async function handleGroup(req, res, dryRun, confirm) {
       ended_old_listings: endedOld,
       end_failed: endFailed,
       plan: result.plan,
+      parent_activated: parent_activated,
       ...(linkErrors.length || endFailed.length
         ? { warning: "Posted, but some follow-up steps failed — see link_errors / end_failed." }
         : {}),

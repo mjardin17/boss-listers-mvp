@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { useRouter } from "next/router";
 import { useCallback, useEffect, useState } from "react";
 import { requireSession, authedFetch } from "../../lib/clientAuth";
+import VariationBuilder, { BuyingOptions, MarketplaceCapabilityTable } from "../../components/VariationBuilder";
 
 const CONDITIONS = ["new", "used", "refurbished"];
 
@@ -183,10 +185,140 @@ export default function CreateListingPage() {
   const [groupError, setGroupError] = useState("");
   const [groupSuccess, setGroupSuccess] = useState(null);
 
+  // "List this" prefill + the solo/group suggestion ("works it out on its own").
+  const [suggestion, setSuggestion] = useState(null); // {mode, reason, siblings, item}
+  const [suggesting, setSuggesting] = useState(false);
+
+  // Variation builder: options, buying options, drafts.
+  const [variations, setVariations] = useState([]);
+  const [buying, setBuying] = useState({ multiPick: false, bundles: [], lotSwitch: true });
+  const [drafts, setDrafts] = useState([]);
+  const [activeDraft, setActiveDraft] = useState(""); // parent SKU currently open
+  const [draftState, setDraftState] = useState("");   // "Saved …" / errors
+  const [savingDraft, setSavingDraft] = useState(false);
+
   useEffect(() => {
     if (!requireSession()) return;
     setIsReady(true);
   }, []);
+
+  const router = useRouter();
+
+  // ---- "List this" prefill + the solo/group suggestion --------------------
+  // Every surface (inventory, card vault, card scanner, item scanner) opens this page
+  // with ?sku=… (a saved product) or ?prefill=<base64url json> (photos + name + set +
+  // number + condition + price). The form is filled, then the suggestion runs on its
+  // own: same set/wave in stock → the group listing is preselected with those exact
+  // items; otherwise it stays solo. The seller still checks everything and presses OK.
+  const runSuggest = useCallback(async (params) => {
+    setSuggesting(true);
+    try {
+      const qs = new URLSearchParams(
+        Object.entries(params).filter(([, v]) => v != null && v !== "")
+      ).toString();
+      const res = await authedFetch(`/api/listings/suggest?${qs}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return;
+      const s = data.suggestion;
+      setSuggestion(s);
+      if (s && s.mode === "group" && s.item) {
+        const all = [s.item, ...s.siblings];
+        setGroupItems(
+          all.map((it) => ({
+            sku: it.sku,
+            title: it.title || "",
+            price: it.price != null ? String(it.price) : "",
+            quantity: String(it.quantity || 1),
+            maxQuantity: Number(it.quantity) || 1,
+            imageUrl: it.image_url || "",
+          }))
+        );
+        setListingKind("group");
+        setGroupMode("choices");
+      }
+    } catch {
+      /* a failed suggestion never blocks the listing */
+    } finally {
+      setSuggesting(false);
+    }
+  }, []);
+
+  const applyProductPrefill = useCallback((product) => {
+    setLookupData(product);
+    const images = Array.isArray(product.image_urls) && product.image_urls.length
+      ? product.image_urls
+      : product.image_url
+        ? [product.image_url]
+        : [];
+    setFormData((prev) => ({
+      ...prev,
+      title: product.title || prev.title,
+      description: product.description || prev.description,
+      price: product.price != null && Number(product.price) > 0 ? String(product.price) : prev.price,
+      quantity: product.quantity != null ? String(product.quantity) : prev.quantity,
+      condition: product.condition || prev.condition,
+      category: product.ebay_category_id || prev.category,
+      imageUrls: images.length ? images.join("\n") : prev.imageUrls,
+    }));
+  }, []);
+
+  useEffect(() => {
+    if (!router.isReady || !isReady) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { sku: qs, prefill } = router.query;
+        if (qs && typeof qs === "string" && qs.startsWith("VAULT-")) {
+          // A Card Vault card: the list-this endpoint copies its private photos to the
+          // public bucket once and returns the product this listing will use.
+          const res = await authedFetch(`/api/card-vault/${encodeURIComponent(qs.slice(6))}/list-this`, { method: "POST" });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || "Could not prepare this vault card for listing");
+          if (cancelled) return;
+          setSku(data.product_sku);
+          applyProductPrefill(data.prefill);
+          if (data.warning) setDraftState(`Note: ${data.warning}`); // reuse the drafts status line
+          await runSuggest({ sku: data.product_sku });
+        } else if (qs && typeof qs === "string") {
+          const res = await authedFetch(`/api/products/${encodeURIComponent(qs)}`);
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || "SKU not found");
+          if (cancelled) return;
+          setSku(qs);
+          applyProductPrefill(data.product);
+          if (data.product.ebay_listing_id) {
+            setSubmitError("This SKU is already linked to a listing — posting again would create a second one for the same item.");
+          }
+          await runSuggest({ sku: qs });
+        } else if (prefill && typeof prefill === "string") {
+          const json = decodeURIComponent(escape(atob(String(prefill).replace(/-/g, "+").replace(/_/g, "/"))));
+          const p = JSON.parse(json);
+          if (cancelled) return;
+          if (p.sku) setSku(String(p.sku));
+          setLookupData(p.sku ? null : p);
+          setFormData((prev) => ({
+            ...prev,
+            title: p.title || prev.title,
+            description: p.description || prev.description,
+            price: p.price != null && Number(p.price) > 0 ? String(p.price) : prev.price,
+            quantity: p.quantity != null ? String(p.quantity) : prev.quantity,
+            condition: p.condition || prev.condition,
+            category: p.ebay_category_id || prev.category,
+            imageUrls: Array.isArray(p.image_urls) && p.image_urls.length ? p.image_urls.join("\n") : prev.imageUrls,
+          }));
+          if (p.sku) await runSuggest({ sku: p.sku });
+          else await runSuggest({ title: p.title, category: p.category, set: p.set });
+        }
+        // Drafts list for the variation builder's "reopen".
+        const draftsRes = await authedFetch("/api/listings/variation-drafts");
+        const draftsData = await draftsRes.json().catch(() => ({}));
+        if (!cancelled && draftsRes.ok && draftsData.ok) setDrafts(draftsData.drafts || []);
+      } catch (err) {
+        if (!cancelled) setSubmitError(err.message || "Could not prefill the listing");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [router.isReady, isReady, applyProductPrefill, runSuggest]);
 
   const lookupSku = useCallback(async () => {
     if (!sku.trim()) {
@@ -353,6 +485,105 @@ export default function CreateListingPage() {
     return errors;
   };
 
+  // The exact request the preview showed — OK re-sends THIS (with dryRun:false), so what
+  // was checked is what posts.
+  const [lastPayload, setLastPayload] = useState(null);
+
+  /** Saves the variation draft (real products rows) and returns {parent_sku, options}. */
+  const saveVariationDraft = useCallback(async () => {
+    const parent = {
+      sku: activeDraft || undefined,
+      title: formData.title.trim(),
+      description: formData.description.trim(),
+      condition: formData.condition,
+      category_id: formData.category || null,
+      category: null,
+    };
+    const res = await authedFetch("/api/listings/variation-drafts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parent,
+        variations: variations.map((v) => ({
+          sku: v.sku || undefined,
+          name: v.name,
+          price: v.price,
+          quantity: v.quantity,
+          image_urls: v.image_urls || [],
+          condition: v.condition || null,
+          description: v.description || null,
+          attributes: v.attributes || {},
+          active: v.active !== false,
+        })),
+        buying,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not save the draft");
+    setActiveDraft(data.parent_sku);
+    // Re-read the saved rows so generated SKUs land in the builder before publishing.
+    const reload = await authedFetch(`/api/listings/variation-drafts?parent_sku=${encodeURIComponent(data.parent_sku)}`);
+    const reloadData = await reload.json().catch(() => ({}));
+    if (reload.ok && reloadData.ok) {
+      setVariations((reloadData.draft.variations || []).map((v, i) => ({
+        key: `${v.sku}-${i}`,
+        sku: v.sku, name: v.name, price: v.price, quantity: String(v.quantity),
+        image_urls: v.image_urls || [], condition: v.condition || "", description: v.description || "",
+        attributes: v.attributes || {}, active: v.active !== false,
+      })));
+    }
+    return data;
+  }, [activeDraft, formData, variations, buying]);
+
+  /** Client check of the option rows before a preview (the server checks stock too). */
+  const validateVariationClient = useCallback(() => {
+    const errors = [];
+    if (!formData.title.trim()) errors.push("Title is required");
+    if (!formData.description.trim()) errors.push("Description is required");
+    if (!formData.condition) errors.push("Condition is required");
+    if (!formData.category) errors.push("Category is required (use Suggest)");
+    const active = variations.filter((v) => v.active !== false);
+    if (variations.length < 2) errors.push("Add at least 2 options");
+    if (active.length < 2) errors.push("At least 2 options must be switched on");
+    const names = new Set();
+    const skus = new Set();
+    variations.forEach((v, i) => {
+      const where = `option ${i + 1}`;
+      if (!v.name.trim()) errors.push(`${where}: needs a name`);
+      else if (names.has(v.name.trim())) errors.push(`${where}: name used twice`);
+      else names.add(v.name.trim());
+      if (v.sku && skus.has(v.sku.trim())) errors.push(`${where}: SKU used twice`);
+      else if (v.sku) skus.add(v.sku.trim());
+      if (!(Number(v.price) > 0)) errors.push(`${where} (${v.name || "unnamed"}): needs a price greater than 0`);
+      const q = parseInt(v.quantity, 10);
+      if (!(q >= 0)) errors.push(`${where}: quantity must be 0 or more`);
+      else if (v.active !== false && q < 1) errors.push(`${where} (${v.name || "unnamed"}): switch it off or add stock — an option with 0 cannot go live`);
+      if (v.active !== false && !(v.image_urls || []).some((u) => /^https?:\/\//.test(u))) {
+        errors.push(`${where} (${v.name || "unnamed"}): needs a photo`);
+      }
+    });
+    return errors;
+  }, [formData, variations]);
+
+  /** The group-route payload for the variation listing (one parent, one option each). */
+  const buildVariationPayload = useCallback((parentSku) => ({
+    mode: "choices",
+    parent_sku: parentSku,
+    title: formData.title.trim(),
+    description: formData.description.trim(),
+    condition: formData.condition,
+    category_id: formData.category,
+    items: variations
+      .filter((v) => v.active !== false)
+      .map((v) => ({
+        sku: v.sku,
+        title: v.name,
+        price: parseFloat(v.price),
+        quantity: parseInt(v.quantity, 10),
+        image_url: (v.image_urls || []).find((u) => /^https?:\/\//.test(u)) || "",
+      })),
+  }), [formData, variations]);
+
   const previewGroup = useCallback(async () => {
     setGroupError("");
     setGroupSuccess(null);
@@ -363,10 +594,11 @@ export default function CreateListingPage() {
     }
     setAddLoading(true);
     try {
+      const payload = { group: buildGroupPayload(), policies, dryRun: true };
       const res = await authedFetch("/api/channels/ebay/create-listing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ group: buildGroupPayload(), policies, dryRun: true }),
+        body: JSON.stringify(payload),
       });
       const result = await res.json();
       if (!result.ok) {
@@ -374,6 +606,7 @@ export default function CreateListingPage() {
         setGroupPreview(null);
         return;
       }
+      setLastPayload(payload);
       setGroupPreview(result);
     } catch (err) {
       setGroupError(err.message);
@@ -383,10 +616,47 @@ export default function CreateListingPage() {
     }
   }, [groupMode, groupItems, lotPrice, formData, policies]);
 
+  /** Variation preview: saves the draft first (the options must be real inventory rows),
+   * then dry-runs the exact publish request. Still zero posts. */
+  const previewVariation = useCallback(async () => {
+    setGroupError("");
+    setGroupSuccess(null);
+    setDraftState("");
+    const errors = validateVariationClient();
+    if (errors.length) {
+      setGroupError(errors.join("; "));
+      return;
+    }
+    setAddLoading(true);
+    try {
+      const saved = await saveVariationDraft();
+      const payload = { group: buildVariationPayload(saved.parent_sku), policies, dryRun: true };
+      const res = await authedFetch("/api/channels/ebay/create-listing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await res.json();
+      if (!result.ok) {
+        setGroupError(result.error || "Preview failed");
+        setGroupPreview(null);
+        return;
+      }
+      setLastPayload(payload);
+      setGroupPreview(result);
+      setDraftState(`Draft ${saved.parent_sku} saved with ${saved.options} option(s).`);
+    } catch (err) {
+      setGroupError(err.message);
+      setGroupPreview(null);
+    } finally {
+      setAddLoading(false);
+    }
+  }, [formData, variations, buying, policies, saveVariationDraft, buildVariationPayload]);
+
   // The ONLY call that can post: everything else is preview. Nothing goes to eBay without
   // this press, and the server still demands dryRun:false + confirm "PUBLISH_LIVE".
   const postGroup = useCallback(async () => {
-    if (!groupPreview) return;
+    if (!groupPreview || !lastPayload) return;
     setGroupError("");
     setGroupSuccess(null);
     setGroupPosting(true);
@@ -394,7 +664,7 @@ export default function CreateListingPage() {
       const res = await authedFetch("/api/channels/ebay/create-listing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ group: buildGroupPayload(), policies, dryRun: false, confirm: "PUBLISH_LIVE" }),
+        body: JSON.stringify({ ...lastPayload, dryRun: false, confirm: "PUBLISH_LIVE" }),
       });
       const result = await res.json();
       if (!result.ok || !result.published) {
@@ -403,16 +673,26 @@ export default function CreateListingPage() {
       }
       setGroupSuccess(result);
       setGroupPreview(null);
+      setLastPayload(null);
       setGroupItems([]);
       setLotPrice("");
       setAddSku("");
+      if (listingKind === "variation") {
+        setVariations([]);
+        setActiveDraft("");
+        setBuying({ multiPick: false, bundles: [], lotSwitch: true });
+        setDraftState("Published — the draft is now live.");
+        const list = await authedFetch("/api/listings/variation-drafts");
+        const listData = await list.json().catch(() => ({}));
+        if (list.ok && listData.ok) setDrafts(listData.drafts || []);
+      }
       setFormData((prev) => ({ ...prev, title: "", description: "" }));
     } catch (err) {
       setGroupError(err.message);
     } finally {
       setGroupPosting(false);
     }
-  }, [groupPreview, groupMode, groupItems, lotPrice, formData, policies]);
+  }, [groupPreview, lastPayload, listingKind]);
 
   const switchKind = (kind) => {
     setListingKind(kind);
@@ -467,9 +747,14 @@ export default function CreateListingPage() {
     setSubmitSuccess("");
     setListingUrl("");
 
-    // The group listing has its own validation, preview and OK button — never this path.
+    // Group and variation listings have their own validation, preview and OK button —
+    // never this path.
     if (listingKind === "group") {
       await previewGroup();
+      return;
+    }
+    if (listingKind === "variation") {
+      await previewVariation();
       return;
     }
 
@@ -574,31 +859,88 @@ export default function CreateListingPage() {
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>1. Listing type</h3>
               <div style={{ display: "inline-flex", border: "1px solid #d1d5db", borderRadius: 8, overflow: "hidden" }} role="group" aria-label="Listing type">
-                <button
-                  type="button" onClick={() => switchKind("single")} aria-pressed={listingKind === "single"}
-                  style={{
-                    padding: "7px 14px", fontSize: 13, fontWeight: 600, border: "none", cursor: "pointer",
-                    background: listingKind === "single" ? "#2563eb" : "#fff", color: listingKind === "single" ? "#fff" : "#4b5563",
-                  }}
-                >
-                  Single item
-                </button>
-                <button
-                  type="button" onClick={() => switchKind("group")} aria-pressed={listingKind === "group"}
-                  style={{
-                    padding: "7px 14px", fontSize: 13, fontWeight: 600, border: "none", borderLeft: "1px solid #d1d5db", cursor: "pointer",
-                    background: listingKind === "group" ? "#2563eb" : "#fff", color: listingKind === "group" ? "#fff" : "#4b5563",
-                  }}
-                >
-                  Group listing
-                </button>
+                {[
+                  { id: "single", label: "Regular" },
+                  { id: "group", label: "Group" },
+                  { id: "variation", label: "Variation" },
+                ].map((k, i) => (
+                  <button
+                    key={k.id}
+                    type="button" onClick={() => switchKind(k.id)} aria-pressed={listingKind === k.id}
+                    style={{
+                      padding: "7px 14px", fontSize: 13, fontWeight: 600, border: "none",
+                      borderLeft: i ? "1px solid #d1d5db" : "none", cursor: "pointer",
+                      background: listingKind === k.id ? "#2563eb" : "#fff",
+                      color: listingKind === k.id ? "#fff" : "#4b5563",
+                    }}
+                  >
+                    {k.label}
+                  </button>
+                ))}
               </div>
             </div>
             <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 16px" }}>
               {listingKind === "group"
                 ? "Several items from one set become ONE eBay listing: each item is picked by the buyer (its own photo, price and count), or everything sells together as one lot."
-                : "One product, one listing — look it up by SKU to auto-fill the details."}
+                : listingKind === "variation"
+                  ? "ONE parent listing with buyer-selectable options — each option its own photo, price and stock (Body Lotion, Body Wash, … or a whole Transformers wave)."
+                  : "One product, one listing — look it up by SKU to auto-fill the details."}
             </p>
+
+            {/* The suggestion: worked out on its own from real stock — same set/wave in
+                stock means one group listing; otherwise it stays solo. */}
+            {suggestion && suggestion.mode === "group" && (
+              <div style={{ padding: 12, background: "#eff6ff", border: "1px solid #93c5fd", borderRadius: 8, marginBottom: 16 }}>
+                <div style={{ fontSize: 13, color: "#1e40af", fontWeight: 600, marginBottom: 6 }}>
+                  Suggested: one group listing — {suggestion.reason}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                  {[suggestion.item, ...(suggestion.siblings || [])].filter(Boolean).map((it) => (
+                    <span key={it.sku} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 8px", background: "#fff", border: "1px solid #bfdbfe", borderRadius: 999, fontSize: 12 }}>
+                      {it.image_url ? <img src={it.image_url} alt="" style={{ width: 18, height: 18, borderRadius: 999, objectFit: "cover" }} /> : null}
+                      {it.title || it.sku} · {it.quantity} in stock
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {listingKind !== "group" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const all = [suggestion.item, ...suggestion.siblings].filter(Boolean);
+                        setGroupItems(all.map((it) => ({
+                          sku: it.sku, title: it.title || "", price: it.price != null ? String(it.price) : "",
+                          quantity: String(it.quantity || 1), maxQuantity: Number(it.quantity) || 1, imageUrl: it.image_url || "",
+                        })));
+                        setListingKind("group");
+                        setGroupMode("choices");
+                        touchGroup();
+                      }}
+                      style={{ padding: "6px 12px", background: "#2563eb", color: "#fff", border: "none", borderRadius: 6, cursor: "pointer", fontSize: 13, fontWeight: 600 }}
+                    >
+                      Use these {1 + (suggestion.siblings || []).length} items
+                    </button>
+                  )}
+                  {listingKind === "group" && (
+                    <button
+                      type="button"
+                      onClick={() => { switchKind("single"); }}
+                      style={{ padding: "6px 12px", background: "#fff", border: "1px solid #d1d5db", borderRadius: 6, cursor: "pointer", fontSize: 13 }}
+                    >
+                      List solo instead
+                    </button>
+                  )}
+                  <span style={{ fontSize: 12, color: "#6b7280", alignSelf: "center" }}>
+                    You can switch between Regular, Group and Variation any time before OK.
+                  </span>
+                </div>
+              </div>
+            )}
+            {suggestion && suggestion.mode === "solo" && (listingKind === "single" || listingKind === "variation") && (
+              <p style={{ fontSize: 12, color: "#6b7280", margin: "0 0 12px" }}>
+                Checked your stock: {suggestion.reason} — listing solo.
+              </p>
+            )}
 
             {listingKind === "single" && (
               <>
@@ -736,6 +1078,137 @@ export default function CreateListingPage() {
             )}
           </div>
 
+          {/* Variation builder (listing type = Variation) */}
+          {listingKind === "variation" && (
+            <>
+              {/* Drafts: save, reopen, delete — the options are real inventory rows. */}
+              <div style={{ marginBottom: 20, padding: 12, background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 8 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setSavingDraft(true);
+                      setDraftState("");
+                      try {
+                        const saved = await saveVariationDraft();
+                        setDraftState(`Saved draft ${saved.parent_sku} — ${saved.options} option(s). Reopen it any time from the list.`);
+                        const res = await authedFetch("/api/listings/variation-drafts");
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok && data.ok) setDrafts(data.drafts || []);
+                      } catch (err) {
+                        setDraftState(err.message);
+                      } finally {
+                        setSavingDraft(false);
+                      }
+                    }}
+                    disabled={savingDraft || !variations.length}
+                    style={{
+                      padding: "8px 14px", background: "#fff", border: "1px solid #d1d5db", borderRadius: 6,
+                      cursor: savingDraft || !variations.length ? "not-allowed" : "pointer",
+                      fontSize: 13, fontWeight: 600, opacity: savingDraft || !variations.length ? 0.5 : 1,
+                    }}
+                  >
+                    {savingDraft ? "Saving…" : activeDraft ? "Save draft" : "Save as draft"}
+                  </button>
+                  <select
+                    value=""
+                    onChange={async (e) => {
+                      const parentSku = e.target.value;
+                      if (!parentSku) return;
+                      setDraftState("");
+                      try {
+                        const res = await authedFetch(`/api/listings/variation-drafts?parent_sku=${encodeURIComponent(parentSku)}`);
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok || !data.ok) throw new Error(data.error || "Could not open that draft");
+                        const d = data.draft;
+                        setActiveDraft(d.parent.sku);
+                        setListingKind("variation");
+                        setFormData((prev) => ({
+                          ...prev,
+                          title: d.parent.title || "",
+                          description: d.parent.description || "",
+                          condition: d.parent.condition || "",
+                          category: d.parent.category_id || prev.category,
+                          imageUrls: (d.parent.image_urls || []).join("\n") || prev.imageUrls,
+                        }));
+                        setBuying(d.buying || { multiPick: false, bundles: [], lotSwitch: true });
+                        setVariations((d.variations || []).map((v, i) => ({
+                          key: `${v.sku}-${i}`,
+                          sku: v.sku, name: v.name, price: v.price, quantity: String(v.quantity),
+                          image_urls: v.image_urls || [], condition: v.condition || "", description: v.description || "",
+                          attributes: v.attributes || {}, active: v.active !== false,
+                        })));
+                        setGroupPreview(null);
+                        setDraftState(`Opened draft ${d.parent.sku}.`);
+                      } catch (err) {
+                        setDraftState(err.message);
+                      }
+                    }}
+                    style={{ padding: "8px 10px", border: "1px solid #d1d5db", borderRadius: 6, fontSize: 13, background: "#fff", maxWidth: 260 }}
+                  >
+                    <option value="">Reopen a draft…</option>
+                    {drafts.filter((d) => d.kind === "variation").map((d) => (
+                      <option key={d.parent_sku} value={d.parent_sku}>{d.title || d.parent_sku} ({d.parent_sku})</option>
+                    ))}
+                  </select>
+                  {activeDraft && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Delete draft ${activeDraft}? Nothing is posted anywhere.`)) return;
+                        try {
+                          const res = await authedFetch(`/api/listings/variation-drafts?parent_sku=${encodeURIComponent(activeDraft)}`, { method: "DELETE" });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok || !data.ok) throw new Error(data.error || "Delete failed");
+                          setActiveDraft("");
+                          setVariations([]);
+                          setGroupPreview(null);
+                          setDraftState("Draft deleted.");
+                          const list = await authedFetch("/api/listings/variation-drafts");
+                          const listData = await list.json().catch(() => ({}));
+                          if (list.ok && listData.ok) setDrafts(listData.drafts || []);
+                        } catch (err) {
+                          setDraftState(err.message);
+                        }
+                      }}
+                      style={{ padding: "8px 12px", background: "#fff", border: "1px solid #fecaca", color: "#b91c1c", borderRadius: 6, cursor: "pointer", fontSize: 13 }}
+                    >
+                      Delete draft
+                    </button>
+                  )}
+                  {activeDraft && <span style={{ fontSize: 12, color: "#6b7280" }}>Open: {activeDraft}</span>}
+                </div>
+                {draftState && <div style={{ fontSize: 12, color: "#4b5563", marginTop: 6 }}>{draftState}</div>}
+              </div>
+
+              <VariationBuilder
+                variations={variations}
+                onChange={(next) => { setVariations(next); touchGroup(); }}
+                parentSkuHint={activeDraft || undefined}
+              />
+              <BuyingOptions
+                buying={buying}
+                onChange={(next) => { setBuying(next); touchGroup(); }}
+                onSwitchToLot={() => {
+                  const active = variations.filter((v) => v.active !== false);
+                  if (active.length < 2) { setGroupError("Add at least 2 options before switching to a lot."); return; }
+                  setGroupItems(active.map((v) => ({
+                    sku: v.sku || "",
+                    title: v.name || v.sku || "",
+                    price: v.price || "",
+                    quantity: v.quantity || "1",
+                    maxQuantity: Number.MAX_SAFE_INTEGER,
+                    imageUrl: (v.image_urls && v.image_urls[0]) || "",
+                  })));
+                  setLotPrice(active.reduce((sum, v) => sum + (Number(v.price) || 0), 0).toFixed(2));
+                  setListingKind("group");
+                  setGroupMode("lot");
+                  touchGroup();
+                }}
+              />
+            </>
+          )}
+
           {/* Product Details Section */}
           <div style={{ marginBottom: 32, paddingBottom: 32, borderBottom: "1px solid #e5e7eb" }}>
             <h3 style={{ margin: "0 0 16px", fontSize: 18, fontWeight: 600 }}>2. Product Details</h3>
@@ -790,6 +1263,12 @@ export default function CreateListingPage() {
               <p style={{ fontSize: 13, color: "#6b7280", background: "#f3f4f6", border: "1px solid #e5e7eb", borderRadius: 6, padding: "10px 12px", margin: 0 }}>
                 Each item carries its own price and stock count — set them on the items in section 1.
                 When one sells, only that item's count drops.
+              </p>
+            )}
+            {listingKind === "variation" && (
+              <p style={{ fontSize: 13, color: "#6b7280", background: "#f3f4f6", border: "1px solid #e5e7eb", borderRadius: 6, padding: "10px 12px", margin: 0 }}>
+                The parent has no price of its own — each option below carries its own price and stock
+                (they do not have to match). The listing shows from the lowest option price.
               </p>
             )}
             {listingKind === "group" && groupMode === "lot" && (
@@ -910,6 +1389,30 @@ export default function CreateListingPage() {
                 </p>
               </>
             )}
+            {listingKind === "variation" && (
+              <>
+                <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 10px" }}>
+                  Each option shows its own photo — uploaded on the option rows above.
+                </p>
+                {variations.filter((v) => (v.image_urls || []).length) ? (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                    {variations.filter((v) => (v.image_urls || []).length).map((v) => (
+                      <div key={v.key} style={{ width: 84, textAlign: "center" }}>
+                        <img
+                          src={v.image_urls[0]} alt={v.name || v.sku}
+                          style={{ width: 84, height: 84, objectFit: "cover", border: "1px solid #e5e7eb", borderRadius: 6, background: "#f3f4f6" }}
+                        />
+                        <div style={{ fontSize: 11, color: "#6b7280", marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {v.name || v.sku}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ fontSize: 13, color: "#9ca3af" }}>No option photos yet — add them on the option rows.</p>
+                )}
+              </>
+            )}
             {listingKind === "group" && (
               <>
                 <p style={{ fontSize: 13, color: "#6b7280", margin: "0 0 10px" }}>
@@ -983,7 +1486,9 @@ export default function CreateListingPage() {
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>
                     Preview — {groupPreview.plan.mode === "lot"
                       ? `1 lot listing, ${groupPreview.plan.lot?.quantity} lot(s) at $${groupPreview.plan.lot?.price}`
-                      : `1 listing with ${groupPreview.plan.item_count} choices`}
+                      : listingKind === "variation"
+                        ? `1 parent listing with ${groupPreview.plan.item_count} buyer-selectable options`
+                        : `1 listing with ${groupPreview.plan.item_count} choices`}
                   </div>
                   <div style={{ fontSize: 13, color: "#1f2937", marginBottom: 8 }}>
                     {groupPreview.plan.mode === "choices"
@@ -1005,6 +1510,7 @@ export default function CreateListingPage() {
                     </div>
                   )}
                   <div style={{ fontSize: 13, color: "#1e40af", marginBottom: 10 }}>{groupPreview.note}</div>
+                  {listingKind === "variation" && <MarketplaceCapabilityTable buying={buying} />}
                   <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                     <button
                       type="button" onClick={postGroup} disabled={groupPosting}
@@ -1054,18 +1560,47 @@ export default function CreateListingPage() {
                 )}
               </button>
             ) : (
-              <button
-                type="submit"
-                disabled={addLoading}
-                style={{
-                  padding: "10px 24px", background: "#2563eb", color: "#fff",
-                  border: "none", borderRadius: 6, cursor: addLoading ? "not-allowed" : "pointer",
-                  fontSize: 14, fontWeight: 600, minWidth: 220,
-                  opacity: addLoading ? 0.6 : 1,
-                }}
-              >
-                {addLoading ? "Building preview..." : groupPreview ? "Rebuild preview" : "Preview group listing"}
-              </button>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button
+                  type="button"
+                  disabled={savingDraft || !variations.length}
+                  onClick={async () => {
+                    setSavingDraft(true);
+                    setDraftState("");
+                    try {
+                      const saved = await saveVariationDraft();
+                      setDraftState(`Saved draft ${saved.parent_sku} — ${saved.options} option(s).`);
+                      const res = await authedFetch("/api/listings/variation-drafts");
+                      const data = await res.json().catch(() => ({}));
+                      if (res.ok && data.ok) setDrafts(data.drafts || []);
+                    } catch (err) {
+                      setDraftState(err.message);
+                    } finally {
+                      setSavingDraft(false);
+                    }
+                  }}
+                  style={{
+                    padding: "10px 18px", background: "#fff", color: "#1f2937",
+                    border: "1px solid #d1d5db", borderRadius: 6,
+                    cursor: savingDraft || !variations.length ? "not-allowed" : "pointer",
+                    fontSize: 14, fontWeight: 600, opacity: savingDraft || !variations.length ? 0.5 : 1,
+                  }}
+                >
+                  {savingDraft ? "Saving…" : "Save draft"}
+                </button>
+                <button
+                  type="submit"
+                  disabled={addLoading}
+                  style={{
+                    padding: "10px 24px", background: "#2563eb", color: "#fff",
+                    border: "none", borderRadius: 6, cursor: addLoading ? "not-allowed" : "pointer",
+                    fontSize: 14, fontWeight: 600, minWidth: 230,
+                    opacity: addLoading ? 0.6 : 1,
+                  }}
+                >
+                  {addLoading ? "Saving draft & previewing..." : groupPreview ? "Rebuild preview" : "Preview variation listing"}
+                </button>
+              </div>
             )}
           </div>
         </form>

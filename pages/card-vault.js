@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/router";
 import { authedFetch, requireSession } from "../lib/clientAuth";
 import BackgroundRemovalTool from "../components/BackgroundRemovalTool";
 
@@ -29,7 +30,10 @@ function imageType(file) {
 }
 
 export default function CardVaultPage() {
+  const router = useRouter();
   const [ready, setReady] = useState(false);
+  const [listingBusyId, setListingBusyId] = useState("");
+  const [listError, setListError] = useState("");
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -168,6 +172,24 @@ export default function CardVaultPage() {
     }
   }
 
+  // "List this": the vault card has never had a way to be listed. This copies its
+  // private photos to the public bucket once, builds a real products row, and opens
+  // the listing page already filled in — nothing posts until OK is pressed there.
+  async function handleListThis(card) {
+    if (listingBusyId) return;
+    setListingBusyId(card.id);
+    setListError("");
+    try {
+      const response = await authedFetch(`/api/card-vault/${encodeURIComponent(card.id)}/list-this`, { method: "POST" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(data.error || "Could not prepare this card for listing");
+      router.push(`/channels/create-listing?sku=${encodeURIComponent(data.product_sku)}`);
+    } catch (err) {
+      setListError(err.message);
+      setListingBusyId("");
+    }
+  }
+
   async function handleMakeReel(card) {
     setReelBusyId(card.id);
     setReelErrors((current) => ({ ...current, [card.id]: "" }));
@@ -271,6 +293,7 @@ export default function CardVaultPage() {
         <h2>Your cards</h2>
         {loading && <p>Loading your private vault…</p>}
         {!loading && !cards.length && <p className="muted">No cards yet. Add one above or scan a card to save it here.</p>}
+        {listError && <p role="alert" style={{ color: "var(--danger, #f87171)", fontSize: 13 }}>{listError}</p>}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 16 }}>
           {cards.map((card) => {
             const reelUrl = reelUrls[card.id] || card.showcaseReelUrl || "";
@@ -286,6 +309,16 @@ export default function CardVaultPage() {
                 </p>
                 {itemPrice && <p style={{ fontWeight: 700, margin: "6px 0" }}>Customer-entered price: ${itemPrice}</p>}
                 {card.needsReview && <p style={{ color: "#fbbf24", fontSize: 12 }}>Confirm the card facts before making a reel.</p>}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={Boolean(listingBusyId)}
+                  onClick={() => handleListThis(card)}
+                  title="Opens the listing page already filled in — check it, then press OK"
+                  style={{ width: "100%", marginTop: 8 }}
+                >
+                  {listingBusyId === card.id ? "Preparing listing…" : "List this"}
+                </button>
                 <button
                   type="button"
                   className="btn-primary"
