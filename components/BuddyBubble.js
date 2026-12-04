@@ -19,6 +19,7 @@ const AMBER = "#e0a84a";
 const GREEN = "#6fbf8e";
 const RED = "#e8917f";
 const STORE_KEY = "boss_buddy_chat";
+const LOUNGE_URL = "http://127.0.0.1:3300";
 const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy"];
 
 const hello = { role: "buddy", text: "Hi Josh. Ask me about your stock or sales, or tell me what to list or reprice. I will ask you before anything goes live." };
@@ -31,6 +32,7 @@ export default function BuddyBubble() {
   const [cards, setCards] = useState([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState("buddy");
   const endRef = useRef(null);
 
   useEffect(() => {
@@ -104,8 +106,18 @@ export default function BuddyBubble() {
         >
           <header style={{ background: RAISED, padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <strong style={{ fontSize: 16 }}>Boss Buddy</strong>
-            <span style={{ fontSize: 13, color: MUTED }}>on {router.pathname === "/" ? "home" : router.pathname}</span>
+            <span style={{ display: "flex", gap: 6 }}>
+              {[["buddy", "BossListers"], ["lounge", "Lounge"]].map(([id, label]) => (
+                <button key={id} type="button" onClick={() => setTab(id)} aria-pressed={tab === id} style={{ ...button(tab === id ? AMBER : GROUND, tab === id ? GROUND : INK), padding: "5px 12px", fontSize: 13 }}>{label}</button>
+              ))}
+            </span>
           </header>
+          {tab === "lounge" ? (
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
+              <iframe title="Buddy Lounge" src={LOUNGE_URL} style={{ flex: 1, border: 0, background: GROUND }} />
+              <a href={LOUNGE_URL} target="_blank" rel="noreferrer" style={{ padding: 10, textAlign: "center", color: AMBER, background: RAISED, fontSize: 14 }}>Open Buddy Lounge in its own tab (it runs on this PC)</a>
+            </div>
+          ) : (<>
           <div style={{ flex: 1, overflowY: "auto", padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
             {messages.map((m, i) => (
               <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
@@ -141,6 +153,7 @@ export default function BuddyBubble() {
             />
             <button type="submit" disabled={busy || !draft.trim()} style={{ ...button(AMBER, GROUND), opacity: busy || !draft.trim() ? 0.5 : 1 }}>Send</button>
           </form>
+          </>)}
         </section>
       )}
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
