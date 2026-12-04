@@ -1,0 +1,50 @@
+// pages/api/buddy/chat.ts
+// POST { messages:[{role,text}], page } -> { reply, actions[], provider, savedLesson? }
+// Read-only: the buddy can look things up but only PROPOSES posts and price
+// changes. They run in /api/buddy/confirm when Josh presses Confirm.
+
+import type { NextApiRequest, NextApiResponse } from "next";
+import { buddyTurn, type ChatTurn } from "../../../lib/buddy/brain";
+import { depsForTenant } from "../../../lib/buddy/server";
+import { forwardLesson, loadLessons, loungeAllowsPaid, looksLikeCorrection, saveLesson } from "../../../lib/buddy/lessons";
+import { AiUnavailableError } from "../../../lib/assistant/providerRouter";
+
+const { requireSession } = require("../../../lib/requireSession");
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+  const session = await requireSession(req, res);
+  if (!session) return;
+
+  const raw = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const history: ChatTurn[] = raw
+    .filter((m: any) => m && (m.role === "user" || m.role === "buddy") && typeof m.text === "string")
+    .map((m: any) => ({ role: m.role, text: String(m.text).slice(0, 1500) }))
+    .slice(-12);
+  const lastUser = [...history].reverse().find((m) => m.role === "user");
+  if (!lastUser) return res.status(400).json({ ok: false, error: "Say something first." });
+
+  let savedLesson: string | null = null;
+  const prior = history.slice(0, history.lastIndexOf(lastUser)).reverse().find((m) => m.role === "buddy");
+  if (prior && looksLikeCorrection(lastUser.text)) {
+    const { added } = saveLesson({ kind: "avoid", text: `Josh corrected me ("${prior.text.slice(0, 90)}"): ${lastUser.text}` });
+    if (added) { savedLesson = added.text; void forwardLesson(added); }
+  }
+
+  try {
+    const answer = await buddyTurn(
+      history,
+      { page: String(req.body?.page || "").slice(0, 120), lessons: loadLessons(), allowPaid: await loungeAllowsPaid() },
+      depsForTenant(session.tenantId),
+    );
+    return res.status(200).json({ ok: true, ...answer, savedLesson });
+  } catch (error: unknown) {
+    if (error instanceof AiUnavailableError) {
+      return res.status(503).json({ ok: false, error: "No free model answered just now. Try again in a moment." });
+    }
+    return res.status(500).json({ ok: false, error: "The buddy hit a problem. Try again." });
+  }
+}
