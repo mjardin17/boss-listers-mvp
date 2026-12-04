@@ -131,6 +131,22 @@ function TextAreaField({ label, name, value, onChange, required = false, placeho
   );
 }
 
+// Where a group/variation listing can go, matching lib/marketplaceVariations.js:
+// eBay always (it is the master list); Etsy/TikTok Shop/Whatnot carry the options
+// natively; the rest get one listing per option.
+const GROUP_PLATFORM_OPTIONS = [
+  { id: "ebay", label: "eBay (always)", fixed: true },
+  { id: "etsy", label: "Etsy" },
+  { id: "tiktok-shop", label: "TikTok Shop" },
+  { id: "whatnot", label: "Whatnot" },
+  { id: "facebook", label: "Facebook" },
+  { id: "instagram", label: "Instagram" },
+  { id: "amazon", label: "Amazon" },
+  { id: "bonanza", label: "Bonanza" },
+  { id: "woocommerce", label: "WooCommerce" },
+  { id: "depop", label: "Depop" },
+];
+
 export default function CreateListingPage() {
   const [isReady, setIsReady] = useState(false);
 
@@ -184,6 +200,9 @@ export default function CreateListingPage() {
   const [groupPosting, setGroupPosting] = useState(false);
   const [groupError, setGroupError] = useState("");
   const [groupSuccess, setGroupSuccess] = useState(null);
+  // Which sites the group/variation goes to. eBay is always in (it is the master list
+  // the stock engine counts against); the rest follow lib/marketplaceVariations.js.
+  const [groupPlatforms, setGroupPlatforms] = useState(["ebay"]);
 
   // "List this" prefill + the solo/group suggestion ("works it out on its own").
   const [suggestion, setSuggestion] = useState(null); // {mode, reason, siblings, item}
@@ -594,7 +613,7 @@ export default function CreateListingPage() {
     }
     setAddLoading(true);
     try {
-      const payload = { group: buildGroupPayload(), policies, dryRun: true };
+      const payload = { group: buildGroupPayload(), policies, dryRun: true, platforms: groupPlatforms };
       const res = await authedFetch("/api/channels/ebay/create-listing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -614,7 +633,7 @@ export default function CreateListingPage() {
     } finally {
       setAddLoading(false);
     }
-  }, [groupMode, groupItems, lotPrice, formData, policies]);
+  }, [groupMode, groupItems, lotPrice, formData, policies, groupPlatforms]);
 
   /** Variation preview: saves the draft first (the options must be real inventory rows),
    * then dry-runs the exact publish request. Still zero posts. */
@@ -630,7 +649,7 @@ export default function CreateListingPage() {
     setAddLoading(true);
     try {
       const saved = await saveVariationDraft();
-      const payload = { group: buildVariationPayload(saved.parent_sku), policies, dryRun: true };
+      const payload = { group: buildVariationPayload(saved.parent_sku), policies, dryRun: true, platforms: groupPlatforms };
       const res = await authedFetch("/api/channels/ebay/create-listing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -651,7 +670,7 @@ export default function CreateListingPage() {
     } finally {
       setAddLoading(false);
     }
-  }, [formData, variations, buying, policies, saveVariationDraft, buildVariationPayload]);
+  }, [formData, variations, buying, policies, saveVariationDraft, buildVariationPayload, groupPlatforms]);
 
   // The ONLY call that can post: everything else is preview. Nothing goes to eBay without
   // this press, and the server still demands dryRun:false + confirm "PUBLISH_LIVE".
@@ -1455,10 +1474,43 @@ export default function CreateListingPage() {
             Configure these in your eBay account settings if you haven't already.
           </div>
 
-          {/* Submit Section — for a group: Preview first, then one OK button that posts */}
-          {listingKind === "group" && (
+          {/* Submit Section — for a group or variation: Preview first, then one OK button that posts */}
+          {(listingKind === "group" || listingKind === "variation") && (
             <div style={{ marginBottom: 16 }}>
               {groupError && <ErrorAlert message={groupError} />}
+
+              {/* Which sites take this listing — picked before the preview, sent with it */}
+              <div style={{ marginBottom: 12, padding: 10, border: "1px solid #e5e7eb", borderRadius: 6, background: "#f9fafb" }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Post this listing to:</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px" }}>
+                  {GROUP_PLATFORM_OPTIONS.map((opt) => (
+                    <label
+                      key={opt.id}
+                      style={{
+                        fontSize: 13, display: "flex", gap: 5, alignItems: "center",
+                        cursor: opt.fixed ? "default" : "pointer", opacity: opt.fixed ? 0.75 : 1,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={opt.fixed || groupPlatforms.includes(opt.id)}
+                        disabled={opt.fixed}
+                        onChange={() => {
+                          setGroupPreview(null); // a changed target invalidates the preview
+                          setGroupPlatforms((prev) =>
+                            opt.fixed ? prev : prev.includes(opt.id) ? prev.filter((p) => p !== opt.id) : [...prev, opt.id],
+                          );
+                        }}
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+                <div style={{ fontSize: 12, color: "#6b7280", marginTop: 6 }}>
+                  Etsy, TikTok Shop and Whatnot get ONE listing with the options; Facebook, Instagram, Amazon,
+                  Bonanza, WooCommerce and Depop get one listing per option. Nothing posts until you press OK.
+                </div>
+              </div>
               {groupSuccess && (
                 <div style={{
                   padding: 12, background: "#f0fdf4", border: "1px solid #86efac", borderRadius: 6,
@@ -1473,6 +1525,18 @@ export default function CreateListingPage() {
                     {groupSuccess.linked?.length || 0} item(s) linked to the new listing.
                     {groupSuccess.ended_old_listings?.length ? ` ${groupSuccess.ended_old_listings.length} old listing(s) ended.` : ""}
                   </div>
+                  {groupSuccess.platforms && (
+                    <div style={{ fontSize: 13, marginTop: 6 }}>
+                      {Object.entries(groupSuccess.platforms).map(([platform, r]) => (
+                        <div key={platform}>
+                          {GROUP_PLATFORM_OPTIONS.find((o) => o.id === platform)?.label || platform}:{" "}
+                          {r.success
+                            ? `posted${r.listingId ? ` (id ${r.listingId})` : ""}${r.mode ? ` — ${r.mode === "native" ? "one listing with the options" : "one listing per option"}` : ""}`
+                            : (r.error || "not posted")}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {(groupSuccess.link_errors?.length || groupSuccess.end_failed?.length || groupSuccess.warning) && (
                     <div style={{ fontSize: 13, color: "#92400e", marginTop: 6 }}>
                       ⚠ {groupSuccess.warning || "Some follow-up steps failed — check the server log."}
@@ -1507,6 +1571,24 @@ export default function CreateListingPage() {
                   {groupPreview.plan.would_end?.length > 0 && (
                     <div style={{ fontSize: 13, color: "#92400e", marginBottom: 8 }}>
                       After posting, these old listings end: {groupPreview.plan.would_end.map((w) => `${w.sku} (${w.listing_id})`).join(", ")}
+                    </div>
+                  )}
+                  {groupPreview.platforms && (
+                    <div style={{ fontSize: 13, marginBottom: 8, padding: "6px 8px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6 }}>
+                      {Object.entries(groupPreview.platforms).map(([platform, r]) => (
+                        <div key={platform} style={{ padding: "2px 0" }}>
+                          <strong>{GROUP_PLATFORM_OPTIONS.find((o) => o.id === platform)?.label || platform}:</strong>{" "}
+                          {r.dryRun
+                            ? (r.note || "dry run — nothing was posted")
+                            : r.success
+                              ? `posted${r.listingId ? ` (id ${r.listingId})` : ""}`
+                              : (r.error || "not posted")}
+                          {r.mode ? ` — ${r.mode === "native" ? "one listing with the options" : "one listing per option"}` : ""}
+                          {Array.isArray(r.options) && (
+                            <span> ({r.options.length} option listing(s): {r.options.map((o) => `${o.sku}${o.success ? " ✓" : o.dryRun ? " ·dry" : " ✗"}`).join(", ")})</span>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                   <div style={{ fontSize: 13, color: "#1e40af", marginBottom: 10 }}>{groupPreview.note}</div>
