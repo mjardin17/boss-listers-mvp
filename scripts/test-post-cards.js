@@ -53,3 +53,30 @@ test("trimTitle cuts at a word and stays within the limit", () => {
   assert.ok(!/\s$/.test(t));
   assert.strictEqual(t, "Nike Windbreaker Jacket Mens Large Blue");
 });
+
+const { detectType, missingDetails } = require("../lib/postCards");
+
+test("jeans missing details are named and block every site", () => {
+  const jeans = { sku: "J1", title: "True Religion Jeans", description: "", price: 59.99, image_url: "https://x/j.jpg" };
+  assert.strictEqual(detectType(jeans).id, "jeans");
+  assert.deepStrictEqual(missingDetails(jeans).missing, ["waist size", "inseam length", "wash or color"]);
+  const c = buildCard(jeans, accounts);
+  assert.ok(c.sites.every((s) => s.state === "fix"));
+  assert.deepStrictEqual(c.readyPlatforms, []);
+  assert.match(c.problems[0], /waist size/);
+});
+test("a filled-in pair of jeans goes green", () => {
+  const jeans = { sku: "J2", title: "True Religion Ricky Jeans Mens 34 x 32 Dark Wash", description: "Waist 34, inseam 32, dark indigo wash, light wear on hem.", price: 59.99, image_url: "https://x/j.jpg" };
+  assert.deepStrictEqual(missingDetails(jeans).missing, []);
+  assert.deepStrictEqual(buildCard(jeans, accounts).readyPlatforms.sort(), ["ebay", "facebook", "instagram"]);
+});
+test("transformers need the line, completeness and box status", () => {
+  const t = { sku: "T1", title: "Transformers Toy", description: "", price: 30, image_url: "https://x/t.jpg" };
+  assert.strictEqual(detectType(t).id, "transformers");
+  assert.deepStrictEqual(missingDetails(t).missing, ["character or line", "complete or missing parts", "box or loose"]);
+  const full = { ...t, title: "Transformers G1 Optimus Prime 1984 Loose", description: "Complete with all weapons and trailer. No box." };
+  assert.deepStrictEqual(missingDetails(full).missing, []);
+});
+test("an item that is neither type is not held up by detail checks", () => {
+  assert.deepStrictEqual(missingDetails(item), { type: null, missing: [] });
+});
