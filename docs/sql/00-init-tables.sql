@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS oauth_credentials (
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   platform varchar NOT NULL CHECK (platform IN (
     'instagram', 'tiktok', 'youtube', 'facebook',
-    'twitter', 'linkedin', 'snapchat', 'pinterest'
+    'twitter', 'linkedin', 'snapchat', 'pinterest', 'threads'
   )),
 
   -- Encrypted fields: access_token_encrypted contains ciphertext
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS oauth_pending_states (
   nonce text NOT NULL,
   platform varchar NOT NULL CHECK (platform IN (
     'instagram', 'tiktok', 'youtube', 'facebook',
-    'twitter', 'linkedin', 'snapchat', 'pinterest'
+    'twitter', 'linkedin', 'snapchat', 'pinterest', 'threads'
   )),
   user_id uuid NOT NULL REFERENCES auth.users(id),
   created_at timestamp NOT NULL DEFAULT now(),
@@ -174,7 +174,7 @@ CREATE TABLE IF NOT EXISTS social_media_posts (
   job_id uuid NOT NULL REFERENCES workflow_jobs(id),
   platform varchar NOT NULL CHECK (platform IN (
     'instagram', 'tiktok', 'youtube', 'facebook',
-    'twitter', 'linkedin', 'snapchat', 'pinterest'
+    'twitter', 'linkedin', 'snapchat', 'pinterest', 'threads'
   )),
 
   post_id varchar,

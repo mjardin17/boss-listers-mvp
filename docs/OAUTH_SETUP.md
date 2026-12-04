@@ -100,8 +100,10 @@ TIKTOK_CLIENT_SECRET=your_client_secret
 ### YouTube
 
 **Required Scopes:**
-- `https://www.googleapis.com/auth/youtube` — Access YouTube
 - `https://www.googleapis.com/auth/youtube.upload` — Upload videos
+- `https://www.googleapis.com/auth/youtube.readonly` — Read the channel name
+
+The connect screen asks for offline access so Google returns a refresh token. A Short is a normal upload: the app adds `#Shorts` to the title. YouTube only shelves it as a Short when the file is vertical and at most 3 minutes. YouTube cannot fetch a video from a URL, so the app downloads the public file and does a resumable upload.
 
 **Setup:**
 1. Go to [Google Cloud Console](https://console.cloud.google.com/)
@@ -137,17 +139,19 @@ FACEBOOK_APP_SECRET=your_app_secret
 ### Twitter / X
 
 **Required Scopes:**
-- `tweet.write` — Post tweets
-- `tweet.read` — Read tweets
+- `tweet.read`, `tweet.write` — Read and post
+- `users.read` — Read the account name
+- `media.write` — Upload video and images (OAuth 2.0 user token; the v1.1 media endpoint is not used)
+- `offline.access` — Refresh token
+
+The connect flow uses OAuth 2.0 with PKCE. `SECRET_KEY` (already used to encrypt stored tokens) derives the PKCE verifier. Reconnect any account that was connected before `media.write` was requested.
 
 **Setup:**
-1. Go to [Twitter Developer Portal](https://developer.twitter.com/en/portal/)
-2. Create an app
-3. Get API Key and Secret
-4. In Settings → Authentication Settings:
-   - Enable OAuth 2.0
-   - Set redirect URI: `http://localhost:3001/api/oauth/twitter/callback`
-   - Set callback URL
+1. Go to the [X Developer Portal](https://developer.x.com/)
+2. Create an app with User authentication settings (OAuth 2.0)
+3. Type of app: Web App, confidential client
+4. Set the callback URI: `http://localhost:3001/api/oauth/twitter/callback`
+5. Turn on the scopes above
 
 ```env
 TWITTER_CLIENT_ID=your_client_id
@@ -157,8 +161,10 @@ TWITTER_CLIENT_SECRET=your_client_secret
 ### LinkedIn
 
 **Required Scopes:**
-- `w_member_social` — Post on behalf of user
-- `r_basicprofile` — Read basic profile
+- `openid` and `profile` — Member id (OpenID userinfo; `/v2/me` is retired)
+- `w_member_social` — Post on the member's personal feed
+
+This posts as the person who connects. It does not post as a Company Page (`w_organization_social` is a separate product). Reconnect so the member id can be stored.
 
 **Setup:**
 1. Go to [LinkedIn Developers](https://www.linkedin.com/developers/)
@@ -173,26 +179,33 @@ LINKEDIN_CLIENT_SECRET=your_client_secret
 
 ### Snapchat
 
+Snapchat has no API for posting to a personal account. The Marketing API (`adsapi.snapchat.com`) creates ads, and this app does not use it to pretend a Spotlight was posted.
+
+Spotlight posting uses Snap's **Public Profile API** (`businessapi.snapchat.com`), which Snap gives to approved partners. A post is a Spotlight on a Public Profile: the video is encrypted (AES-256-CBC), uploaded, then submitted. Snap reviews it and can reject it. The video must be 5–300 seconds. The description is at most 160 characters.
+
 **Required Scopes:**
-- `snapchat-marketing-api` — Access marketing API
+- `snapchat-marketing-api` — Business login. Public Profile access is granted by Snap on top of this, not by adding another scope here.
 
 **Setup:**
-1. Go to [Snapchat Business](https://business.snapchat.com/)
-2. Create an app for Snapchat Ads API
-3. Get Client ID and Secret
-4. Redirect URI: `http://localhost:3001/api/oauth/snapchat/callback`
+1. Apply for the [Public Profile API](https://developers.snap.com/marketing-api/Public-Profile-API/Introduction) and get a client id and secret
+2. Redirect URI: `http://localhost:3001/api/oauth/snapchat/callback`
+3. Set `SNAPCHAT_PUBLIC_PROFILE_ID` to the Public Profile UUID Spotlight should use
+
+Until Snap approves the app, Connect can succeed and posting returns Snap's error. That is expected.
 
 ```env
 SNAPCHAT_CLIENT_ID=your_client_id
 SNAPCHAT_CLIENT_SECRET=your_client_secret
+SNAPCHAT_PUBLIC_PROFILE_ID=public_profile_uuid
 ```
 
 ### Pinterest
 
 **Required Scopes:**
+- `boards:read` — List boards so a Pin can use a real board id
 - `pins:read` — Read pins
-- `pins:write` — Create/edit pins
-- `user_accounts:read` — Read user account info
+- `pins:write` — Create pins
+- `user_accounts:read` — Read the account name
 
 **Setup:**
 1. Go to [Pinterest Developers](https://developers.pinterest.com/)
@@ -203,7 +216,51 @@ SNAPCHAT_CLIENT_SECRET=your_client_secret
 ```env
 PINTEREST_CLIENT_ID=your_client_id
 PINTEREST_CLIENT_SECRET=your_client_secret
+PINTEREST_BOARD_ID=optional_numeric_board_id
 ```
+
+Token exchange uses HTTP Basic auth (`client_id:client_secret`). A video Pin needs a real board id: set `PINTEREST_BOARD_ID` or pick a board on the Social page (Load my boards). The app registers the upload at `POST /v5/media`, uploads the file, waits until it succeeds, and creates the Pin. The cover is the first frame unless you pass a public cover image.
+
+### Threads
+
+Meta's Threads API. Same shape as Instagram: create a container, wait until it is ready, then publish. Text (500 characters), a public image, or a public video.
+
+**Required Scopes:**
+- `threads_basic`
+- `threads_content_publish`
+
+**Setup:**
+1. Go to [Meta for Developers](https://developers.facebook.com/) and create an app, or open the existing one
+2. Add the **Threads** use case and request `threads_basic` and `threads_content_publish`
+3. Copy the Threads App ID and Threads App Secret (these are not the Facebook App ID and secret)
+4. Add the redirect URI: `http://localhost:3001/api/oauth/threads/callback`
+5. Until the app is reviewed, only Threads testers can grant access
+
+The short-lived token is exchanged for a 60-day token on connect and refreshed with `th_refresh_token`.
+
+```env
+THREADS_APP_ID=your_threads_app_id
+THREADS_APP_SECRET=your_threads_app_secret
+```
+
+Run `migrations/2026_threads_platform.sql` on the database that stores social credentials so a Threads row is allowed.
+
+## Posting
+
+`/social` connects accounts and posts. Preview is the default. A live post sends `confirm: "PUBLISH_LIVE"`. Instagram and the Facebook Page still use `IG_ACCESS_TOKEN`, `FB_ACCESS_TOKEN` and `FB_PAGE_ID`. Every other platform posts with the account connected on `/social`.
+
+| Platform | What a live post does | Extra env |
+| --- | --- | --- |
+| YouTube | Resumable upload of a public video as a public video with `#Shorts` | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` |
+| X | OAuth 2.0 chunked media upload, then a post | `TWITTER_CLIENT_ID`, `TWITTER_CLIENT_SECRET`, `SECRET_KEY` |
+| Pinterest | Video Pin on a board | `PINTEREST_CLIENT_ID`, `PINTEREST_CLIENT_SECRET`, optional `PINTEREST_BOARD_ID` |
+| LinkedIn | Personal feed video | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` |
+| Snapchat | Spotlight on a Public Profile, partner API only | `SNAPCHAT_CLIENT_ID`, `SNAPCHAT_CLIENT_SECRET`, `SNAPCHAT_PUBLIC_PROFILE_ID` |
+| Threads | Text, image, or video | `THREADS_APP_ID`, `THREADS_APP_SECRET` |
+
+Videos that have to be uploaded from this server (YouTube, X, Pinterest, LinkedIn, Snapchat) are capped at 128 MB. Threads and Instagram/Facebook fetch the public https address themselves.
+
+If a platform's client id and secret are missing, `/social` shows **Not configured** and names the env vars. It does not treat that as a failed post.
 
 ## API Usage
 

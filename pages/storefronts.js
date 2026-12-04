@@ -199,7 +199,17 @@ function ExternalPanel({ id, data }) {
   );
 }
 
-const VIDEO_PLATFORM_LABEL = { instagram: "Instagram Reel", facebook: "Facebook Page video", tiktok: "TikTok" };
+const VIDEO_PLATFORM_LABEL = {
+  instagram: "Instagram Reel",
+  facebook: "Facebook Page video",
+  tiktok: "TikTok",
+  youtube: "YouTube Short",
+  twitter: "X",
+  pinterest: "Pinterest",
+  linkedin: "LinkedIn",
+  snapchat: "Snapchat Spotlight",
+  threads: "Threads",
+};
 
 function megabytes(bytes) {
   return `${(bytes / 1048576).toFixed(1)} MB`;
@@ -270,6 +280,8 @@ function VideoPanel() {
   const [tiktok, setTiktok] = useState(EMPTY_TIKTOK_SETTINGS);
   const [tiktokCreator, setTiktokCreator] = useState(null);
   const [videoSeconds, setVideoSeconds] = useState(0);
+  const [boardId, setBoardId] = useState("");
+  const [profileId, setProfileId] = useState("");
 
   const [version, setVersion] = useState(0);
 
@@ -309,7 +321,15 @@ function VideoPanel() {
       const r = await authedFetch("/api/social/post-video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platforms: chosen, commercial, caption, confirm, ...(chosen.includes("tiktok") ? { tiktok } : {}) }),
+        body: JSON.stringify({
+          platforms: chosen,
+          commercial,
+          caption,
+          confirm,
+          ...(chosen.includes("tiktok") ? { tiktok } : {}),
+          ...(chosen.includes("pinterest") ? { pinterest: { boardId } } : {}),
+          ...(chosen.includes("snapchat") ? { snapchat: { profileId, durationSeconds: videoSeconds } } : {}),
+        }),
       });
       setReply(await r.json());
     } catch {
@@ -336,9 +356,23 @@ function VideoPanel() {
         {info.platforms.map((p) => (
           <label key={p} className="sf-check">
             <input type="checkbox" checked={chosen.includes(p)} onChange={() => toggle(p)} /> {VIDEO_PLATFORM_LABEL[p] || p}
+            {info.platformNotes && info.platformNotes[p] ? <span className="sf-sub" style={{ display: "block" }}>{info.platformNotes[p]}</span> : null}
           </label>
         ))}
       </fieldset>
+
+      {chosen.includes("pinterest") ? (
+        <div className="sf-field">
+          <label htmlFor="sf-pin-board">Pinterest board id</label>
+          <input id="sf-pin-board" value={boardId} onChange={(e) => setBoardId(e.target.value)} placeholder="Numeric board id, or leave blank to use PINTEREST_BOARD_ID" />
+        </div>
+      ) : null}
+      {chosen.includes("snapchat") ? (
+        <div className="sf-field">
+          <label htmlFor="sf-snap-profile">Snapchat Public Profile id</label>
+          <input id="sf-snap-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)} placeholder="UUID, or leave blank to use SNAPCHAT_PUBLIC_PROFILE_ID" />
+        </div>
+      ) : null}
 
       {chosen.includes("tiktok") ? (
         <TikTokPostSettings value={tiktok} onChange={setTiktok} onCreator={setTiktokCreator} videoSeconds={videoSeconds} />
