@@ -98,6 +98,10 @@ TIKTOK_CLIENT_ID=xxx
 APP_URL=https://yourdomain.com
 ```
 
+## Card Vault & Showcase
+
+See [docs/CARD_SHOWCASE.md](./docs/CARD_SHOWCASE.md) for the private card-photo/facts workflow, hosted background-removal setup, provider-key requirements, budget limits, the unapplied Supabase migration, and the 12-second reel download path.
+
 ## Empire OS
 
 Boss Listers is a module of the Empire OS hub. The hub calls these routes (server to server):

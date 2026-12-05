@@ -15,6 +15,7 @@ scripts/boss-kisters-mvp.txt
 data
 public/uploads/*
 !public/uploads/.gitkeep
+!public/uploads/oddish-lost-origin-test-placeholder.png
 .env
 .env.local
 .vercel
@@ -31,3 +32,12 @@ __pycache__/
 # Local key files: never commit (this repo is public)
 .stock-intake-key.txt
 *-key.txt
+demo/
+data/whatnot-sync-state.json
+
+# local-only, not code (build backups, tools, local db, rendered videos)
+.next.bak-*/
+.taste-skill/
+orchestra.db
+public/commercials/
+.next-check/
