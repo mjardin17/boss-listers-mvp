@@ -1,0 +1,476 @@
+{
+ "name": "Amazon US FBA fulfillment fees, standard-size and oversize, non-apparel, non-dangerous goods",
+ "effective": "2026-01-15",
+ "fetchedAt": "2026-12-05",
+ "sources": [
+  {
+   "title": "Amazon US referral and FBA fee changes for 2026 (Seller Central help, sign-in required)",
+   "url": "https://sell.amazon.com/pricing"
+  },
+  {
+   "title": "CountFees, full 2026 US rate card (read 2026-12-05; says checked 2026-10-18)",
+   "url": "https://countfees.com/fba-fees/"
+  },
+  {
+   "title": "Marginely, 2026 holiday peak card (read 2026-12-05; says read from Amazon on 2026-10-09)",
+   "url": "https://marginely.com/amazon-fba-peak-fees-2026/"
+  },
+  {
+   "title": "SellerUtility, 2026 size tiers and rate card (read 2026-12-05)",
+   "url": "https://www.sellerutility.com/resources/amazon-fba-fees-2026"
+  }
+ ],
+ "note": "Amazon's own rate card is behind the Seller Central sign-in. These are published copies of it; check your own Seller Central fee preview before buying stock. Apparel and dangerous goods have different cards that are NOT included here.",
+ "surchargePercent": 3.5,
+ "surchargeNote": "3.5% fuel and logistics surcharge on fulfillment fees since 2026-04-17 'until further notice'; applies to peak fees too. The printed card does not include it.",
+ "peakWindow": {
+  "from": "10-15",
+  "to": "01-14",
+  "note": "Holiday peak card, 2026-10-15 to 2027-01-14. Same increase in all three price bands."
+ },
+ "tiers": {
+  "small-standard": {
+   "label": "Small standard",
+   "maxWeightOz": 16,
+   "maxSidesIn": [
+    15,
+    12,
+    0.75
+   ],
+   "bands": [
+    {
+     "maxOz": 2,
+     "fee": [
+      2.43,
+      3.32,
+      3.58
+     ],
+     "peakAdd": 0.19
+    },
+    {
+     "maxOz": 4,
+     "fee": [
+      2.49,
+      3.42,
+      3.68
+     ],
+     "peakAdd": 0.19
+    },
+    {
+     "maxOz": 6,
+     "fee": [
+      2.56,
+      3.45,
+      3.71
+     ],
+     "peakAdd": 0.2
+    },
+    {
+     "maxOz": 8,
+     "fee": [
+      2.66,
+      3.54,
+      3.8
+     ],
+     "peakAdd": 0.2
+    },
+    {
+     "maxOz": 10,
+     "fee": [
+      2.77,
+      3.68,
+      3.94
+     ],
+     "peakAdd": 0.21
+    },
+    {
+     "maxOz": 12,
+     "fee": [
+      2.82,
+      3.78,
+      4.04
+     ],
+     "peakAdd": 0.21
+    },
+    {
+     "maxOz": 14,
+     "fee": [
+      2.92,
+      3.91,
+      4.17
+     ],
+     "peakAdd": 0.22
+    },
+    {
+     "maxOz": 16,
+     "fee": [
+      2.95,
+      3.96,
+      4.22
+     ],
+     "peakAdd": 0.22
+    }
+   ]
+  },
+  "large-standard": {
+   "label": "Large standard",
+   "maxWeightOz": 320,
+   "maxSidesIn": [
+    18,
+    14,
+    8
+   ],
+   "bands": [
+    {
+     "maxOz": 4,
+     "fee": [
+      2.91,
+      3.73,
+      3.99
+     ],
+     "peakAdd": 0.24
+    },
+    {
+     "maxOz": 8,
+     "fee": [
+      3.13,
+      3.95,
+      4.21
+     ],
+     "peakAdd": 0.26
+    },
+    {
+     "maxOz": 12,
+     "fee": [
+      3.38,
+      4.2,
+      4.46
+     ],
+     "peakAdd": 0.28
+    },
+    {
+     "maxOz": 16,
+     "fee": [
+      3.78,
+      4.6,
+      4.86
+     ],
+     "peakAdd": 0.29
+    },
+    {
+     "maxOz": 20,
+     "fee": [
+      4.22,
+      5.04,
+      5.3
+     ],
+     "peakAdd": 0.3
+    },
+    {
+     "maxOz": 24,
+     "fee": [
+      4.6,
+      5.42,
+      5.68
+     ],
+     "peakAdd": 0.31
+    },
+    {
+     "maxOz": 28,
+     "fee": [
+      4.75,
+      5.57,
+      5.83
+     ],
+     "peakAdd": 0.32
+    },
+    {
+     "maxOz": 32,
+     "fee": [
+      5.0,
+      5.82,
+      6.08
+     ],
+     "peakAdd": 0.33
+    },
+    {
+     "maxOz": 36,
+     "fee": [
+      5.1,
+      5.92,
+      6.18
+     ],
+     "peakAdd": 0.37
+    },
+    {
+     "maxOz": 40,
+     "fee": [
+      5.28,
+      6.1,
+      6.36
+     ],
+     "peakAdd": 0.39
+    },
+    {
+     "maxOz": 44,
+     "fee": [
+      5.44,
+      6.26,
+      6.52
+     ],
+     "peakAdd": 0.4
+    },
+    {
+     "maxOz": 48,
+     "fee": [
+      5.85,
+      6.67,
+      6.93
+     ],
+     "peakAdd": 0.41
+    }
+   ],
+   "over3lb": {
+    "base": [
+     6.15,
+     6.97,
+     7.23
+    ],
+    "peakAdd": 0.54,
+    "perStepOz": 4,
+    "perStepFee": 0.08,
+    "afterOz": 48
+   }
+  },
+  "small-bulky": {
+   "label": "Small bulky",
+   "maxWeightOz": 800,
+   "maxSidesIn": [
+    37,
+    28,
+    20
+   ],
+   "maxLengthPlusGirthIn": 130,
+   "base": [
+    6.78,
+    7.55,
+    7.55
+   ],
+   "peakAdd": 1.04,
+   "perLbAboveFirst": 0.38
+  },
+  "large-bulky": {
+   "label": "Large bulky",
+   "maxWeightOz": 800,
+   "maxSidesIn": [
+    59,
+    33,
+    33
+   ],
+   "maxLengthPlusGirthIn": 130,
+   "base": [
+    8.58,
+    9.35,
+    9.35
+   ],
+   "peakAdd": 1.04,
+   "perLbAboveFirst": 0.38
+  },
+  "extra-large": {
+   "label": "Extra-large",
+   "bands": [
+    {
+     "maxLb": 50,
+     "base": [
+      25.56,
+      26.33,
+      26.33
+     ],
+     "peakAdd": 2.73,
+     "perLb": 0.38,
+     "perLbAfter": 1
+    },
+    {
+     "maxLb": 70,
+     "base": [
+      36.55,
+      37.32,
+      37.32
+     ],
+     "peakAdd": 2.81,
+     "perLb": 0.75,
+     "perLbAfter": 51
+    },
+    {
+     "maxLb": 150,
+     "base": [
+      50.55,
+      51.32,
+      51.32
+     ],
+     "peakAdd": 4.42,
+     "perLb": 0.75,
+     "perLbAfter": 71
+    },
+    {
+     "maxLb": 9999,
+     "base": [
+      194.18,
+      194.95,
+      194.95
+     ],
+     "peakAdd": 8.51,
+     "perLb": 0.19,
+     "perLbAfter": 151
+    }
+   ]
+  }
+ },
+ "dimWeight": {
+  "divisor": 139,
+  "minSideIn": 2,
+  "note": "Dimensional weight = length x width x height (inches) / 139 pounds, with the median and shortest side counted as at least 2 inches. Small standard is decided on unit weight alone; larger tiers use the greater of unit and dimensional weight. Amazon may add packaging weight to some tiers: not modeled, so a fee can be one weight band low."
+ },
+ "storage": {
+  "perCubicFootPerMonth": {
+   "standard": {
+    "janSep": 0.78,
+    "octDec": 2.4
+   },
+   "oversize": {
+    "janSep": 0.56,
+    "octDec": 1.4
+   }
+  },
+  "note": "Monthly inventory storage, non-dangerous goods. Does not include the storage-utilization surcharge. Aged inventory pays an extra surcharge after 181 days: flagged, not priced.",
+  "agedInventoryDays": 181,
+  "sourceUrl": "https://countfees.com/fba-fees/"
+ },
+ "inboundPlacement": {
+  "note": "Fee per unit when you send a shipment to ONE fulfillment center ('minimal split'); the range depends on the inbound region. Amazon-optimized splits (several centers) have no placement fee. Default here is the midpoint of the range.",
+  "sourceUrl": "https://countfees.com/fba-fees/",
+  "fetchedAt": "2026-12-05",
+  "standard": [
+   {
+    "tier": "small-standard",
+    "maxOz": 8,
+    "low": 0.14,
+    "high": 0.32
+   },
+   {
+    "tier": "small-standard",
+    "maxOz": 16,
+    "low": 0.16,
+    "high": 0.32
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 12,
+    "low": 0.2,
+    "high": 0.4
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 24,
+    "low": 0.24,
+    "high": 0.5
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 48,
+    "low": 0.34,
+    "high": 0.6
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 80,
+    "low": 0.38,
+    "high": 0.76
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 112,
+    "low": 0.4,
+    "high": 0.98
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 160,
+    "low": 0.42,
+    "high": 1.2
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 240,
+    "low": 0.44,
+    "high": 1.5
+   },
+   {
+    "tier": "large-standard",
+    "maxOz": 320,
+    "low": 0.55,
+    "high": 1.9
+   },
+   {
+    "tier": "small-bulky",
+    "maxOz": 80,
+    "low": 1.1,
+    "high": 1.6
+   },
+   {
+    "tier": "small-bulky",
+    "maxOz": 192,
+    "low": 1.75,
+    "high": 2.4
+   },
+   {
+    "tier": "small-bulky",
+    "maxOz": 448,
+    "low": 2.74,
+    "high": 3.5
+   },
+   {
+    "tier": "small-bulky",
+    "maxOz": 672,
+    "low": 3.95,
+    "high": 4.95
+   },
+   {
+    "tier": "small-bulky",
+    "maxOz": 800,
+    "low": 4.8,
+    "high": 5.95
+   },
+   {
+    "tier": "large-bulky",
+    "maxOz": 80,
+    "low": 1.3,
+    "high": 1.8
+   },
+   {
+    "tier": "large-bulky",
+    "maxOz": 192,
+    "low": 2.1,
+    "high": 2.9
+   },
+   {
+    "tier": "large-bulky",
+    "maxOz": 448,
+    "low": 3.4,
+    "high": 4.1
+   },
+   {
+    "tier": "large-bulky",
+    "maxOz": 672,
+    "low": 4.7,
+    "high": 5.6
+   },
+   {
+    "tier": "large-bulky",
+    "maxOz": 800,
+    "low": 5.5,
+    "high": 6.5
+   }
+  ]
+ }
+}

@@ -1,0 +1,349 @@
+{
+ "name": "Estimated units per month at four Best Sellers Ranks, by Amazon US category",
+ "source": "Ecominsights Amazon Sales Estimator, September 2026 data",
+ "sourceUrl": "https://ecominsights.io/amazon-sales-estimator/",
+ "fetchedAt": "2026-12-05",
+ "ranks": [
+  100,
+  1000,
+  10000,
+  100000
+ ],
+ "accuracy": "The source says about 7 in 10 products sold within 2x of the curve's figure for their rank, and 44% within 1.5x. Likely range there is the middle half of products (for 950 units a month: 600 to 1,670).",
+ "rangeFactor": {
+  "low": 0.63,
+  "high": 1.76
+ },
+ "otherModels": "Other published models give very different numbers for the same rank (Toys & Games at rank 1,000: about 4,540 here, 1,500 in Deviantly's illustrative model, 7,848 in ecommercedataapi.com's). Treat every figure as an order of magnitude.",
+ "extrapolated": "Values the source marks with * were extrapolated by the source from nearby ranks; flagged here as rougher.",
+ "categories": {
+  "Home & Kitchen": {
+   "units": [
+    17000,
+    6650,
+    950,
+    75
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    true
+   ]
+  },
+  "Health & Household": {
+   "units": [
+    87200,
+    20500,
+    2820,
+    140
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Tools & Home Improvement": {
+   "units": [
+    13500,
+    4490,
+    640,
+    86
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  "Beauty & Personal Care": {
+   "units": [
+    62000,
+    14500,
+    1920,
+    120
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Clothing, Shoes & Jewelry": {
+   "units": [
+    9410,
+    2480,
+    480,
+    100
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    true
+   ]
+  },
+  "Patio, Lawn & Garden": {
+   "units": [
+    16600,
+    3440,
+    490,
+    43
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  "Sports & Outdoors": {
+   "units": [
+    10000,
+    2600,
+    370,
+    45
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    false
+   ]
+  },
+  "Grocery & Gourmet Food": {
+   "units": [
+    40600,
+    13000,
+    1380,
+    66
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    true
+   ]
+  },
+  "Automotive": {
+   "units": [
+    10400,
+    2360,
+    350,
+    63
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Toys & Games": {
+   "units": [
+    14000,
+    4540,
+    700,
+    100
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Industrial & Scientific": {
+   "units": [
+    12600,
+    3430,
+    460,
+    74
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    true
+   ]
+  },
+  "Pet Supplies": {
+   "units": [
+    28000,
+    7000,
+    500,
+    34
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    true
+   ]
+  },
+  "Electronics": {
+   "units": [
+    12000,
+    2300,
+    230,
+    17
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Office Products": {
+   "units": [
+    18700,
+    4550,
+    490,
+    64
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Baby Products": {
+   "units": [
+    15200,
+    3460,
+    200,
+    9
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Kitchen & Dining": {
+   "units": [
+    11100,
+    3290,
+    310,
+    78
+   ],
+   "rough": [
+    true,
+    false,
+    false,
+    true
+   ]
+  },
+  "Cell Phones & Accessories": {
+   "units": [
+    11700,
+    2720,
+    300,
+    43
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Arts, Crafts & Sewing": {
+   "units": [
+    12000,
+    2280,
+    280,
+    34
+   ],
+   "rough": [
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  "Computers & Accessories": {
+   "units": [
+    3010,
+    330,
+    13,
+    2
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Musical Instruments": {
+   "units": [
+    3040,
+    510,
+    56,
+    8
+   ],
+   "rough": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  "Appliances": {
+   "units": [
+    520,
+    66,
+    5,
+    0.5
+   ],
+   "rough": [
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  "Video Games": {
+   "units": [
+    4290,
+    680,
+    99,
+    15
+   ],
+   "rough": [
+    false,
+    false,
+    true,
+    true
+   ]
+  }
+ },
+ "aliases": {
+  "Baby": "Baby Products",
+  "Books": null,
+  "Kindle Store": null,
+  "Movies & TV": null,
+  "Digital Music": null,
+  "CDs & Vinyl": null,
+  "Software": null,
+  "Gift Cards": null,
+  "Handmade Products": null,
+  "Collectible Coins": null,
+  "Home & Kitchen": "Home & Kitchen",
+  "Cell Phones & Accessories": "Cell Phones & Accessories",
+  "Lawn & Garden": "Patio, Lawn & Garden",
+  "Camera & Photo": "Electronics",
+  "Electronics": "Electronics",
+  "Computers": "Computers & Accessories",
+  "Luggage & Travel Gear": "Clothing, Shoes & Jewelry",
+  "Clothing, Shoes & Jewelry": "Clothing, Shoes & Jewelry"
+ }
+}

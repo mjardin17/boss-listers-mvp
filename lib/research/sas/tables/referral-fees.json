@@ -1,0 +1,305 @@
+{
+ "name": "Amazon US referral fees by fee category",
+ "sourceUrl": "https://sell.amazon.com/pricing",
+ "crossCheck": "https://veramargin.com/guides/amazon-referral-fees (checked against Amazon on 2026-10-25)",
+ "fetchedAt": "2026-12-05",
+ "note": "Fee is a percentage of the total sales price (list price plus shipping and gift wrap) or the minimum, whichever is greater. A product's fee category is Amazon's choice and can differ from the category shoppers see: check Seller Central's fee preview.",
+ "categories": {
+  "Amazon Device Accessories": {
+   "type": "flat",
+   "rate": 45,
+   "min": 0.3
+  },
+  "Appliances - Compact": {
+   "type": "slice",
+   "slices": [
+    [
+     300,
+     15
+    ],
+    [
+     null,
+     8
+    ]
+   ],
+   "min": 0.3
+  },
+  "Appliances - Full-size": {
+   "type": "flat",
+   "rate": 8,
+   "min": 0.3
+  },
+  "Automotive and Powersports": {
+   "type": "flat",
+   "rate": 12,
+   "min": 0.3
+  },
+  "Base Equipment Power Tools": {
+   "type": "flat",
+   "rate": 12,
+   "min": 0.3
+  },
+  "Baby Products": {
+   "type": "band",
+   "bands": [
+    [
+     10,
+     8
+    ],
+    [
+     null,
+     15
+    ]
+   ],
+   "min": 0.3
+  },
+  "Backpacks, Handbags, and Luggage": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Beauty, Health, and Personal Care": {
+   "type": "band",
+   "bands": [
+    [
+     10,
+     8
+    ],
+    [
+     null,
+     15
+    ]
+   ],
+   "min": 0.3
+  },
+  "Business, Industrial, and Scientific Supplies": {
+   "type": "flat",
+   "rate": 12,
+   "min": 0.3
+  },
+  "Clothing and Accessories": {
+   "type": "band",
+   "bands": [
+    [
+     15,
+     5
+    ],
+    [
+     20,
+     10
+    ],
+    [
+     null,
+     17
+    ]
+   ],
+   "min": 0.3
+  },
+  "Computers": {
+   "type": "flat",
+   "rate": 8,
+   "min": 0.3
+  },
+  "Consumer Electronics": {
+   "type": "flat",
+   "rate": 8,
+   "min": 0.3
+  },
+  "Electronics Accessories": {
+   "type": "slice",
+   "slices": [
+    [
+     100,
+     15
+    ],
+    [
+     null,
+     8
+    ]
+   ],
+   "min": 0.3
+  },
+  "Eyewear": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Footwear": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Furniture": {
+   "type": "slice",
+   "slices": [
+    [
+     200,
+     15
+    ],
+    [
+     null,
+     10
+    ]
+   ],
+   "min": 0.3
+  },
+  "Grocery and Gourmet": {
+   "type": "band",
+   "bands": [
+    [
+     15,
+     8
+    ],
+    [
+     null,
+     15
+    ]
+   ],
+   "min": 0
+  },
+  "Home and Kitchen": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Jewelry": {
+   "type": "slice",
+   "slices": [
+    [
+     250,
+     20
+    ],
+    [
+     null,
+     5
+    ]
+   ],
+   "min": 0.3
+  },
+  "Lawn and Garden": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Lawn Mowers and Snow Throwers": {
+   "type": "band",
+   "bands": [
+    [
+     500,
+     15
+    ],
+    [
+     null,
+     8
+    ]
+   ],
+   "min": 0.3
+  },
+  "Mattresses": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Media": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0,
+   "closingFee": 1.8
+  },
+  "Musical Instruments and AV Production": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Office Products": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Pet Supplies": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Sports and Outdoors": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Tires": {
+   "type": "flat",
+   "rate": 10,
+   "min": 0.3
+  },
+  "Tools and Home Improvement": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Toys and Games": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  },
+  "Video Games and Gaming Accessories": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0
+  },
+  "Video Game Consoles": {
+   "type": "flat",
+   "rate": 8,
+   "min": 0
+  },
+  "Watches": {
+   "type": "slice",
+   "slices": [
+    [
+     1500,
+     16
+    ],
+    [
+     null,
+     3
+    ]
+   ],
+   "min": 0.3
+  },
+  "Everything Else": {
+   "type": "flat",
+   "rate": 15,
+   "min": 0.3
+  }
+ },
+ "mapping": {
+  "Toys & Games": "Toys and Games",
+  "Home & Kitchen": "Home and Kitchen",
+  "Kitchen & Dining": "Home and Kitchen",
+  "Health & Household": "Beauty, Health, and Personal Care",
+  "Beauty & Personal Care": "Beauty, Health, and Personal Care",
+  "Baby": "Baby Products",
+  "Baby Products": "Baby Products",
+  "Tools & Home Improvement": "Tools and Home Improvement",
+  "Automotive": "Automotive and Powersports",
+  "Patio, Lawn & Garden": "Lawn and Garden",
+  "Sports & Outdoors": "Sports and Outdoors",
+  "Grocery & Gourmet Food": "Grocery and Gourmet",
+  "Pet Supplies": "Pet Supplies",
+  "Office Products": "Office Products",
+  "Arts, Crafts & Sewing": "Everything Else",
+  "Industrial & Scientific": "Business, Industrial, and Scientific Supplies",
+  "Musical Instruments": "Musical Instruments and AV Production",
+  "Video Games": "Video Games and Gaming Accessories",
+  "Cell Phones & Accessories": "Electronics Accessories",
+  "Computers & Accessories": "Computers",
+  "Electronics": "Consumer Electronics",
+  "Appliances": "Appliances - Compact",
+  "Clothing, Shoes & Jewelry": "Clothing and Accessories",
+  "Books": "Media",
+  "Movies & TV": "Media",
+  "CDs & Vinyl": "Media",
+  "Software": "Media",
+  "Camera & Photo": "Consumer Electronics",
+  "Luggage & Travel Gear": "Backpacks, Handbags, and Luggage"
+ }
+}
