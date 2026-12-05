@@ -4,6 +4,19 @@ import { authedFetch } from "../lib/clientAuth";
 import StyleFrameStudio from "../components/StyleFrameStudio";
 import CommercialStudio from "../components/CommercialStudio";
 
+const DRY_RUN_CHANNELS = [
+  { id: "ebay", label: "eBay" },
+  { id: "whatnot", label: "Whatnot" },
+  { id: "facebook", label: "Facebook" },
+  { id: "instagram", label: "Instagram" },
+  { id: "etsy", label: "Etsy" },
+  { id: "shopify", label: "Shopify (retired, preview only)" },
+  { id: "bonanza", label: "Bonanza" },
+  { id: "amazon", label: "Amazon" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "woocommerce", label: "WooCommerce" },
+];
+
 export default function OmniLister() {
   const [method, setMethod] = useState("image"); // 'image', 'text', or 'url'
   const [file, setFile] = useState(null);
@@ -16,7 +29,7 @@ export default function OmniLister() {
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState(null);
 
-  // Background removal state (Commercial Maker v6 - RMBG-1.4)
+  // Background removal state (hosted PhotoRoom with Leonardo.Ai fallback)
   const [removingBg, setRemovingBg] = useState(false);
   const [cutoutData, setCutoutData] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
@@ -32,13 +45,23 @@ export default function OmniLister() {
   const [cuttingCommercials, setCuttingCommercials] = useState(false);
   const [commercialResults, setCommercialResults] = useState(null);
   const [commercialError, setCommercialError] = useState(null);
+  const [selectedChannels, setSelectedChannels] = useState(DRY_RUN_CHANNELS.map((channel) => channel.id));
+  const [dryBusy, setDryBusy] = useState(false);
+  const [dryError, setDryError] = useState("");
+  const [dryReport, setDryReport] = useState(null);
 
   const handleCutCommercials = async () => {
-    const rawPrice = result?.price || result?.price_recommendation;
-    if (!rawPrice) {
-      alert("CRITICAL: Product record has no price set. STOPPING — never invent one.");
+    const savedProductId = saveStatus?.product?.id;
+    const savedPrice = Number(saveStatus?.product?.price);
+    if (!savedProductId) {
+      alert("Save this product to inventory first. The commercial generator uses the saved inventory record.");
       return;
     }
+    if (!Number.isFinite(savedPrice) || savedPrice <= 0) {
+      alert("The saved inventory record has no valid price. Update the product price before generating a commercial.");
+      return;
+    }
+
     setCuttingCommercials(true);
     setCommercialError(null);
     try {
@@ -46,13 +69,7 @@ export default function OmniLister() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          productId: saveStatus?.id || null,
-          title: result?.title || result?.name || "Product",
-          brand: result?.brand || "Brand",
-          condition: result?.condition || "new",
-          price: rawPrice,
-          freeShipping: true,
-          slug: result?.sku?.toLowerCase() || "commercial",
+          productId: savedProductId,
           stills: [
             "/styleframes/wc-shorts/styleframe_amazon_white_front_0deg.png",
             "/styleframes/wc-shorts/styleframe_amazon_white_angle_45deg.png",
@@ -170,54 +187,87 @@ export default function OmniLister() {
     }
   };
 
-  // Run RMBG-1.4 cutout
+  // Use the shared hosted removal endpoint; the original remains selected for Undo.
   const handleRemoveBackground = async () => {
+    if (!file) {
+      setError("Choose a product photo before removing its background.");
+      return;
+    }
     setRemovingBg(true);
     setError(null);
 
     try {
-      let bodyData = {};
-
-      if (file) {
-        const base64 = await new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result.split(",")[1]);
-          reader.readAsDataURL(file);
-        });
-        bodyData = {
-          imageBase64: base64,
-          imageMediaType: file.type || "image/jpeg",
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const value = String(reader.result || "");
+          const encoded = value.includes(",") ? value.split(",")[1] : value;
+          if (encoded) resolve(encoded);
+          else reject(new Error("Could not read the selected photo."));
         };
-      } else {
-        // Default to test image if no file currently uploaded
-        bodyData = {
-          imagePath: "public/wc-shorts.jpg",
-        };
-      }
-
+        reader.onerror = () => reject(new Error("Could not read the selected photo."));
+        reader.readAsDataURL(file);
+      });
       const res = await authedFetch("/api/omni-lister/remove-bg", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bodyData),
+        body: JSON.stringify({ imageBase64: base64, imageMediaType: file.type || "image/jpeg" }),
       });
-
-      const data = await res.json();
-      if (data.ok) {
-        setCutoutData(data);
-        if (result) {
-          setResult((prev) => ({
-            ...prev,
-            image_url: data.url,
-            cutout_coverage_pct: data.coverage_pct,
-          }));
-        }
-      } else {
-        setError(`Background removal failed: ${data.error}`);
-      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "Background removal failed.");
+      setCutoutData(data);
+      setStyleframeMedia(null);
+      setCommercialResults(null);
     } catch (err) {
       setError(`Background removal error: ${err.message}`);
     } finally {
       setRemovingBg(false);
+    }
+  };
+
+  const toggleChannel = (id) => {
+    setSelectedChannels((current) => (
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+    ));
+  };
+
+  const handleDryRun = async () => {
+    const title = String(result?.title || result?.name || "").trim();
+    if (!title) {
+      setDryError("Analyze an item first so the preview has a title.");
+      return;
+    }
+    if (!selectedChannels.length) {
+      setDryError("Pick at least one channel.");
+      return;
+    }
+    setDryBusy(true);
+    setDryError("");
+    setDryReport(null);
+    try {
+      const res = await authedFetch("/api/post-everything", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productInfo: {
+            title,
+            description: result.description || "",
+            price: Number(result.price) || 0,
+            condition: result.condition || null,
+            id: result.sku || undefined,
+          },
+          marketplaces: selectedChannels,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.results)) {
+        throw new Error(data.error || "Preview failed");
+      }
+      setDryReport(data);
+    } catch (err) {
+      setDryError(err.message || "Preview failed");
+    } finally {
+      setDryBusy(false);
     }
   };
 
@@ -264,6 +314,43 @@ export default function OmniLister() {
         <p style={styles.subtitle}>
           Universal product analyzer & background removal (Commercial Maker v6) for multi-channel listing.
         </p>
+
+        <section style={styles.channelBox}>
+          <h2 style={styles.channelHeading}>Channels</h2>
+          <p style={styles.channelNote}>
+            Dry run is the default. Preview does not upload the photo, does not write inventory, and does not publish.
+            Shopify is retired and stays preview-only.
+          </p>
+          <div style={styles.channelGrid}>
+            {DRY_RUN_CHANNELS.map((channel) => (
+              <label key={channel.id} style={styles.channelLabel}>
+                <input
+                  type="checkbox"
+                  checked={selectedChannels.includes(channel.id)}
+                  onChange={() => toggleChannel(channel.id)}
+                />
+                {channel.label}
+              </label>
+            ))}
+          </div>
+          <button type="button" onClick={handleDryRun} disabled={dryBusy} style={styles.previewButton}>
+            {dryBusy ? "Previewing…" : "Preview dry run"}
+          </button>
+          {!result && <p style={styles.channelNote}>Analyze an item, then preview it on the channels above.</p>}
+          {dryError && <p style={styles.errorBox}>{dryError}</p>}
+          {dryReport && (
+            <div style={styles.dryReport}>
+              <strong>{dryReport.dryRun === false ? "Live run" : "Dry run — nothing was saved or posted"}</strong>
+              <ul style={styles.dryList}>
+                {(dryReport.results || []).map((item) => (
+                  <li key={item.id || item.name}>
+                    {item.name}: {item.status}{item.error ? ` — ${item.error}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
 
         <form onSubmit={handleSubmit}>
           {/* METHOD 1: IMAGE */}
@@ -333,15 +420,15 @@ export default function OmniLister() {
             {/* Background removal action */}
             <div style={styles.actionBanner}>
               <div style={{ flex: 1 }}>
-                <strong style={{ color: "#ffffff", fontSize: "14px" }}>Commercial Maker v6 Background Removal</strong>
+                <strong style={{ color: "#ffffff", fontSize: "14px" }}>Hosted background removal</strong>
                 <p style={{ margin: "4px 0 0 0", color: "#8a96a3", fontSize: "12px" }}>
-                  Runs local open-source RMBG-1.4 to isolate the product on a transparent PNG.
+                  PhotoRoom first, with an automatic Leonardo.Ai fallback. The original photo stays available for Undo.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleRemoveBackground}
-                disabled={removingBg}
+                disabled={removingBg || !file}
                 style={styles.bgRemoveButton}
               >
                 {removingBg ? "Removing Background..." : "✨ Remove Background"}
@@ -352,12 +439,12 @@ export default function OmniLister() {
             {cutoutData && (
               <div style={styles.cutoutContainer}>
                 <div style={styles.cutoutHeader}>
-                  <span style={styles.cutoutBadge}>✓ RMBG-1.4 Cutout Ready</span>
+                  <span style={styles.cutoutBadge}>✓ Transparent cutout · {cutoutData.provider}</span>
                   <span style={styles.coverageBadge}>
                     Alpha Coverage: <strong>{cutoutData.coverage_pct}%</strong>
                   </span>
                 </div>
-                <div style={styles.sideBySide}>
+                <div style={{ ...styles.sideBySide, gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
                   <div style={styles.imageCol}>
                     <span style={styles.imageLabel}>Original</span>
                     <div style={styles.imageWrapper}>
@@ -378,14 +465,61 @@ export default function OmniLister() {
                       />
                     </div>
                   </div>
+                  <div style={styles.imageCol}>
+                    <span style={styles.imageLabel}>Centered white square</span>
+                    <div style={styles.imageWrapper}>
+                      <img
+                        src={cutoutData.whiteSquareUrl}
+                        alt="Centered product on a white square"
+                        style={styles.previewImage}
+                      />
+                    </div>
+                  </div>
                 </div>
                 <div style={styles.cutoutFooter}>
-                  <span>Inference: {cutoutData.elapsed_sec}s</span>
+                  <span>Engine: {cutoutData.provider}</span>
+                  <span>•</span>
+                  <span>Processing: {cutoutData.elapsed_sec}s</span>
                   <span>•</span>
                   <span>Visible Pixels: {cutoutData.foreground_pixels?.toLocaleString()} / {cutoutData.total_pixels?.toLocaleString()}</span>
                   <span>•</span>
                   <span>{cutoutData.coverage_pct > 60 ? "Warning: High coverage (hand/background may be included)" : "Clean product isolation"}</span>
                 </div>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCutoutData(null);
+                      setShowCommercialStudio(false);
+                      setShowStyleFrame(false);
+                      setStyleframeMedia(null);
+                      setCommercialResults(null);
+                    }}
+                    style={{ ...styles.styleframeToggleBtn, background: "transparent" }}
+                  >
+                    Undo / keep original
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCommercialStudio((visible) => !visible)}
+                    style={styles.styleframeToggleBtn}
+                  >
+                    {showCommercialStudio ? "✕ Close Commercial Maker" : "Open Commercial Maker with this cutout"}
+                  </button>
+                </div>
+                {showCommercialStudio && (
+                  <CommercialStudio
+                    product={{
+                      title: result?.title || "Product",
+                      description: result?.description || "",
+                      sku: result?.sku || "ITEM",
+                      image_url: cutoutData.url,
+                    }}
+                    cutoutUrl={cutoutData.url}
+                    onClose={() => setShowCommercialStudio(false)}
+                  />
+                )}
 
                 {/* StyleFrame Studio 3D Trigger */}
                 <div style={styles.styleframeTriggerBar}>
@@ -578,6 +712,54 @@ const styles = {
     WebkitBackgroundClip: "text",
     WebkitTextFillColor: "transparent",
     margin: "0 0 8px 0",
+  },
+  channelBox: {
+    margin: "16px 0 20px",
+    padding: "14px",
+    borderRadius: "10px",
+    border: "1px solid #2d3748",
+    background: "#151922",
+  },
+  channelHeading: {
+    margin: "0 0 6px",
+    fontSize: "16px",
+    color: "#fff",
+  },
+  channelNote: {
+    margin: "0 0 10px",
+    color: "#a0aec0",
+    fontSize: "13px",
+  },
+  channelGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+    gap: "8px",
+    marginBottom: "12px",
+  },
+  channelLabel: {
+    display: "flex",
+    gap: "8px",
+    alignItems: "center",
+    color: "#e2e8f0",
+    fontSize: "13px",
+  },
+  previewButton: {
+    background: "#2563eb",
+    color: "#fff",
+    border: "none",
+    borderRadius: "8px",
+    padding: "10px 14px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  dryReport: {
+    marginTop: "12px",
+    color: "#e2e8f0",
+    fontSize: "13px",
+  },
+  dryList: {
+    margin: "8px 0 0",
+    paddingLeft: "18px",
   },
   subtitle: {
     textAlign: "center",

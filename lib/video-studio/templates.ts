@@ -70,6 +70,16 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
       "Multi-scene short-form storytelling.",
     defaultSceneSeconds: 5,
     defaultCta: "Follow for more"
+  },
+
+  {
+    id: "card-showcase",
+    name: "Card Showcase Reel",
+    projectType: "CARD_SHOWCASE",
+    description:
+      "12-second 9:16 vault-card poster reel with a dark brand open, gold CTA, framed real card photo, stored facts, and handle close.",
+    defaultSceneSeconds: 12,
+    defaultCta: "FOLLOW FOR DAILY FINDS"
   }
 ];
 

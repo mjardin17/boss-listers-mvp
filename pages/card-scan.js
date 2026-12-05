@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { requireSession, authedFetch, clearSession } from "../lib/clientAuth";
 import { toInventoryCardDetails } from "../lib/cardFields";
+import BackgroundRemovalTool from "../components/BackgroundRemovalTool";
 
 const STATUS_LABEL = {
   confirmed: "Confirmed",
@@ -137,6 +138,10 @@ export default function CardScan() {
   const [savedProduct, setSavedProduct] = useState(null);
   const [savePrice, setSavePrice] = useState("");
   const [saveQuantity, setSaveQuantity] = useState(1);
+  const [frontCutout, setFrontCutout] = useState(null);
+  const [vaultSaving, setVaultSaving] = useState(false);
+  const [vaultSavedCard, setVaultSavedCard] = useState(null);
+  const [vaultError, setVaultError] = useState("");
 
   const frontInputRef = useRef(null);
   const backInputRef = useRef(null);
@@ -153,8 +158,15 @@ export default function CardScan() {
   function handlePhoto(side, file) {
     if (!file) return;
     const previewUrl = URL.createObjectURL(file);
-    if (side === "front") setFrontPhoto({ file, previewUrl });
-    else setBackPhoto({ file, previewUrl });
+    if (side === "front") {
+      if (frontPhoto) URL.revokeObjectURL(frontPhoto.previewUrl);
+      setFrontPhoto({ file, previewUrl });
+      setFrontCutout(null);
+      setVaultSavedCard(null);
+    } else {
+      if (backPhoto) URL.revokeObjectURL(backPhoto.previewUrl);
+      setBackPhoto({ file, previewUrl });
+    }
   }
 
   async function handleScan() {
@@ -222,6 +234,9 @@ export default function CardScan() {
     setSavedProduct(null);
     setSavePrice("");
     setSaveQuantity(1);
+    setFrontCutout(null);
+    setVaultSavedCard(null);
+    setVaultError("");
   }
 
   if (!ready) return null;
@@ -236,6 +251,49 @@ export default function CardScan() {
     (result.identification.status === "confirmed" ||
       result.identification.status === "likely" ||
       (result.identification.status === "needs_review" && selectedCandidateIndex !== null));
+
+  async function handleSaveToCardVault() {
+    if (!finalFields || !frontPhoto?.file) return;
+    setVaultSaving(true);
+    setVaultError("");
+    try {
+      const confirmed = result?.identification.status === "confirmed" || selectedCandidateIndex !== null;
+      const fields = {
+        ...finalFields,
+        identificationStatus: confirmed ? "confirmed" : "needs_review",
+      };
+      const payload = {
+        fields,
+        confirmed,
+        location: "Unassigned",
+        onHand: 1,
+        frontImageBase64: await fileToBase64(frontPhoto.file),
+        frontImageMediaType: frontPhoto.file.type || "image/jpeg",
+        frontImageFilename: frontPhoto.file.name || "card-front.jpg",
+      };
+      if (backPhoto?.file) {
+        payload.backImageBase64 = await fileToBase64(backPhoto.file);
+        payload.backImageMediaType = backPhoto.file.type || "image/jpeg";
+        payload.backImageFilename = backPhoto.file.name || "card-back.jpg";
+      }
+      if (frontCutout?.cutoutFile) {
+        payload.frontCutoutBase64 = await fileToBase64(frontCutout.cutoutFile);
+        payload.frontCutoutMediaType = "image/png";
+      }
+      const response = await authedFetch("/api/card-vault", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(data.error || "Could not save this card to the vault.");
+      setVaultSavedCard(data.card);
+    } catch (err) {
+      setVaultError(err.message || "Could not save this card to the vault.");
+    } finally {
+      setVaultSaving(false);
+    }
+  }
 
   async function handleSaveToInventory() {
     if (!canSave || !finalFields) return;
@@ -290,11 +348,27 @@ export default function CardScan() {
         </div>
         <nav>
           <Link className="nav-link" href="/inventory">Inventory</Link>
+          <Link className="nav-link" href="/card-vault">Card vault</Link>
           <button type="button" className="btn-ghost" onClick={() => { clearSession(); window.location.href = "/login"; }}>
             Sign out
           </button>
         </nav>
       </div>
+
+      {frontPhoto?.file && (
+        <div style={{ marginTop: "1rem" }}>
+          <BackgroundRemovalTool
+            file={frontPhoto.file}
+            onApply={setFrontCutout}
+            onUndo={() => setFrontCutout(null)}
+            disabled={busy || saving || vaultSaving}
+            compact
+          />
+          <p className="muted" style={{ fontSize: "0.72rem", marginTop: 6 }}>
+            The original card photo remains the scan source; the cutout is optional and can be stored with the vault card.
+          </p>
+        </div>
+      )}
 
       {!result && (
         <>
@@ -474,7 +548,35 @@ export default function CardScan() {
                   {savedProduct.sku && (
                     <>
                       {" · "}
-                      <Link href={`/post?sku=${encodeURIComponent(savedProduct.sku)}`}>Post this item</Link>
+                      <Link href={`/channels/create-listing?sku=${encodeURIComponent(savedProduct.sku)}`}>
+                        List this card
+                      </Link>
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+
+          {canSave && (
+            <div style={{ marginTop: "1rem", padding: "1rem", border: "1px solid var(--border, #2a3142)", borderRadius: "var(--radius, 10px)" }}>
+              <h3 style={{ marginTop: 0, fontSize: "1rem" }}>Save to Card Vault</h3>
+              <p style={{ fontSize: "0.75rem", color: "var(--muted, #9aa3b5)" }}>
+                Saves your original photos and confirmed card facts to your private vault. The valuation above is not copied as a vault price.
+              </p>
+              <button type="button" className="btn-secondary" style={{ width: "100%" }} disabled={vaultSaving} onClick={handleSaveToCardVault}>
+                {vaultSaving ? "Saving privately…" : "Save card to vault"}
+              </button>
+              {vaultError && <p role="alert" style={{ color: "var(--danger, #f87171)", fontSize: "0.8rem", marginTop: "0.75rem" }}>{vaultError}</p>}
+              {vaultSavedCard && (
+                <p style={{ color: "var(--accent-strong, #34d399)", fontSize: "0.8rem", marginTop: "0.75rem" }}>
+                  Card saved privately. <Link href="/card-vault">Open Card Vault</Link>
+                  {vaultSavedCard.id && (
+                    <>
+                      {" · "}
+                      <Link href={`/channels/create-listing?sku=${encodeURIComponent(`VAULT-${vaultSavedCard.id}`)}`}>
+                        List this card
+                      </Link>
                     </>
                   )}
                 </p>

@@ -14,5 +14,11 @@
   ],
   "ebayWritesEnabled": false,
   "ebayWritesEnabledReason": "When true, the automatic sync may lower an eBay quantity or end an eBay listing after the item sold on another site. Off until Josh says the store is going live.",
+  "whatnotSalesLowerEbay": true,
+  "whatnotSalesLowerEbayReason": "Josh asked for this on 2026-11-27 for live Whatnot shows: when an eBay-synced item sells on Whatnot, the automatic sync lowers that eBay listing by the units sold (ends it on the last unit) so it can't sell twice. Separate from ebayWritesEnabled, which stays as it was.",
+  "etsySalesLowerStock": true,
+  "etsySalesLowerStockReason": "Josh asked for this on 2026-12-03 (multi-site variation listings): a paid Etsy receipt for a tracked SKU lowers the one stock count, so every other site drops on the next automatic sync. Ids live in data/etsy-orders-state.json so no receipt counts twice.",
+  "tiktokSalesLowerStock": true,
+  "tiktokSalesLowerStockReason": "Josh asked for this on 2026-12-03 (multi-site variation listings): a paid TikTok order for a tracked SKU lowers the one stock count, so every other site drops on the next automatic sync. Ids live in data/tiktok-orders-state.json so no order counts twice.",
   "digitalSkusReason": "Ebooks have no stock to count; the quantity sync leaves them alone."
 }

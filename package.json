@@ -4,15 +4,18 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3001",
-    "build": "next build",
+    "build": "next build --webpack",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/test-core.js scripts/test-card-vault.js scripts/test-card-commercial.js scripts/test-token-health.js scripts/test-api-auth.js scripts/test-multi-platform-poster.js scripts/test-push-all-shopify.js scripts/test-inventory-count-plan.js scripts/test-social-video-post.js scripts/test-commercial-files.js scripts/test-commercial-maker.js scripts/test-client-auth.js scripts/test-service-worker.js scripts/test-meta-feed.js scripts/test-stock-list.js scripts/test-cloud-sync.js scripts/test-ebay-condition.js scripts/test-ebay-shipping.js scripts/test-storefronts-read.js scripts/test-bible.js scripts/test-listofa.js scripts/test-listofa-page.js scripts/test-empire-contract.js",
+    "test": "node --test scripts/test-core.js scripts/test-card-showcase-mode.js scripts/test-background-removal.js scripts/test-card-showcase-reel.js scripts/test-customer-rate-limit.js scripts/test-card-vault.js scripts/test-card-vault-storage.js scripts/test-card-commercial.js scripts/test-card-crop.js scripts/test-sold-match.js scripts/test-own-sold.js scripts/test-commercial-v7.js scripts/test-token-health.js scripts/test-post-cards.js scripts/test-api-auth.js scripts/test-multi-platform-poster.js scripts/test-push-all-shopify.js scripts/test-inventory-count-plan.js scripts/test-social-video-post.js scripts/test-tiktok-post.js scripts/test-tiktok-oauth.js scripts/test-social-photo-post.js scripts/test-commercial-files.js scripts/test-commercial-maker.js scripts/test-client-auth.js scripts/test-service-worker.js scripts/test-meta-feed.js scripts/test-stock-list.js scripts/test-cloud-sync.js scripts/test-ebay-condition.js scripts/test-ebay-shipping.js scripts/test-storefronts-read.js scripts/test-bible.js scripts/test-listofa.js scripts/test-listofa-page.js scripts/test-empire-contract.js scripts/test-card-identification.js scripts/test-card-pricing.js scripts/test-identify-card-route.js scripts/test-stock-alerts.js scripts/test-whatnot-inventory-sync.js scripts/test-assistant-provider-router.js scripts/test-assistant-promise-tracker.js scripts/test-assistant-voice-profile.js scripts/test-assistant-morning-list.js scripts/test-assistant-approval.js scripts/test-assistant-sources.js scripts/test-assistant-draft-composer.js scripts/test-assistant-store.js scripts/test-assistant-inbox.js scripts/test-assistant-store-registry.js scripts/test-assistant-store-apis.js scripts/test-assistant-inbox-store.js scripts/test-assistant-unified-inbox.js scripts/test-group-listing.js scripts/test-variation-listing.js scripts/test-group-multi-site.js scripts/test-google-visibility.js scripts/test-buddy.js scripts/test-manual-fixes.js",
     "token-health": "node scripts/token-health.js",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "check-connections": "node scripts/check-connections.js",
     "start": "next start -p 3001",
-    "start:render": "next start -p $PORT"
+    "start:render": "next start -p $PORT",
+    "test:card-identification": "node --test scripts/test-card-identification.js",
+    "test:card-pricing": "node --test scripts/test-card-pricing.js",
+    "test:identify-card-route": "node --test scripts/test-identify-card-route.js"
   },
   "dependencies": {
     "@ai-sdk/openai": "^3.0.73",
@@ -28,13 +31,16 @@
     "fast-xml-parser": "^5.11.1",
     "formidable": "^3.5.0",
     "fs-extra": "^11.1.1",
+    "imapflow": "^2.12.2",
     "jszip": "^3.10.1",
     "lucide-react": "^1.21.0",
     "next": "^16.4.6",
+    "nodemailer": "^10.6.2",
     "openai": "^6.38.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "remotion": "^4.0.517",
+    "sharp": "^0.35.5",
     "uuid": "^9.0.0",
     "zod": "^4.4.3"
   },

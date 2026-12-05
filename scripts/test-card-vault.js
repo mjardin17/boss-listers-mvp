@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createVault, addCard, listCards, exportFeed } = require("../lib/cardVault");
+const { createVault, addCard, listCards, updateCard, exportFeed } = require("../lib/cardVault");
 
 function tempVaultPath() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "card-vault-"));
@@ -24,6 +24,22 @@ test("adds a card with an id and saves it to disk", () => {
     assert.equal(card.onHand, 2);
     assert.equal(card.listed, 0);
     assert.ok(fs.existsSync(file));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a price is omitted unless explicitly supplied and survives reel-path updates", () => {
+  const { file, dir } = tempVaultPath();
+  try {
+    const vault = createVault(file);
+    const noPrice = addCard(vault, { fields: identified });
+    assert.equal(Object.prototype.hasOwnProperty.call(noPrice, "price"), false);
+
+    const priced = addCard(vault, { fields: identified, price: 8.5 });
+    updateCard(vault, priced.id, { showcaseReelPath: "user/cards/reel.mp4" });
+    assert.equal(priced.price, 8.5);
+    assert.equal(priced.showcaseReelPath, "user/cards/reel.mp4");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

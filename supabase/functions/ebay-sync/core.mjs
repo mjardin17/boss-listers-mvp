@@ -69,9 +69,11 @@ async function trading({ fetchImpl, parseXml, token }, callName, innerXml) {
   return response;
 }
 
-/** Every live listing: Map of listing id -> units still available. */
+/** Every live listing: Map of listing id -> units still available. Group (variation) listings
+ * also come back per choice: Map of listing id -> Map of variation SKU -> units available. */
 async function readActiveListings(ctx) {
   const live = new Map();
+  const variations = new Map();
   let totalPages = 1;
   for (let page = 1; page <= totalPages; page++) {
     if (page > MAX_PAGES) throw new Error("eBay returned more pages than expected; refusing a partial read");
@@ -84,9 +86,20 @@ async function readActiveListings(ctx) {
       const listed = Number(item.Quantity || 0);
       const sold = Number(item.SellingStatus?.QuantitySold || 0);
       live.set(String(item.ItemID), Math.max(0, listed - sold));
+      // A group listing: each choice keeps its own count. In a Get response Variation.Quantity
+      // is the total (available + sold) for that choice, so the available count is the difference.
+      const raw = item.Variations?.Variation;
+      if (raw != null) {
+        const bySku = new Map();
+        for (const v of [].concat(raw)) {
+          if (!v || v.SKU == null) continue;
+          bySku.set(String(v.SKU), Math.max(0, Number(v.Quantity || 0) - Number(v.SellingStatus?.QuantitySold || 0)));
+        }
+        variations.set(String(item.ItemID), bySku);
+      }
     }
   }
-  return live;
+  return { live, variations };
 }
 
 async function whyGone(ctx, classifyEbayItem, itemId) {
@@ -98,8 +111,13 @@ async function whyGone(ctx, classifyEbayItem, itemId) {
   }
 }
 
-const setEbayQuantity = (ctx, itemId, quantity) =>
-  trading(ctx, "ReviseInventoryStatus", `<InventoryStatus><ItemID>${Number(itemId)}</ItemID><Quantity>${Number(quantity)}</Quantity></InventoryStatus>`);
+const escapeXml = (value) => String(value).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]));
+
+// A variation's SKU targets just that choice on a group listing; without one the revise
+// applies to the whole (non-variation) listing, exactly as before.
+const setEbayQuantity = (ctx, itemId, quantity, variationSku) =>
+  trading(ctx, "ReviseInventoryStatus",
+    `<InventoryStatus><ItemID>${Number(itemId)}</ItemID>${variationSku ? `<SKU>${escapeXml(variationSku)}</SKU>` : ""}<Quantity>${Number(quantity)}</Quantity></InventoryStatus>`);
 
 const endEbayListing = (ctx, itemId) =>
   trading(ctx, "EndFixedPriceItem", `<ItemID>${Number(itemId)}</ItemID><EndingReason>NotAvailable</EndingReason>`);
@@ -116,7 +134,7 @@ async function applySteps({ steps, ctx, rest, tenantId, live, classifyEbayItem, 
       }
       const out = await rest("rpc/set_inventory_count", {
         method: "POST",
-        body: JSON.stringify({ p_tenant_id: tenantId, p_sku: step.sku, p_expected: step.from, p_new: step.to, p_source: "reconcile", p_external_id: `${step.sku}:${step.from}>${step.to}:${stamp}`, p_ebay_baseline: live.get(step.ebayListingId) ?? 0, p_note: note }),
+        body: JSON.stringify({ p_tenant_id: tenantId, p_sku: step.sku, p_expected: step.from, p_new: step.to, p_source: "reconcile", p_external_id: `${step.sku}:${step.from}>${step.to}:${stamp}`, p_ebay_baseline: step.baseline !== undefined ? step.baseline : (live.get(step.ebayListingId) ?? 0), p_note: note }),
       });
       const row = Array.isArray(out) ? out[0] : out;
       // "already applied" means another run (this PC, or a retry) made the same change this minute.
@@ -131,7 +149,7 @@ async function applySteps({ steps, ctx, rest, tenantId, live, classifyEbayItem, 
     if (notReady.has(step.sku)) continue;
     try {
       if (step.end) await endEbayListing(ctx, step.ebayListingId);
-      else await setEbayQuantity(ctx, step.ebayListingId, step.set);
+      else await setEbayQuantity(ctx, step.ebayListingId, step.set, step.variationSku);
       result.ebayChanged.push({ sku: step.sku, set: step.set, ended: step.end });
     } catch (err) {
       result.failed.push({ sku: step.sku, reason: `eBay: ${err.message}` });
@@ -237,10 +255,10 @@ export async function runSync({ fetchImpl, parseXml, env, config, planner, now }
   try {
     const token = await getAccessToken({ fetchImpl, rest, tenantId, ebayClientId: env.ebayClientId, ebayClientSecret: env.ebayClientSecret });
     const ctx = { fetchImpl, parseXml, token };
-    const live = await readActiveListings(ctx);
+    const { live, variations } = await readActiveListings(ctx);
     summary.ebayLive = live.size;
     const products = await rest(`products?select=id,sku,quantity,status,ebay_listing_id,last_ebay_quantity,condition,shipping_type,shipping_cost&tenant_id=eq.${tenantId}&limit=5000`);
-    const plan = planner.planCounts({ products: products.map((p) => ({ ...p, shopify_baseline: null })), ebay: live, shopify: new Map(), digitalSkus: config.digitalSkus || [] });
+    const plan = planner.planCounts({ products: products.map((p) => ({ ...p, shopify_baseline: null })), ebay: live, shopify: new Map(), digitalSkus: config.digitalSkus || [], groupVariations: variations });
     const steps = planner.autoSteps(plan, { ebayWrites: config.ebayWritesEnabled === true });
     if (steps.blocked) summary.blocked = steps.blocked;
     else {
