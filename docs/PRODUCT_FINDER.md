@@ -37,3 +37,24 @@ Not available: eBay SOLD prices. The old Finding API is gone, Marketplace Insigh
 - Amazon rank shows demand on Amazon, not on eBay. Check eBay's active and sold listings yourself (Seller Hub Product Research) before buying stock.
 
 Tests: `scripts/test-research.js` (fixtures are real page excerpts in `scripts/fixtures/research`).
+
+## Can I sell this? (GREEN / YELLOW / RED)
+
+Every finder result, and a box at the top of `/research`, gets a sell check.
+
+| Verdict | Meaning |
+|---|---|
+| GREEN | No match on the cached official lists, and no matching CPSC recall. This is a screen, not a guarantee. |
+| YELLOW | Allowed only with conditions (eBay eligibility, required certificates, used-only rules, a VeRO brand, children's product safety / CPSIA, a possible related recall). The result says what proof is needed. |
+| RED | Prohibited or too risky (banned category, recalled product, VeRO look-alike, counterfeit or "Brand-style" wording). |
+
+Sources (official pages cached in `lib/research/policy-cache/` with the URL and the date they were fetched, 2026-12-05 America/New_York):
+
+- eBay prohibited and restricted items policies (product safety, eligibility, cosmetics, used clothing, drugs, hazardous materials, weapons, firearms, gift cards, counterfeit, food, tobacco, alcohol, medical devices, digital items, knives, and others)
+- eBay Verified Rights Owner (VeRO) participant profiles list (the official page says this list is not complete)
+- Listofa's existing VeRO screen (used for brands like Disney that are not on the official profile list)
+- Live CPSC recalls API (`https://www.saferproducts.gov/RestWebServices/Recall`, no key), documented at CPSC.gov
+
+A look-alike listing that uses a brand name ("Owala-style") is RED. Sourcing a cheaper unbranded copy of a branded Amazon bestseller is YELLOW: do not use the brand name, logo or trade dress.
+
+`POST /api/research/sellability` `{ title, brand? }` (owner session) runs the same check by itself.

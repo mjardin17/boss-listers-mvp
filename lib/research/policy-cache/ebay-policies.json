@@ -1,0 +1,870 @@
+{
+  "fetchedAt": "2026-12-05",
+  "fetchedTimezone": "America/New_York",
+  "note": "Each rule is taken from the official eBay US policy page named in sourceUrl, fetched on fetchedAt. Phrases in any/all are matched as whole words. This is a screen, not a complete copy of every sentence on those pages, and not legal advice. Read the linked policy before listing.",
+  "rules": [
+    {
+      "proofNeeded": null,
+      "id": "gift-cards",
+      "verdict": "red",
+      "title": "Gift cards aren't allowed",
+      "reason": "eBay's gift cards policy says gift cards, gift certificates, store credit, prepaid payment products and similar items are not allowed, including unused, used, empty or digital cards.",
+      "sourceId": "ebay-gift-cards",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/gift-cards-policy?id=4294",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "gift card",
+        "gift cards",
+        "gift certificate",
+        "gift certificates",
+        "store credit",
+        "digital gift card",
+        "prepaid gaming card",
+        "ebay gift card"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "tobacco-ecigs",
+      "verdict": "red",
+      "title": "Tobacco and e-cigarettes aren't allowed",
+      "reason": "eBay's tobacco and e-cigarettes policy does not allow cigarettes, cigars, loose tobacco, herbal cigarettes, e-cigarettes, e-liquids, e-cigarette parts or accessories, or nicotine pouches. Nicotine patches, nicotine gum, tobacco seeds and collectible/vintage packages may be listed.",
+      "sourceId": "ebay-tobacco",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/tobacco-ecigarettes-policy?id=4273",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "cigarette",
+        "cigarettes",
+        "cigar",
+        "cigars",
+        "loose tobacco",
+        "e-cigarette",
+        "ecigarette",
+        "e-cigarettes",
+        "e-liquid",
+        "e-liquids",
+        "nicotine pouch",
+        "nicotine pouches",
+        "vape",
+        "vapes",
+        "vaping",
+        "shisha"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "prescription-drugs",
+      "verdict": "red",
+      "title": "Prescription drugs aren't allowed",
+      "reason": "eBay's prescription and over-the-counter drugs policy does not allow prescription drugs or products containing prescription-strength medication. Injectable substances, including vitamins, aren't allowed either.",
+      "sourceId": "ebay-otc",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/prescription-overthecounter-drugs-policy?id=5048",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "prescription drug",
+        "prescription drugs",
+        "prescription medication",
+        "prescription-strength",
+        "injectable vitamin",
+        "injectable vitamins"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "covid-tests",
+      "verdict": "red",
+      "title": "Covid tests aren't allowed",
+      "reason": "eBay's medical devices policy says Covid tests cannot be sold on eBay, even if they are over-the-counter.",
+      "sourceId": "ebay-medical",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/medical-devices-policy?id=4322",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "covid test",
+        "covid tests",
+        "covid-19 test",
+        "covid-19 tests",
+        "coronavirus test"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "contact-lenses",
+      "verdict": "red",
+      "title": "Contact lenses aren't allowed",
+      "reason": "eBay's medical devices policy says any medical device that requires a prescription can't be sold, including contact lenses (including zero powered or cosmetic lenses).",
+      "sourceId": "ebay-medical",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/medical-devices-policy?id=4322",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "contact lens",
+        "contact lenses",
+        "cosmetic lenses"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "rx-medical-devices",
+      "verdict": "red",
+      "title": "These prescription medical devices aren't allowed",
+      "reason": "eBay's medical devices policy lists prescription devices that can't be sold, including CPAP machines and accessories, nebulizers, prescription glucose monitors and pulse oximeters, prescription hearing aids, TENS and EMS units and their prescription accessories, oxygen concentrators, and implantable devices. Needles (with or without a disposable syringe) aren't permitted either.",
+      "sourceId": "ebay-medical",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/medical-devices-policy?id=4322",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "cpap",
+        "nebulizer",
+        "nebulizers",
+        "oxygen concentrator",
+        "tens unit",
+        "tens machine",
+        "ems unit",
+        "pacemaker",
+        "implantable infusion",
+        "bone growth stimulator"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "firearms",
+      "verdict": "red",
+      "title": "Firearms and ammunition aren't allowed",
+      "reason": "eBay's firearms and accessories policy does not allow firearms of any type, firearm receivers, or ammunition (bullets, cartridges, casings, shells and hulls). Many assault-weapon parts and high-capacity magazines aren't allowed either.",
+      "sourceId": "ebay-firearms",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/firearms-accessories-policy?id=4277",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "firearm",
+        "firearms",
+        "handgun",
+        "handguns",
+        "pistol",
+        "pistols",
+        "revolver",
+        "revolvers",
+        "rifle",
+        "rifles",
+        "shotgun",
+        "shotguns",
+        "ammunition",
+        "ammo",
+        "receiver blank",
+        "polymer 80",
+        "high capacity magazine",
+        "silencer",
+        "flash suppressor",
+        "bump fire"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "weapons",
+      "verdict": "red",
+      "title": "Most weapons aren't allowed",
+      "reason": "eBay's weapons policy does not allow brass knuckles, nightsticks, nunchakus, throwing weapons with 3 or more points or sharp edges, blow or dart guns, flare guns, potato guns, tear gas, disguised stun guns, or tasers.",
+      "sourceId": "ebay-weapons",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/weapons-policy?id=5050",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "brass knuckles",
+        "nightstick",
+        "nightsticks",
+        "nunchaku",
+        "nunchakus",
+        "taser",
+        "tasers",
+        "tear gas",
+        "flare gun",
+        "flare guns",
+        "blow gun",
+        "dart gun",
+        "potato gun"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "banned-knives",
+      "verdict": "red",
+      "title": "These kinds of knives aren't allowed",
+      "reason": "eBay's knives policy does not allow automatic knives, butterfly knives, dual-action knives, gravity knives, out-the-front knives, paratrooper knives, push knives, switchblade knives, or sword canes. Ordinary kitchen or pocket knives are not in this banned list.",
+      "sourceId": "ebay-knives",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/knives-policy?id=5047",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "automatic knife",
+        "automatic knives",
+        "butterfly knife",
+        "butterfly knives",
+        "gravity knife",
+        "switchblade",
+        "switchblades",
+        "out-the-front knife",
+        "otf knife",
+        "sword cane",
+        "push knife"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "used-underwear-socks",
+      "verdict": "red",
+      "title": "Used underwear and socks aren't allowed",
+      "reason": "eBay's used clothing policy says used underwear and socks are not allowed, even if they are clean. Examples include boxer shorts, panties, briefs, diapers and athletic supporters. Bras are not considered underwear.",
+      "sourceId": "ebay-used-clothing",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/used-clothing-policy?id=4281",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "all": [
+        "used"
+      ],
+      "any": [
+        "underwear",
+        "socks",
+        "boxer shorts",
+        "panties",
+        "briefs",
+        "diapers",
+        "athletic supporter"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "used-perfume",
+      "verdict": "red",
+      "title": "Used perfume isn't allowed",
+      "reason": "eBay's cosmetics and perfume policy does not allow used perfume, including partially filled bottles, or cosmetics and perfumes transferred into another container, or items not in the original packaging.",
+      "sourceId": "ebay-cosmetics",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/cosmetics-policy?id=4290",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "used perfume",
+        "partially filled perfume",
+        "opened perfume"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "skin-bleaching",
+      "verdict": "red",
+      "title": "Skin-bleaching products aren't allowed",
+      "reason": "eBay's cosmetics and perfume policy lists skin-bleaching products among cosmetics and perfumes that aren't allowed.",
+      "sourceId": "ebay-cosmetics",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/cosmetics-policy?id=4290",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "skin bleaching",
+        "skin-bleaching",
+        "skin bleach"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "counterfeit-words",
+      "verdict": "red",
+      "title": "Counterfeit, replica or fake wording isn't allowed",
+      "reason": "eBay's counterfeit policy does not allow counterfeit or fake items, unauthorized copies, or unauthorized replicas. The policy also says the term \"dupe\" in combination with a brand name isn't allowed when it can suggest the item is a counterfeit, and that listings using \"dupe\" or \"inspired-by [Brand]\" with trademarks or protected designs implying brand association aren't allowed.",
+      "sourceId": "ebay-counterfeit",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/counterfeit-item-policy?id=4276",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "counterfeit",
+        "replica",
+        "replicas",
+        "knockoff",
+        "knock-off",
+        "knock off",
+        "fake authentic",
+        "bootleg"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "brand-style-wording",
+      "verdict": "red",
+      "title": "Don't list a look-alike using the brand's name",
+      "reason": "eBay's counterfeit policy does not allow listings that use \"dupe\" or \"inspired-by [Brand]\" (or similar wording) in a way that implies the item comes from or is connected to that brand. A title like \"Owala-style bottle\" uses the brand name to describe a look-alike and can imply that connection.",
+      "sourceId": "ebay-counterfeit",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/counterfeit-item-policy?id=4276",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "regex": "\\b([a-z0-9][a-z0-9&'.-]{1,40})[\\s-]+(style|inspired|dupe|replica)\\b|\\b(style|inspired|dupe|replica)[\\s-]+(by|of)?[\\s-]*([a-z0-9][a-z0-9&'.-]{1,40})\\b",
+      "skipIfLookalikeWordIsGeneric": true
+    },
+    {
+      "proofNeeded": null,
+      "id": "expired-food",
+      "verdict": "red",
+      "title": "Expired food isn't allowed",
+      "reason": "eBay's food policy does not allow expired food, unpasteurized fruit or vegetable juice, unpasteurized dairy (except cheese that follows government guidelines), wild mushrooms (except morel and shiitake), ackee fruit or seeds, or government assistance benefits that can be used for food.",
+      "sourceId": "ebay-food",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/food-policy?id=4295",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "expired food",
+        "unpasteurized juice",
+        "unpasteurized milk",
+        "ackee",
+        "wild mushroom",
+        "wild mushrooms"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "recalled-in-title",
+      "verdict": "red",
+      "title": "Recalled items aren't allowed",
+      "reason": "eBay's product safety policy does not allow items that have been recalled by a manufacturer or government agency. The title itself says this is a recalled item. Also check the CPSC recall result on this report.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "recalled",
+        "recall notice"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "ai-chatbot-toys",
+      "verdict": "red",
+      "title": "AI chatbot toys for children 16 and under aren't allowed",
+      "reason": "eBay's product safety policy does not allow toys designed or advertised for children 16 and under that are connected or connectable to a companion AI chatbot or AI companion system.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "allGroups": [
+        [
+          "ai chatbot",
+          "ai companion",
+          "companion ai"
+        ],
+        [
+          "toy",
+          "toys",
+          "kids",
+          "children",
+          "child"
+        ]
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "banned-baby-sleep",
+      "verdict": "red",
+      "title": "These baby sleep and support products aren't allowed",
+      "reason": "eBay's product safety policy does not allow infant inclined sleepers, crib bumpers, baby sleeping bags that can cover a baby's head, baby weighted blankets, swaddles and sleep sacks, baby loungers, pillows marketed for sleeping, sleep positioners and nests, and anti-roll products. Used cribs also aren't allowed.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "inclined sleeper",
+        "crib bumper",
+        "crib bumpers",
+        "baby weighted blanket",
+        "baby sleep sack",
+        "baby swaddle",
+        "sleep positioner",
+        "baby lounger",
+        "used crib",
+        "used cribs"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "used-helmets-carseats",
+      "verdict": "red",
+      "title": "Used bicycle helmets and used car seats aren't allowed",
+      "reason": "eBay's product safety policy says used bicycle helmets aren't allowed and used car seats aren't allowed. New ones may be listed only by eligible sellers and must meet the named safety standards.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "used bicycle helmet",
+        "used bike helmet",
+        "used car seat",
+        "used car seats",
+        "used child car seat"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "used-micromobility",
+      "verdict": "red",
+      "title": "Used micromobility devices and used e-bikes aren't allowed",
+      "reason": "eBay's product safety policy says used micromobility devices aren't allowed and used e-bikes aren't allowed. Used or refurbished batteries and chargers for these devices aren't allowed either.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "used hoverboard",
+        "used e-bike",
+        "used ebike",
+        "used e-scooter",
+        "used electric scooter",
+        "used e-skateboard"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "loose-18650",
+      "verdict": "red",
+      "title": "Loose 18650 batteries aren't allowed",
+      "reason": "eBay's product safety policy says 18650 batteries must be pre-installed in a product and can't be sold separately, because they can be hazardous during handling, transport, storage or charging.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "18650"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "toy-magnets",
+      "verdict": "red",
+      "title": "Toy magnets with small pieces aren't allowed",
+      "reason": "eBay's product safety policy says small magnets are allowed only if sold as fasteners in Business & Industrial > Fasteners & Hardware > Magnets. Toy magnets with small pieces that can be swallowed or that appeal to children aren't allowed.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "allGroups": [
+        [
+          "magnet",
+          "magnets"
+        ],
+        [
+          "toy",
+          "toys",
+          "kids",
+          "children",
+          "buckyball",
+          "bucky balls"
+        ]
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "water-beads-toys",
+      "verdict": "red",
+      "title": "Water beads aren't allowed as toys or for children",
+      "reason": "eBay's product safety policy says water beads (gel beads) aren't allowed in the Toys & Hobbies category and can't be advertised for children. They are only allowed in the Gel Blaster Balls category as gel blaster ammunition, or in Home & Garden as decorations, and those listings must include eBay's required disclaimer.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "water bead",
+        "water beads",
+        "gel bead",
+        "gel beads"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "lockpicking",
+      "verdict": "red",
+      "title": "Lockpicking devices have a dedicated eBay policy",
+      "reason": "eBay has a lockpicking devices policy. Check that policy before listing any lock pick, bump key or similar tool.",
+      "sourceId": "ebay-lockpicking",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/lockpicking-devices-policy?id=4329",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "lock pick",
+        "lock picks",
+        "lockpicking",
+        "lock picking",
+        "bump key",
+        "bump keys"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "illegal-drugs",
+      "verdict": "red",
+      "title": "Illegal drugs and drug paraphernalia aren't allowed",
+      "reason": "eBay has an illegal drugs and drug paraphernalia policy. Named matches in this screen are limited to terms clearly in that category; check the official policy if you are unsure.",
+      "sourceId": "ebay-illegal-drugs",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/illegal-drugs-drug-paraphernalia-policy?id=4333",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "drug paraphernalia",
+        "cannabis",
+        "marijuana",
+        "thc",
+        "psilocybin",
+        "cocaine",
+        "heroin",
+        "methamphetamine"
+      ]
+    },
+    {
+      "proofNeeded": null,
+      "id": "hazardous-named",
+      "verdict": "red",
+      "title": "These hazardous materials aren't allowed",
+      "reason": "eBay's hazardous materials policy generally prohibits carcinogens, combustibles, explosives precursors, corrosive substances, ozone-depleting chemicals, poisons, radioactive materials and items that contain or release them. Named examples include fireworks, gasoline, fireworks, and many strong acids.",
+      "sourceId": "ebay-hazardous",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/hazardous-materials-policy?id=4335",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "fireworks",
+        "black powder",
+        "thermite",
+        "gasoline",
+        "radioactive",
+        "hydrofluoric acid",
+        "hydrochloric acid",
+        "sulfuric acid",
+        "sodium hydroxide",
+        "ammonium nitrate"
+      ]
+    },
+    {
+      "proofNeeded": "Confirm you meet eBay's seller eligibility rules. For items that are not pre-approved, you must be a business seller and upload lab or manufacturer documents showing the product meets the required safety standards (the product safety policy names UL standards for micromobility batteries and chargers).",
+      "id": "lithium-eligibility",
+      "verdict": "yellow",
+      "title": "Lithium-ion batteries and chargers need eBay eligibility",
+      "reason": "eBay's eligibility policy says new pre-approved micromobility devices, lithium-ion batteries and battery chargers may be sold only by sellers who meet selling requirements (including at least 90 days of selling, 100 or more transactions and $1,000 or more in sales in the last 12 months, identity verification, and an Above Standard or Top Rated account). Batteries and chargers that are not pre-approved also need business-seller status and documentation from a recognized testing lab or the manufacturer that the product meets the required safety standards, uploaded before listing.",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "lithium-ion",
+        "lithium ion",
+        "li-ion",
+        "li ion",
+        "lithium battery",
+        "lithium batteries",
+        "rechargeable battery",
+        "rechargeable batteries"
+      ]
+    },
+    {
+      "proofNeeded": "Valid certification (UL 2272, UL 2849 or UL 2271 as it applies), eBay seller eligibility, and any lab or manufacturer documents eBay asks you to upload. List as new (or refurbished with new batteries only if you are an eligible seller). Do not list used devices.",
+      "id": "micromobility-eligibility",
+      "verdict": "yellow",
+      "title": "E-bikes and other micromobility devices need approval and certification",
+      "reason": "eBay's product safety and eligibility policies say micromobility devices (hoverboards, e-bikes, e-scooters, e-skateboards, electric roller skates, electric pocket bikes, electric unicycles and similar one-rider devices) require valid certification. New micromobility devices other than e-bikes must meet UL 2272; new e-bikes must meet UL 2849; new batteries sold separately must meet UL 2271. Used devices aren't allowed. Eligible or business sellers may have to upload lab or manufacturer documents.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "hoverboard",
+        "hoverboards",
+        "e-bike",
+        "ebike",
+        "e-bikes",
+        "e-scooter",
+        "escooter",
+        "electric scooter",
+        "e-skateboard",
+        "electric unicycle",
+        "micromobility"
+      ]
+    },
+    {
+      "proofNeeded": "You must meet eBay's seller eligibility rules, list only a new helmet, and be able to show it meets CPSC helmet requirements.",
+      "id": "bicycle-helmets",
+      "verdict": "yellow",
+      "title": "New bicycle helmets need eligibility and CPSC compliance; used ones aren't allowed",
+      "reason": "eBay's eligibility policy lists bicycle helmets as a product that may be sold only by sellers who meet the selling requirements. The product safety policy says eligible sellers can list new bicycle helmets that meet CPSC requirements, and used bicycle helmets aren't allowed.",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "bicycle helmet",
+        "bike helmet",
+        "bicycle helmets",
+        "bike helmets"
+      ]
+    },
+    {
+      "proofNeeded": "Meet eBay seller eligibility, list only a new seat, state in the listing that it meets FMVSS No. 213, and keep proof that it does.",
+      "id": "car-seats",
+      "verdict": "yellow",
+      "title": "New car seats need eligibility and FMVSS 213; used ones aren't allowed",
+      "reason": "eBay's eligibility policy lists car seats as a restricted category. The product safety policy says eligible sellers can list new child car seats that meet Federal Motor Vehicle Safety Standard (FMVSS) No. 213, must say so in the listing, and used car seats aren't allowed.",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "car seat",
+        "car seats",
+        "child car seat",
+        "infant car seat",
+        "booster seat"
+      ]
+    },
+    {
+      "proofNeeded": "Meet eBay seller eligibility, list only a new crib, and say in the listing that it meets the 2011 CPSC standards.",
+      "id": "cribs",
+      "verdict": "yellow",
+      "title": "New cribs need eligibility and 2011 CPSC standards; used cribs aren't allowed",
+      "reason": "eBay's eligibility policy lists cribs as a restricted category. The product safety policy says eligible sellers can list new cribs that meet the 2011 CPSC standards and must say so in the listing. Used cribs aren't allowed.",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "crib",
+        "cribs",
+        "baby crib"
+      ]
+    },
+    {
+      "proofNeeded": "Sell only genuine items in original packaging. Do not decant. Used cosmetics must be thoroughly cleaned; used perfume is not allowed. Follow trademark law and the counterfeit policy if a brand name is used.",
+      "id": "cosmetics",
+      "verdict": "yellow",
+      "title": "Cosmetics and perfume are allowed only under eBay's conditions",
+      "reason": "eBay's cosmetics and perfume policy allows cosmetics and perfumes, including handmade ones, only if they follow applicable laws and policies. Not allowed: items transferred into another container, items not in the original packaging, counterfeit branded products, skin-bleaching products, used perfume including partially filled bottles, and used cosmetics or applicators that have not been thoroughly cleaned.",
+      "sourceId": "ebay-cosmetics",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/cosmetics-policy?id=4290",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "cosmetic",
+        "cosmetics",
+        "perfume",
+        "perfumes",
+        "fragrance",
+        "lipstick",
+        "mascara",
+        "foundation makeup",
+        "skincare",
+        "skin care",
+        "moisturizer"
+      ]
+    },
+    {
+      "proofNeeded": "New and unopened in the original packaging, expiration date shown, English labels, and no unapproved health claims. If it is naloxone or an emergency contraceptive, you must be an eligible seller.",
+      "id": "vitamins-otc",
+      "verdict": "yellow",
+      "title": "Vitamins, supplements and OTC medicines have listing conditions",
+      "reason": "eBay's prescription and OTC drugs policy allows vitamins, supplements and over-the-counter medication only under conditions: new, unused, original unopened undamaged packaging, not expired, expiration date in the item specifics or description, English labelling, and no non-FDA-approved health claims. Prescription-strength products and injectables aren't allowed. Eligible sellers can list OTC naloxone nasal spray and Opill / emergency contraceptives.",
+      "sourceId": "ebay-otc",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/prescription-overthecounter-drugs-policy?id=5048",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "vitamin",
+        "vitamins",
+        "supplement",
+        "supplements",
+        "probiotic",
+        "probiotics",
+        "melatonin",
+        "over-the-counter",
+        "otc medicine",
+        "pain relief",
+        "ibuprofen",
+        "acetaminophen"
+      ]
+    },
+    {
+      "proofNeeded": "State the expiration date in the description, package and store the food safely, and make sure perishable food arrives before it expires.",
+      "id": "food-conditions",
+      "verdict": "yellow",
+      "title": "Food listings have packaging and expiration rules",
+      "reason": "eBay's food policy allows many food items only if they are properly packaged and stored, the expiration date is clearly stated in the description, and perishable items will be delivered to the buyer before that date. Expired food and several named products are not allowed.",
+      "sourceId": "ebay-food",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/food-policy?id=4295",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "snack",
+        "snacks",
+        "candy",
+        "groceries",
+        "protein bar",
+        "protein bars",
+        "tea bags",
+        "coffee beans",
+        "baby formula"
+      ]
+    },
+    {
+      "proofNeeded": "eBay pre-approval, a domestic business registration if required, domestic shipping, and age verification of the buyer or recipient.",
+      "id": "alcohol",
+      "verdict": "yellow",
+      "title": "Alcohol needs extra eBay approval",
+      "reason": "eBay's eligibility policy lists alcohol as a product that may require additional pre-approval, including documentation, a domestically located business, domestic shipment, and age verification of the buyer or recipient. See eBay's alcohol policy for the full conditions.",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "alcohol",
+        "wine",
+        "wines",
+        "beer",
+        "spirits",
+        "whiskey",
+        "whisky",
+        "vodka",
+        "champagne",
+        "liquor"
+      ]
+    },
+    {
+      "proofNeeded": "Check the Consumer Product Safety Improvement Act and CPSC rules for this kind of children's product, keep any required labels and certificates, and confirm it has not been recalled.",
+      "id": "kids-cpsia",
+      "verdict": "yellow",
+      "title": "Children's products must meet mandatory U.S. safety standards (CPSIA)",
+      "reason": "eBay's product safety policy says that before listing you must make sure your product meets mandatory U.S. safety standards, and it links the Consumer Product Safety Improvement Act. Recalled or unsafe items aren't allowed. This is a general condition for children's products, on top of any specific baby-product rules on that same page.",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "for kids",
+        "for children",
+        "children's",
+        "childrens",
+        "kids toy",
+        "kids toys",
+        "toy for",
+        "toys for",
+        "baby toy",
+        "toddler",
+        "ages 3",
+        "ages 4",
+        "ages 5",
+        "ages 6",
+        "ages 7",
+        "ages 8",
+        "ages 9",
+        "ages 10",
+        "party favors for kids"
+      ]
+    },
+    {
+      "proofNeeded": "Photo of the required CPSC labels, and the exact disclaimer eBay specifies in the listing.",
+      "id": "nursing-pillows",
+      "verdict": "yellow",
+      "title": "Nursing pillows must meet a CPSC standard and carry a required disclaimer",
+      "reason": "eBay's product safety policy says nursing pillows must meet the CPSC safety standard (16 C.F.R. part 1242). The listing must include an image of the required labels and this exact disclaimer: \"This nursing pillow complies with the CPSC safety standard\".",
+      "sourceId": "ebay-product-safety",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "nursing pillow",
+        "nursing pillows"
+      ]
+    },
+    {
+      "proofNeeded": "Meet eBay's seller eligibility rules before listing collectible coins.",
+      "id": "collectible-coins",
+      "verdict": "yellow",
+      "title": "Collectible coins need seller eligibility",
+      "reason": "eBay's eligibility policy lists collectible coins as a product that may be sold only by sellers who meet the selling requirements (90 days, 100 transactions, $1,000 in sales, identity verification, Above Standard or Top Rated).",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "collectible coin",
+        "collectible coins",
+        "gold coin",
+        "silver coin",
+        "bullion"
+      ]
+    },
+    {
+      "proofNeeded": "Meet the eligibility policy selling requirements and the NFT listing rules on the electronically delivered items policy.",
+      "id": "nft-eligibility",
+      "verdict": "yellow",
+      "title": "NFTs have eligibility and listing rules",
+      "reason": "eBay's eligibility policy lists NFTs as a restricted product. The electronically delivered items policy adds more rules (price cap, no auction or best offer, no minting services, and others).",
+      "sourceId": "ebay-eligibility",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "nft",
+        "nfts",
+        "non-fungible token",
+        "non-fungible tokens"
+      ]
+    },
+    {
+      "proofNeeded": "eBay approval to list digital goods, or list only as a classified ad in Information Products. Do not sell software keys you are not authorized to sell.",
+      "id": "digital-goods",
+      "verdict": "yellow",
+      "title": "Electronically delivered items need eBay approval, or a classified-ad format",
+      "reason": "eBay's electronically delivered items policy says sellers need to be eBay approved to list electronically delivered items outside the Everything Else > Information Products category. Sellers who are not approved must list in that category in the classified ad format. Unauthorized software keys aren't allowed.",
+      "sourceId": "ebay-digital",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/electronically-delivered-items-policy?id=4289",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "digital download",
+        "digital code",
+        "software key",
+        "license key",
+        "gift code",
+        "downloadable"
+      ]
+    },
+    {
+      "proofNeeded": "Item in the US, domestic shipping only (pepper spray or mace). For a stun gun, the listing must say you will not sell to places where stun guns are illegal.",
+      "id": "pepper-spray",
+      "verdict": "yellow",
+      "title": "Pepper spray may be listed only in the US with domestic shipping",
+      "reason": "eBay's weapons policy says pepper spray or mace may be listed only if the item is located in the US and shipped domestically. Stun guns may be listed as long as the seller states they won't allow purchases from places where stun guns are illegal.",
+      "sourceId": "ebay-weapons",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/weapons-policy?id=5050",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "pepper spray",
+        "mace spray",
+        "stun gun",
+        "stun guns"
+      ]
+    },
+    {
+      "proofNeeded": "The item must be properly cleaned. Do not list used underwear or socks.",
+      "id": "used-clothing-clean",
+      "verdict": "yellow",
+      "title": "Other used clothing must be properly cleaned",
+      "reason": "eBay's used clothing policy says used underwear and socks aren't allowed, even if clean. Other used clothing must be properly cleaned, and listings can't include language or images that fetishize the item.",
+      "sourceId": "ebay-used-clothing",
+      "sourceUrl": "https://www.ebay.com/help/policies/prohibited-restricted-items/used-clothing-policy?id=4281",
+      "fetchedAt": "2026-12-05",
+      "fetchedTimezone": "America/New_York",
+      "any": [
+        "used shirt",
+        "used dress",
+        "used jacket",
+        "used jeans",
+        "pre-owned clothing",
+        "used clothing"
+      ]
+    }
+  ]
+}

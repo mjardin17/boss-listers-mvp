@@ -115,7 +115,7 @@ test("pipeline ranks real-shaped data end to end and reports a blocked source in
     [/amazon\.com\/Best-Sellers-Tools/, () => reply("<html>To discuss automated access to Amazon data please contact api-services-support@amazon.com</html>")],
     [/aliexpress\.com/, () => reply(ALI + " ".repeat(25000))],
   ]);
-  const run = await runResearch({ categories: ["toys-and-games", "tools"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games", "tools"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   assert.strictEqual(run.results.length, 5);
   const tools = run.sources.find((s) => /Tools/.test(s.source));
   assert.strictEqual(tools.ok, false);
@@ -133,7 +133,7 @@ test("pipeline ranks real-shaped data end to end and reports a blocked source in
 test("a brand-name item gets no look-alike sourcing, only a max buy price", async () => {
   const brand = AMZ.replace(/Horizon Group USA Slimygloop Gelli Gels/g, "Disney Store Official Slimygloop Gelli Gels");
   const f = mockFetch([[/trends\.google/, () => reply(TRENDS)], [/amazon\.com/, () => reply(brand + " ".repeat(25000))], [/aliexpress\.com/, () => reply(ALI + " ".repeat(25000))]]);
-  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   const d = run.results.find((r) => /Disney/.test(r.title));
   assert.ok(d.brandRisk);
   assert.strictEqual(d.lane, "buy-genuine");
@@ -145,7 +145,7 @@ test("a brand-name item gets no look-alike sourcing, only a max buy price", asyn
 test("a source price far below the Amazon price is flagged and pushed down the ranking", async () => {
   const cheap = ALI.replace(/"minPrice":[0-9.]+/g, '"minPrice":0.5');
   const f = mockFetch([[/trends\.google/, () => reply(TRENDS)], [/amazon\.com/, () => reply(AMZ + " ".repeat(25000))], [/aliexpress\.com/, () => reply(cheap.replace(/displayTitle":"[^"]*"/g, 'displayTitle":"Slimygloop Gelli Gels Squishy Toy"') + " ".repeat(25000))]]);
-  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   const flagged = run.results.filter((r) => r.matchWarning);
   assert.ok(flagged.length > 0);
   assert.ok(flagged.every((r) => /under 12%/.test(r.matchWarning) && r.money.profit === null && r.lane !== "source-cheap" && r.rejectedSource && r.rejectedSource.url));
@@ -169,7 +169,7 @@ test("eBay active prices: skipped without a token; median from the official API 
 
 test("Make listing builds an unlisted, unapproved, quantity-0 draft with no photo", async () => {
   const f = mockFetch([[/trends\.google/, () => reply(TRENDS)], [/amazon\.com/, () => reply(AMZ + " ".repeat(25000))], [/aliexpress\.com/, () => reply(ALI + " ".repeat(25000))]]);
-  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   const r = run.results[0];
   const input = buildDraftInput(r);
   assert.ok(input.title.length > 0 && input.title.length <= 80);
@@ -188,7 +188,7 @@ test("Make listing builds an unlisted, unapproved, quantity-0 draft with no phot
 
 test("report is plain words and carries the evidence links", async () => {
   const f = mockFetch([[/trends\.google/, () => reply(TRENDS)], [/amazon\.com/, () => reply(AMZ + " ".repeat(25000))], [/aliexpress\.com/, () => reply(ALI + " ".repeat(25000))]]);
-  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 3, sourcePerCategory: 3, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 3, sourcePerCategory: 3, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   const text = toText(run, { limit: 3 });
   assert.match(text, /Why it sells/);
   assert.match(text, /amazon\.com\/dp\//);
@@ -205,13 +205,22 @@ test("fetchPage treats a short bot-check page as blocked and a timeout as a fail
   assert.strictEqual(http.status, 503);
 });
 
+function walkFiles(dir, acc = []) {
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    if (fs.statSync(p).isDirectory()) walkFiles(p, acc);
+    else acc.push(p);
+  }
+  return acc;
+}
+
 test("no key or secret is read or written by the finder (only the optional EBAY_APP_TOKEN name is referenced)", () => {
   const dir = path.join(__dirname, "..", "lib", "research");
-  for (const file of fs.readdirSync(dir)) {
-    const src = fs.readFileSync(path.join(dir, file), "utf8");
+  for (const file of walkFiles(dir)) {
+    const src = fs.readFileSync(file, "utf8");
     const envs = [...src.matchAll(/process\.env\.([A-Z_]+)/g)].map((m) => m[1]);
-    for (const e of envs) assert.ok(["EBAY_APP_TOKEN", "EBAY_MARKETPLACE_ID"].includes(e), `${file} reads ${e}`);
-    assert.ok(!/sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer [A-Za-z0-9._-]{30,}/.test(src), `${file} looks like it holds a secret`);
+    for (const e of envs) assert.ok(["EBAY_APP_TOKEN", "EBAY_MARKETPLACE_ID"].includes(e), `${path.relative(dir, file)} reads ${e}`);
+    assert.ok(!/sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer [A-Za-z0-9._-]{30,}/.test(src), `${path.relative(dir, file)} looks like it holds a secret`);
   }
 });
 
@@ -233,7 +242,7 @@ test("pipeline skips non-resellable rows and stops asking AliExpress after two b
     [/amazon\.com/, () => reply(bad + " ".repeat(25000))],
     [/aliexpress\.com/, () => { aliCalls++; return reply("<html>captcha</html>"); }],
   ]);
-  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   assert.strictEqual(run.skipped.length, 1);
   assert.match(run.skipped[0].reason, /digital/);
   assert.ok(!run.results.some((r) => /blink plus plan/.test(r.title)));
@@ -248,7 +257,7 @@ test("price outliers among the top sellers are dropped, and a brand's Amazon ran
   assert.ok(pick.top.every((t) => t.price !== 19), "the $19 listing is an outlier");
   assert.strictEqual(pick.cost, 5);
   const f = mockFetch([[/trends\.google/, () => reply(TRENDS)], [/amazon\.com/, () => reply(AMZ + " ".repeat(25000))], [/aliexpress\.com/, () => reply(ALI.replace(/displayTitle":"[^"]*"/g, 'displayTitle":"Slimygloop Gelli Gels Squishy Toy Sensory"') + " ".repeat(25000))]]);
-  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "" });
+  const run = await runResearch({ categories: ["toys-and-games"], perCategory: 5, sourcePerCategory: 5, fetchImpl: f, pauseMs: 0, ebayToken: "", opts: { skipRecalls: true } });
   const sourced = run.results.filter((r) => r.lane === "source-cheap" && r.brandNote);
   for (const r of sourced) assert.ok(r.demand.evidence.some((e) => /not counted for a plain version/.test(e)) && !r.demand.evidence.some((e) => /^Amazon rank #\d+$/.test(e)));
 });

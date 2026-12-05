@@ -44,10 +44,37 @@ const CSS = `
 .pf-good b{color:#8fd1a3}.pf-bad b{color:#e8917f}
 .pf-card p{margin:0;font-size:13px;color:#c9d2e0}
 .pf-card a{color:#e0a84a}
+
+.pf-check{display:grid;gap:10px;padding:14px;border:1px solid #1f2a3b;border-radius:12px;background:#111927}
+.pf-badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.02em}
+.pf-badge.green{background:#1a3d2a;color:#8fd1a3}
+.pf-badge.yellow{background:#3d3416;color:#e0a84a}
+.pf-badge.red{background:#3d1a16;color:#e8917f}
+.pf-iss{padding:10px 12px;border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;display:grid;gap:4px}
+.pf-iss h4{margin:0;font-size:13px;font-weight:650}
 @media (max-width:760px){.pf-main,.pf-top{padding-left:16px;padding-right:16px}}
 `;
 
 const $ = (n) => (Number.isFinite(Number(n)) && n !== null && n !== undefined ? `$${Number(n).toFixed(2)}` : "n/a");
+
+
+function Verdict({ check }) {
+  if (!check || !check.verdict) return null;
+  return (
+    <div>
+      <p><span className={"pf-badge " + check.verdict}>{check.verdict.toUpperCase()}</span> {check.label}</p>
+      {(check.issues || []).map((i, n) => (
+        <div className="pf-iss" key={n}>
+          <h4><span className={"pf-badge " + i.verdict}>{i.verdict.toUpperCase()}</span> {i.title}</h4>
+          <p>{i.reason}</p>
+          {i.proofNeeded ? <p className="pf-warn">Proof needed: {i.proofNeeded}</p> : null}
+          {i.sourceUrl ? <p className="pf-note"><a href={i.sourceUrl} target="_blank" rel="noreferrer">{i.sourceTitle || "Source"}</a>{i.fetchedAt ? ` · list cached ${i.fetchedAt}` : ""}</p> : null}
+        </div>
+      ))}
+      {check.recallCheck && check.recallCheck.ok === false ? <p className="pf-warn">The recall check could not run. Look the product up at saferproducts.gov yourself.</p> : null}
+    </div>
+  );
+}
 
 function Card({ r, onDraft, busyId }) {
   const m = r.money || {};
@@ -77,6 +104,7 @@ function Card({ r, onDraft, busyId }) {
       {t ? <p><b>Source:</b> "{t.title.slice(0, 70)}" · {t.soldText || `${t.sold} sold`} · {t.rating} stars · {$(t.price)}{t.freeShipping ? " · free shipping" : " · shipping not included"} · <a href={t.url} target="_blank" rel="noreferrer">AliExpress listing</a> · <a href={r.sourcing.searchUrl} target="_blank" rel="noreferrer">all matches</a></p> : <p><b>Source:</b> {r.sourcing && r.sourcing.note ? r.sourcing.note : "none found"}. {m.maxBuy > 0 ? `Buy it at or under ${$(m.maxBuy)} from retail, clearance, liquidation or wholesale.` : "At this sell price fees and postage take too much to reach a $5 profit."}</p>}
       {r.matchWarning ? <p className="pf-warn">Check: {r.matchWarning}</p> : null}
       {r.brandRisk ? <p className="pf-warn">Brand check: {r.brandRisk.level}. Sell genuine items only.</p> : r.brandNote ? <p className="pf-note">{r.brandNote}</p> : null}
+      {r.sellability ? <Verdict check={r.sellability} /> : null}
       {r.trend ? <p className="pf-note">Google Trends: "{r.trend.term}" {r.trend.traffic}</p> : null}
     </div>
   );
@@ -93,6 +121,9 @@ export default function ResearchPage() {
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [query, setQuery] = useState({ title: "", brand: "" });
+  const [check, setCheck] = useState(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     if (!requireSession()) return;
@@ -108,6 +139,17 @@ export default function ResearchPage() {
       if (!r.ok || !j.ok) throw new Error(j.error || "The finder could not run");
       setRun(j.run);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+
+
+  async function checkOne() {
+    setChecking(true); setError(""); setNote("");
+    try {
+      const r = await authedFetch("/api/research/sellability", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: query.title, brand: query.brand }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || "The sell check could not run");
+      setCheck(j.check);
+    } catch (e) { setCheck(null); setError(e.message); } finally { setChecking(false); }
   }
 
   function loadFile(file) {
@@ -157,6 +199,22 @@ export default function ResearchPage() {
           </div>
           <p className="pf-note">Up to 2 categories per run. If Amazon or AliExpress blocks this server, run it on your PC (node scripts/research-products.js) and load research-output/latest.json here.</p>
         </div>
+
+        <div className="pf-check">
+          <h2 style={{margin:0,fontSize:16}}>Can I sell this?</h2>
+          <p className="pf-note">Type a product or brand for a GREEN, YELLOW or RED verdict from official eBay policy pages, the official VeRO profile list, Listofa&apos;s VeRO screen, and a live CPSC recall lookup. This is a screen, not legal advice.</p>
+          <div className="pf-row">
+            <label className="pf-f" style={{flex:1,minWidth:180}}>Product
+              <input style={{width:"100%"}} value={query.title} onChange={(e) => setQuery((q) => ({ ...q, title: e.target.value }))} placeholder="e.g. Owala-style water bottle" />
+            </label>
+            <label className="pf-f">Brand (optional)
+              <input value={query.brand} onChange={(e) => setQuery((q) => ({ ...q, brand: e.target.value }))} placeholder="e.g. Owala" />
+            </label>
+            <button className="pf-btn primary" disabled={checking || (!query.title.trim() && !query.brand.trim())} onClick={checkOne}>{checking ? "Checking..." : "Check"}</button>
+          </div>
+          {check ? <Verdict check={check} /> : null}
+        </div>
+
         {error ? <p className="pf-err">{error}</p> : null}
         {note ? <p className="pf-note">{note}</p> : null}
         {run ? (
