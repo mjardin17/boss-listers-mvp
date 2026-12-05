@@ -17,6 +17,8 @@ export type IntakeDraft = {
   brand?: string | null;
   category?: string | null;
   condition?: string | null;
+  /** Damage or wear seen in the photos, e.g. a cracked box edge. Must appear in the listing. */
+  flaws?: string[];
   description?: string;
   features?: string[];
   tags?: string[];

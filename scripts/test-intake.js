@@ -17,7 +17,7 @@ function deps(over = {}) {
   const calls = [];
   const ai = async (request) => {
     calls.push(request);
-    if (request.images) return { provider: "gemini", model: "m", text: JSON.stringify({ title: "Blue Denim Jacket", brand: null, category: "clothing", condition: "used", confidence: 0.9, notes: "looks used" }) };
+    if (request.images) return { provider: "gemini", model: "m", text: JSON.stringify({ title: "Blue Denim Jacket", brand: null, category: "clothing", condition: "used", confidence: 0.9, flaws: ["cracked box edge"], notes: "looks used" }) };
     return { provider: "gemini", model: "m", text: JSON.stringify({ title: "Blue Denim Jacket, Used", description: "Plain blue denim jacket.", features: ["denim"], tags: ["jacket"] }) };
   };
   return {
@@ -46,6 +46,10 @@ test("an item walks every boss and stops for Josh's OK, never live", async () =>
   assert.equal(done.price.suggested, 30);
   assert.ok(done.sku.startsWith("IN-"));
   assert.equal(d.calls[0].images.length, 2);
+  assert.deepEqual(done.draft.flaws, ["cracked box edge"]);
+  assert.match(d.calls[0].prompt, /cracked, bent or torn boxes/);
+  assert.match(d.calls[1].prompt, /cracked box edge/);
+  assert.match(d.calls[1].prompt, /MUST be stated/);
   assert.deepEqual(done.log.map((l) => l.boss), ["Identify boss", "Listing boss", "Price boss", "Draft boss"]);
 });
 

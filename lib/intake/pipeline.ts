@@ -35,13 +35,18 @@ function lessonsBlock(deps: IntakeDeps): string {
   return block ? `\nLessons Josh already taught you (follow them):\n${block}` : "";
 }
 
+function flawsOf(p: any): string {
+  return list(p?.flaws, 8).join("; ");
+}
+
 async function identify(item: IntakeItem, deps: IntakeDeps) {
   const ai = deps.ai || generateText;
   const images = await Promise.all(item.photos.slice(0, MAX_PHOTOS_SEEN).map((u) => deps.fetchPhoto(u)));
   const result = await ai(
     {
       system: "You identify one physical item for a reseller from its photos. Never guess a brand you cannot see. Answer with one JSON object.",
-      prompt: `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nReturn {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","confidence":0.0,"notes":"what you can and cannot tell"} where confidence is 0 to 1.`,
+      prompt: `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nGo through the photos one at a time, in order, and note any flaw in each before you decide (the back and edges matter as much as the front). Flaws to look for: cracked, bent or torn boxes or windows, dents, scuffs, missing pieces, stains, yellowing. List each one you can actually see in "flaws" (empty list only if you see none). Packaging damage still counts, so a sealed item with a cracked box is not "like new" without saying so.
+Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell"} where confidence is 0 to 1.`,
       images, temperature: 0.2, maxTokens: 500,
     },
     { hold: hold(Boolean(deps.allowPaid)) },
@@ -51,8 +56,8 @@ async function identify(item: IntakeItem, deps: IntakeDeps) {
   if (!title) throw new Error("The buddy could not tell what the item is.");
   const confidence = Math.min(Math.max(Number(p?.confidence) || 0, 0), 1);
   return {
-    draft: { ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, confidence },
-    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure). ${text(p?.notes, 160)}`,
+    draft: { ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence },
+    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
     provider: result.provider,
   };
 }
@@ -62,7 +67,8 @@ async function writeListing(item: IntakeItem, deps: IntakeDeps) {
   const result = await ai(
     {
       system: "You write honest resale listings. Use only what is known about the item. Do not invent measurements, flaws or accessories. Answer with one JSON object.",
-      prompt: `Item: ${JSON.stringify({ title: item.draft.title, brand: item.draft.brand, category: item.draft.category, condition: item.draft.condition })}${lessonsBlock(deps)}\nReturn {"title":"under 80 characters","description":"short, plain, honest","features":[],"tags":[]}.`,
+      prompt: `Item: ${JSON.stringify({ title: item.draft.title, brand: item.draft.brand, category: item.draft.category, condition: item.draft.condition, flaws: item.draft.flaws || [] })}${lessonsBlock(deps)}
+Every flaw listed MUST be stated plainly in the description. Buyers must not be surprised.\nReturn {"title":"under 80 characters","description":"short, plain, honest","features":[],"tags":[]}.`,
       temperature: 0.4, maxTokens: 700,
     },
     { hold: hold(Boolean(deps.allowPaid)) },
