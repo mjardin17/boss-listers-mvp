@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// Amazon sourcing check from the command line (also the PC fallback when Amazon blocks the cloud server).
+// Reads public Amazon pages only: no login, no cookies, one page at a time. Nothing is posted, bought or listed.
+//   node scripts/sas-lookup.js "silicone spatula set" --cost 8
+//   node scripts/sas-lookup.js B0C1234567 --cost 6.5 --zone 3
+//   node scripts/sas-lookup.js 036000291452 --cost 4            (UPC / EAN barcode)
+//   node scripts/sas-lookup.js https://www.amazon.com/dp/B0C1234567 --cost 6.5
+//   node scripts/sas-lookup.js --photo shelf.jpg --cost 5       (barcode in the photo, else the vision model if one is set up)
+//   node scripts/sas-lookup.js --page saved.html [--offers offers.html] --cost 5   (a page saved from your browser: no Amazon request)
+// Options: --cost, --zone, --stock, --ebay-units, --out file. Writes research-output/sas-latest.json (git-ignored), which the
+// /research page loads with "Load a PC lookup" so the numbers can be changed there without asking Amazon again.
+const fs = require("fs");
+const path = require("path");
+const { lookupProduct, lookupFromPhoto } = require("../lib/research/sas/lookup");
+const { toText } = require("../lib/research/sas/report");
+
+function args(argv) {
+  const o = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--")) { const k = argv[i].slice(2); o[k] = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : true; } else o._.push(argv[i]);
+  }
+  return o;
+}
+
+(async () => {
+  const a = args(process.argv.slice(2));
+  const cost = a.cost !== undefined && Number.isFinite(Number(a.cost)) ? Number(a.cost) : null;
+  const settings = {};
+  if (a.zone) settings.usps = { zone: Number(a.zone) };
+  if (a.stock) settings.stockUnits = Number(a.stock);
+  const opts = { cost, settings, ebayMonthlyUnits: a["ebay-units"] ? Number(a["ebay-units"]) : null };
+  let r;
+  if (a.photo) {
+    const buf = fs.readFileSync(a.photo);
+    const mime = /\.png$/i.test(a.photo) ? "image/png" : /\.webp$/i.test(a.photo) ? "image/webp" : "image/jpeg";
+    r = await lookupFromPhoto(buf, mime, opts);
+  } else if (a.page) {
+    r = await lookupProduct("saved page", { ...opts, pageHtml: fs.readFileSync(a.page, "utf8"), offersHtml: a.offers ? fs.readFileSync(a.offers, "utf8") : "" });
+  } else {
+    const q = a._.join(" ").trim();
+    if (!q) { console.error("Give a product name, Amazon link, ASIN or barcode (or --photo / --page). See the top of this file."); process.exit(1); }
+    r = await lookupProduct(q, opts);
+  }
+  if (r.photo) for (const n of r.photo.notes || []) console.log("photo: " + n);
+  console.log(toText(r));
+  if (r.ok) {
+    const out = a.out || path.join(__dirname, "..", "research-output", "sas-latest.json");
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, JSON.stringify(r, null, 2));
+    console.log(`\nSaved: ${path.relative(process.cwd(), out)}`);
+  } else process.exitCode = r.blocked ? 2 : 1;
+})().catch((e) => { console.error(e.message); process.exit(1); });

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Head from "next/head";
 import { authedFetch, requireSession } from "../lib/clientAuth";
+import SasCheck from "../components/SasCheck";
 
 // Product finder screen. Reads Amazon Best Sellers, Google Trends and AliExpress (free public pages), then works out eBay profit.
 // "Make listing" saves an unlisted stock DRAFT. Nothing is posted, bought or listed from this page.
@@ -199,6 +200,8 @@ export default function ResearchPage() {
           </div>
           <p className="pf-note">Up to 2 categories per run. If Amazon or AliExpress blocks this server, run it on your PC (node scripts/research-products.js) and load research-output/latest.json here.</p>
         </div>
+
+        <SasCheck />
 
         <div className="pf-check">
           <h2 style={{margin:0,fontSize:16}}>Can I sell this?</h2>

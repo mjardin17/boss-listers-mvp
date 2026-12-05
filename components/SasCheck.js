@@ -1,0 +1,284 @@
+"use client";
+
+import { useState } from "react";
+import { authedFetch } from "../lib/clientAuth";
+
+// Amazon sourcing check (SellerAmp-style) for the Product finder page. Reads public Amazon pages through /api/research/sas.
+// Every sales, share and eBay number is an ESTIMATE and says so. Nothing is posted, bought or listed from here.
+const CSS = `
+.sas-card{padding:14px;border:1px solid #1f2a3b;border-radius:12px;background:#111927;display:grid;gap:10px}
+.sas-card h2{margin:0;font-size:16px}
+.sas-amz{padding:14px 16px;border-radius:10px;background:#5a1d16;border:2px solid #e8917f;color:#ffe3dc;font-size:17px;font-weight:700}
+.sas-amz small{display:block;font-weight:400;font-size:13px;margin-top:4px}
+.sas-al{padding:9px 12px;border-radius:10px;border:1px solid #1f2a3b;background:#0c121c;font-size:13px;display:grid;gap:3px}
+.sas-al b{font-size:13px}
+.sas-al.red{border-color:#8a4a3f}.sas-al.red b{color:#e8917f}
+.sas-al.amber{border-color:#7a6422}.sas-al.amber b{color:#e0a84a}
+.sas-al.info b{color:#9db4d6}
+.sas-al p{margin:0;color:#c9d2e0}
+.sas-tbl{width:100%;border-collapse:collapse;font-size:13px}
+.sas-tbl th,.sas-tbl td{padding:7px 8px;border-bottom:1px solid #1f2a3b;text-align:right;white-space:nowrap}
+.sas-tbl th:first-child,.sas-tbl td:first-child{text-align:left;white-space:normal}
+.sas-tbl th{color:#8e9db3;font-weight:600;font-size:12px}
+.sas-tbl tr.win td{background:#13281d}
+.sas-wrap{overflow-x:auto}
+.sas-pos{color:#8fd1a3}.sas-neg{color:#e8917f}
+.sas-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#3d3416;color:#e0a84a}
+.sas-tag.win{background:#1a3d2a;color:#8fd1a3}
+.sas-det{font-size:12px;color:#8e9db3}
+.sas-det summary{cursor:pointer;color:#c9d2e0;font-size:13px}
+.sas-det table{border-collapse:collapse;margin-top:6px}
+.sas-det td{padding:3px 12px 3px 0;color:#c9d2e0}
+.sas-cand{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;font-size:13px}
+.sas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+`;
+
+const $ = (n) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? "n/a" : Number(n) < 0 ? `-$${Math.abs(Number(n)).toFixed(2)}` : `$${Number(n).toFixed(2)}`);
+const N = (n) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? "n/a" : Math.round(Number(n)).toLocaleString("en-US"));
+const cls = (n) => (Number(n) > 0 ? "sas-pos" : Number(n) < 0 ? "sas-neg" : "");
+
+function post(body) {
+  return authedFetch("/api/research/sas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
+}
+
+function readFile(file, as) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(new Error("Could not read that file"));
+    if (as === "dataurl") fr.readAsDataURL(file); else fr.readAsText(file);
+  });
+}
+
+// Shrinks a big phone photo before it is sent (the server limit is 9 MB, and the barcode reader does not need more than ~2000 px).
+function shrinkPhoto(file) {
+  return new Promise((resolve) => {
+    if (file.size < 1.5 * 1024 * 1024) return readFile(file, "dataurl").then(resolve, () => resolve(null));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 2200 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+
+function Alerts({ alerts }) {
+  if (!alerts || !alerts.length) return null;
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      {alerts.filter((a) => a.code !== "amazon-on-listing").map((a) => (
+        <div key={a.code} className={"sas-al " + a.level}><b>{a.level === "red" ? "STOP: " : a.level === "amber" ? "Careful: " : "Note: "}{a.title}</b><p>{a.reason}</p></div>
+      ))}
+    </div>
+  );
+}
+
+function Channels({ r }) {
+  const rows = r.channels || [];
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <div className="sas-wrap">
+        <table className="sas-tbl">
+          <thead><tr><th>Way to sell</th><th>Sell price</th><th>Fees + your costs</th><th>Profit per sale</th><th>Sales a month (est.)</th><th>Profit a month</th><th>ROI</th><th>Cash tied up</th><th>Days to sell out</th></tr></thead>
+          <tbody>
+            {rows.map((c) => c.unavailable ? (
+              <tr key={c.id}><td>{c.label}</td><td colSpan={8} style={{ textAlign: "left", color: "#8e9db3" }}>Not priced: {c.reason}</td></tr>
+            ) : (
+              <tr key={c.id} className={r.winner && r.winner.id === c.id ? "win" : ""}>
+                <td>{c.label}{r.winner && r.winner.id === c.id ? <span className="sas-tag win">WINNER</span> : null}{c.sitsLong && !c.needsCost ? <span className="sas-tag">may sit over 90 days</span> : null}</td>
+                <td>{$(c.price)}</td>
+                <td>{$(c.perUnit.reduce((a, x) => a + x.amount, 0))}</td>
+                <td className={c.needsCost ? "" : cls(c.profit)}>{c.needsCost ? <span title="Type a buy cost">buy at {$(c.breakEvenCost)} or less</span> : $(c.profit)}</td>
+                <td>{c.monthlyUnits == null ? "n/a" : N(c.monthlyUnits)}</td>
+                <td className={c.needsCost ? "" : cls(c.monthlyProfit)}>{c.needsCost ? "needs cost" : $(c.monthlyProfit)}</td>
+                <td className={c.needsCost ? "" : cls(c.roiPercent)}>{c.needsCost ? "-" : `${c.roiPercent}%`}</td>
+                <td>{c.needsCost ? "-" : $(c.cashTied)}</td>
+                <td>{c.daysToSell == null ? "n/a" : `${N(c.daysToSell)}${c.turnsPerYear ? ` (${c.turnsPerYear}x/yr)` : ""}`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {r.winner && r.winner.message ? <p className="pf-note"><b>{r.winner.message}</b></p> : null}
+      {rows.filter((c) => !c.unavailable).map((c) => (
+        <details className="sas-det" key={c.id}>
+          <summary>Where the fees go: {c.label} (break-even buy price {$(c.breakEvenCost)}{c.sharePercent != null ? `, your estimated share ${c.sharePercent}% of Amazon sales` : ""})</summary>
+          <table><tbody>
+            {c.perUnit.map((x) => <tr key={x.key}><td>{x.label}</td><td>{$(x.amount)}</td></tr>)}
+          </tbody></table>
+          {c.priceBasis ? <p>{c.priceBasis}</p> : null}
+          {c.unitsBasis ? <p>{c.unitsBasis}</p> : null}
+          {c.note ? <p>{c.note}</p> : null}
+        </details>
+      ))}
+    </div>
+  );
+}
+
+export default function SasCheck({ initialResult = null }) {
+  const [query, setQuery] = useState("");
+  const [cost, setCost] = useState("");
+  const [set, setSet] = useState({ zone: "", packagingCost: "", stockUnits: "", ebayUnits: "", placement: "" });
+  const [ov, setOv] = useState({ l: "", w: "", h: "", oz: "" });
+  const [res, setRes] = useState(initialResult);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  function settingsBody() {
+    const s = {};
+    const num = (v) => (v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
+    if (num(set.zone) !== undefined) s.usps = { ...(s.usps || {}), zone: num(set.zone) };
+    if (num(set.packagingCost) !== undefined) s.usps = { ...(s.usps || {}), packagingCost: num(set.packagingCost) };
+    if (num(set.stockUnits) !== undefined) s.stockUnits = num(set.stockUnits);
+    if (set.placement) s.fba = { inboundPlacement: set.placement };
+    return s;
+  }
+  function common() {
+    const o = {};
+    const f = (x) => (x !== "" && Number(x) > 0 ? Number(x) : null);
+    if (f(ov.l) && f(ov.w) && f(ov.h)) o.dims = { lengthIn: f(ov.l), widthIn: f(ov.w), heightIn: f(ov.h) };
+    if (f(ov.oz)) o.weightOz = f(ov.oz);
+    return { cost: cost === "" ? null : Number(cost), settings: settingsBody(), ebayMonthlyUnits: set.ebayUnits === "" ? null : Number(set.ebayUnits), overrides: o };
+  }
+
+  async function run(body, label) {
+    setBusy(true); setErr(""); setMsg(label || "");
+    try {
+      const { status, j } = await post(body);
+      if (status === 401) throw new Error("Please sign in again.");
+      if (status === 409) throw new Error(j.error);
+      if (!j || (j.ok === false && !j.error && !j.fallback)) throw new Error("The Amazon check could not finish");
+      setRes(j);
+      setMsg("");
+    } catch (e) { setErr(e.message); setMsg(""); } finally { setBusy(false); }
+  }
+
+  const look = (pick) => { if (!query.trim()) return; run({ mode: "lookup", query, pick, ...common() }, "Reading Amazon, one page at a time (about 10 seconds)..."); };
+  const recalc = () => (res && res.snapshot ? run({ mode: "recompute", snapshot: res.snapshot, ...common() }) : null);
+
+  async function onPhoto(file) {
+    if (!file) return;
+    const image = await shrinkPhoto(file);
+    if (!image) { setErr("Could not read that photo."); return; }
+    run({ mode: "photo", image, ...common() }, "Reading the photo, then Amazon...");
+  }
+  async function onPcFile(file) {
+    if (!file) return;
+    try {
+      const j = JSON.parse(await readFile(file, "text"));
+      if (!j || !j.snapshot) throw new Error("x");
+      setErr(""); setMsg(`Loaded the PC lookup (${j.source || "saved"}, ${j.fetchedAt || ""}). Change the cost and press Recalculate: Amazon is not asked again.`);
+      const out = await post({ mode: "recompute", snapshot: j.snapshot, ...common() });
+      setRes(out.j);
+    } catch { setErr("That is not a lookup file (research-output/sas-latest.json from node scripts/sas-lookup.js)."); }
+  }
+  async function onPage(file) {
+    if (!file) return;
+    try { run({ mode: "page", html: await readFile(file, "text"), ...common() }, "Reading the saved page..."); } catch (e) { setErr(e.message); }
+  }
+
+  const L = res && res.ok ? res.listing || {} : null;
+  const amz = res && res.ok && res.alerts && res.alerts.find((a) => a.code === "amazon-on-listing");
+  const s = res && res.ok ? res.sales : null;
+  const k = res && res.ok ? res.sellers || {} : null;
+  const noSize = res && res.ok && res.channels && res.channels.some((c) => c.unavailable && /size|weight/i.test(c.reason || ""));
+
+  return (
+    <div className="sas-card">
+      <style>{CSS}</style>
+      <h2>Amazon check</h2>
+      <p className="pf-note">Type a product name, paste an Amazon link, or enter an ASIN or barcode (UPC / EAN). Or take a photo of the item or its barcode. You get estimated sales, sellers, fees and the profit for Amazon FBA, Amazon FBM (shipped from New Bedford) and eBay. Sales, your share and the eBay figures are estimates, labelled as such.</p>
+      <div className="pf-row">
+        <label className="pf-f" style={{ flex: 1, minWidth: 220 }}>Product, link, ASIN or barcode
+          <input style={{ width: "100%" }} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") look(); }} placeholder="silicone spatula set  |  B0C1234567  |  036000291452  |  amazon.com/dp/..." />
+        </label>
+        <label className="pf-f">What I'd pay each ($)
+          <input type="number" step="0.01" min="0" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="8.00" style={{ width: 100 }} />
+        </label>
+        <button className="pf-btn primary" disabled={busy || !query.trim()} onClick={() => look()}>{busy ? "Working..." : "Check"}</button>
+        <label className="pf-btn quiet">Photo<input type="file" accept="image/*" hidden onChange={(e) => { onPhoto(e.target.files && e.target.files[0]); e.target.value = ""; }} /></label>
+      </div>
+      <details className="sas-det">
+        <summary>My numbers (postage zone, packaging, stock, my own eBay sales)</summary>
+        <div className="pf-row" style={{ marginTop: 8 }}>
+          <label className="pf-f">USPS zone (1-9)<input type="number" min="1" max="9" value={set.zone} onChange={(e) => setSet({ ...set, zone: e.target.value })} placeholder="5" style={{ width: 80 }} /></label>
+          <label className="pf-f">Box + tape each ($)<input type="number" step="0.05" value={set.packagingCost} onChange={(e) => setSet({ ...set, packagingCost: e.target.value })} placeholder="0.60" style={{ width: 90 }} /></label>
+          <label className="pf-f">Units in one buy<input type="number" min="1" value={set.stockUnits} onChange={(e) => setSet({ ...set, stockUnits: e.target.value })} placeholder="12" style={{ width: 90 }} /></label>
+          <label className="pf-f">eBay sales a month (mine)<input type="number" min="0" value={set.ebayUnits} onChange={(e) => setSet({ ...set, ebayUnits: e.target.value })} placeholder="auto (5% of Amazon)" style={{ width: 150 }} /></label>
+          <label className="pf-f">Amazon inbound split
+            <select value={set.placement} onChange={(e) => setSet({ ...set, placement: e.target.value })} style={{ width: 170 }}>
+              <option value="">Minimal split, mid fee</option><option value="optimized">Amazon-optimized (no fee)</option><option value="minimal-low">Minimal split, low fee</option><option value="minimal-high">Minimal split, high fee</option>
+            </select>
+          </label>
+          {res && res.snapshot ? <button className="pf-btn quiet" disabled={busy} onClick={recalc}>Recalculate</button> : null}
+        </div>
+        <p className="sas-det">Postage is USPS Ground Advantage commercial price from zip 02740. Change the zone to match where the buyer is.</p>
+      </details>
+      <div className="pf-row">
+        <label className="pf-btn quiet">Load a PC lookup<input type="file" accept="application/json,.json" hidden onChange={(e) => { onPcFile(e.target.files && e.target.files[0]); e.target.value = ""; }} /></label>
+        <label className="pf-btn quiet">Use a saved Amazon page<input type="file" accept=".html,.htm,text/html" hidden onChange={(e) => { onPage(e.target.files && e.target.files[0]); e.target.value = ""; }} /></label>
+      </div>
+      {msg ? <p className="pf-note">{msg}</p> : null}
+      {err ? <p className="pf-err">{err}</p> : null}
+
+      {res && !res.ok ? (
+        <div style={{ display: "grid", gap: 8 }}>
+          <p className="pf-err"><b>{res.error || "Could not check that."}</b></p>
+          {res.fallback ? <p className="pf-warn">{res.fallback}</p> : null}
+          {res.limit ? <p className="pf-warn">{res.limit}</p> : null}
+          {res.photo && res.photo.notes ? res.photo.notes.map((n, i) => <p className="pf-note" key={i}>{n}</p>) : null}
+        </div>
+      ) : null}
+
+      {res && res.ok ? (
+        <div style={{ display: "grid", gap: 12 }}>
+          {amz ? <div className="sas-amz">AMAZON SELLS THIS ITEM<small>{amz.reason} Your share of sales will be much smaller than usual.</small></div> : null}
+          <div>
+            <h3 style={{ margin: 0, fontSize: 15 }}>{L.title}</h3>
+            <p className="pf-note">{L.brand ? `${L.brand} · ` : ""}ASIN {res.asin} · {$(L.price)} · {L.mainRank ? `rank #${N(L.mainRank)} in ${L.mainCategory || "its category"}` : "no rank on the page"} · <a href={`https://www.amazon.com/dp/${res.asin}`} target="_blank" rel="noreferrer">open on Amazon</a> · found by {res.matchedBy || "n/a"} · {res.source}{res.fetchedAt ? ` · ${new Date(res.fetchedAt).toLocaleString()}` : ""}</p>
+            {res.photo ? res.photo.notes.map((n, i) => <p className="pf-note" key={i}>Photo: {n}</p>) : null}
+          </div>
+          <Alerts alerts={res.alerts} />
+          <div className="pf-kpi">
+            <div><b>{s && s.ok ? `~${N(s.monthly)}` : "n/a"}</b><span>{s && s.ok ? `Amazon sales a month, ESTIMATE (likely ${N(s.low)} to ${N(s.high)}${s.rough ? ", rough" : ""})` : "sales estimate: " + ((s && s.reason) || "no rank")}</span></div>
+            <div><b>{k.total == null ? "n/a" : k.total}</b><span>new sellers{k.estimated ? " (estimated from the page)" : ""}</span></div>
+            <div><b>{k.fba}</b><span>FBA</span></div>
+            <div><b>{k.fbm}</b><span>FBM</span></div>
+            <div className={k.amazonSells ? "pf-bad" : "pf-good"}><b>{k.amazonSells ? "YES" : "No"}</b><span>Amazon sells it</span></div>
+          </div>
+          {s && s.ok ? <p className="pf-note">Estimate from {s.source} (rank table, not Amazon data; about 7 in 10 products land within 2x). {s.notes && s.notes[0] ? s.notes[0] : ""}</p> : null}
+          {noSize ? (
+            <div className="pf-row">
+              <p className="pf-warn" style={{ flexBasis: "100%" }}>The page did not show the package size or weight, so FBA cannot be priced. Type them from the box or the Amazon "Product information" list:</p>
+              {["l:Length in", "w:Width in", "h:Height in", "oz:Weight oz"].map((x) => { const [key, label] = x.split(":"); return <label className="pf-f" key={key}>{label}<input type="number" step="0.1" min="0" value={ov[key]} onChange={(e) => setOv({ ...ov, [key]: e.target.value })} style={{ width: 90 }} /></label>; })}
+              <button className="pf-btn quiet" disabled={busy} onClick={recalc}>Recalculate</button>
+            </div>
+          ) : null}
+          <Channels r={res} />
+          {res.notes && res.notes.length ? <details className="sas-det"><summary>Notes and assumptions</summary>{res.notes.map((n, i) => <p key={i}>{n}</p>)}</details> : null}
+          {res.candidates && res.candidates.length > 1 ? (
+            <details className="sas-det">
+              <summary>Other Amazon matches for this search ({res.candidates.length - 1}). The top one was used: make sure it is the same product.</summary>
+              <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
+                {res.candidates.slice(0, 8).map((c) => (
+                  <div className="sas-cand" key={c.asin}>
+                    <span style={{ flex: 1 }}>{c.title.slice(0, 110)} · {$(c.price)} · {c.asin}{c.boughtPastMonth ? ` · ${N(c.boughtPastMonth)}+ bought last month` : ""}</span>
+                    <button className="pf-btn quiet" disabled={busy || c.asin === res.asin} onClick={() => look(c.asin)}>{c.asin === res.asin ? "Using" : "Use this"}</button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

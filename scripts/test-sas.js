@@ -16,6 +16,9 @@ const { sellerMix, shareFor } = require("../lib/research/sas/share");
 const { analyzeListing } = require("../lib/research/sas/analyze");
 const { lookupProduct, lookupFromPhoto } = require("../lib/research/sas/lookup");
 const { decodeBarcode, identifyPhoto } = require("../lib/research/sas/photo");
+const { recompute } = require("../lib/research/sas/lookup");
+const { handleSas, cleanOverrides } = require("../lib/research/sas/api");
+const { toText } = require("../lib/research/sas/report");
 
 const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "sas", n), "utf8");
 const DEC5 = new Date(2026, 11, 5);   // holiday peak window
@@ -595,8 +598,68 @@ test("fee tables carry their sources and dates, and the rate card has the publis
 });
 
 test("no key, token or password is written into the Amazon check files", () => {
-  const roots = [path.join(__dirname, "..", "lib", "research", "sas"), path.join(__dirname, "fixtures", "sas"), path.join(__dirname, "..", "pages", "api", "research"), path.join(__dirname, "..", "components", "research")];
+  const roots = [path.join(__dirname, "..", "lib", "research", "sas"), path.join(__dirname, "fixtures", "sas"), path.join(__dirname, "..", "pages", "api", "research"), path.join(__dirname, "..", "components", "SasCheck.js"), path.join(__dirname, "..", "scripts", "sas-lookup.js")];
   const bad = /(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-|-----BEGIN [A-Z ]*KEY|(?:api[_-]?key|secret|password|token)["']?\s*[:=]\s*["'][A-Za-z0-9_\-]{16,})/i;
-  const walk = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])) : []);
+  const walk = (d) => (!fs.existsSync(d) ? [] : fs.statSync(d).isFile() ? [d] : fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])));
   for (const r of roots) for (const f of walk(r)) assert.ok(!bad.test(fs.readFileSync(f, "utf8")), `possible secret in ${f}`);
+});
+
+// ---------------- recalculation, API logic, text report ----------------
+
+test("recalculate from a saved lookup: new cost, no network, same facts", async () => {
+  const f = fakeAmazon();
+  const first = await lookupProduct("B0C1234567", { ...fast, fetchImpl: f, cost: 6.5 });
+  assert.strictEqual(first.ok, true);
+  const calls = f.calls.length;
+  const saved = JSON.parse(JSON.stringify(first.snapshot));   // as if it went through a JSON file from the PC
+  const again = recompute(saved, { cost: 3, date: DEC5 });
+  assert.strictEqual(again.ok, true); assert.strictEqual(f.calls.length, calls, "no request");
+  assert.ok(again.channels[0].profit > first.channels[0].profit);
+  assert.strictEqual(again.sellers.fba, first.sellers.fba);
+  assert.strictEqual(recompute(null).ok, false);
+  const noSize = recompute({ ...saved, listing: { ...saved.listing, dims: null, weightOz: null } }, { cost: 3, date: DEC5 });
+  assert.strictEqual(noSize.channels[0].unavailable, true);
+  const typed = recompute({ ...saved, listing: { ...saved.listing, dims: null, weightOz: null } }, { cost: 3, date: DEC5, overrides: { dims: { lengthIn: 9, widthIn: 7, heightIn: 3 }, weightOz: 12 } });
+  assert.ok(!typed.channels[0].unavailable, "typed size prices FBA");
+});
+
+test("saved browser page: read without any Amazon request, with or without its offers list", async () => {
+  const f = fakeAmazon();
+  const r = await lookupProduct("saved page", { ...fast, fetchImpl: f, pageHtml: fx("product-fba-toy.html"), offersHtml: fx("offers-mixed.html"), cost: 5 });
+  assert.strictEqual(r.ok, true); assert.strictEqual(f.calls.length, 0); assert.strictEqual(r.source, "saved page"); assert.strictEqual(r.offersRead, true);
+  const bare = await lookupProduct("saved page", { ...fast, fetchImpl: f, pageHtml: fx("product-fba-toy.html"), offersHtml: "", cost: 5 });
+  assert.strictEqual(bare.ok, true); assert.strictEqual(bare.offersRead, false); assert.strictEqual(bare.sellers.estimated, true);
+});
+
+test("API logic: modes, input limits, overrides are cleaned, errors are plain", async () => {
+  const deps = { lookupOpts: { ...fast, fetchImpl: fakeAmazon() } };
+  const empty = await handleSas({ mode: "lookup", query: "  " }, deps);
+  assert.strictEqual(empty.status, 400);
+  const ok = await handleSas({ mode: "lookup", query: "B0C1234567", cost: "6.5", settings: { usps: { zone: 99 }, evil: 1 }, overrides: { weightOz: -4, rank: 500 } }, deps);
+  assert.strictEqual(ok.status, 200); assert.strictEqual(ok.json.ok, true);
+  assert.strictEqual(ok.json.settings.usps.zone, 9, "zone clamped to 9");
+  assert.strictEqual(ok.json.settings.evil, undefined);
+  const re = await handleSas({ mode: "recompute", snapshot: ok.json.snapshot, cost: 2 }, deps);
+  assert.strictEqual(re.status, 200); assert.strictEqual(re.json.ok, true);
+  assert.strictEqual((await handleSas({ mode: "photo", image: "" }, deps)).status, 400);
+  assert.strictEqual((await handleSas({ mode: "page", html: "tiny" }, deps)).status, 400);
+  assert.strictEqual((await handleSas({ mode: "nope" }, deps)).status, 400);
+  const blocked = await handleSas({ mode: "lookup", query: "B0C1234567" }, { lookupOpts: { ...fast, fetchImpl: fakeAmazon({ blocked: true }) } });
+  assert.strictEqual(blocked.status, 200); assert.strictEqual(blocked.json.blocked, true); assert.match(blocked.json.fallback, /sas-lookup\.js/);
+  const clean = cleanOverrides({ dims: { lengthIn: 5, widthIn: 0, heightIn: 2 }, weightOz: 9, price: "x", category: "Toys & Games", junk: 1 });
+  assert.deepStrictEqual(clean, { weightOz: 9, category: "Toys & Games" });
+  const png = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#888" } }).png().toBuffer();
+  const photo = await handleSas({ mode: "photo", image: "data:image/png;base64," + png.toString("base64") }, { lookupOpts: { ...fast, fetchImpl: fakeAmazon(), photoDeps: { visionIdentify: async () => ({ ok: false, reason: "No vision model is available on this server." }) } } });
+  assert.strictEqual(photo.status, 422); assert.match(photo.json.limit, /vision model/);
+});
+
+test("text report: names the winner, the Amazon warning, estimates and the way out when blocked", async () => {
+  const sold = analyzeListing({ listing: parseProductPage(fx("product-amazon-sold.html")), offers: null, cost: 20, date: DEC5 });
+  const t = toText(sold);
+  assert.match(t, /WARNING: AMAZON SELLS THIS ITEM/); assert.match(t, /ESTIMATE/); assert.match(t, /Amazon FBA/);
+  const noCost = toText(analyzed({ cost: null }));
+  assert.match(noCost, /type a buy cost/);
+  assert.match(toText(analyzed()), /WINNER/);
+  const blocked = toText({ ok: false, error: "Amazon blocked the search.", fallback: "run it on your PC" });
+  assert.match(blocked, /blocked/); assert.match(blocked, /your PC/);
 });
