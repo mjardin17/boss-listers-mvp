@@ -33,7 +33,7 @@ export async function depsForIntake(): Promise<IntakeDeps> {
         tenant_id: tenantId, sku, title: item.draft.title || sku,
         description: item.draft.description || item.draft.title || sku,
         price: item.price?.suggested ?? 0, quantity: 1, image_url: item.photos[0] || null,
-        condition: item.draft.condition || "used", status: "draft", source: "buddy-intake", published: false,
+        condition: item.draft.condition || "used", status: "draft", source: "manual", published: false,
       };
       const { error } = await supabase.from("products").upsert(row, { onConflict: "tenant_id,sku" });
       if (error) throw new Error("Could not save the draft product.");
