@@ -119,3 +119,38 @@ test("batch limit, local presenter record and MCP definition are suggestion-only
   assert.equal(persona.generation, "stub-only");
   assert.equal(v7.mcpToolDefinition().name, "make_commercial");
 });
+
+test("every site gets its own shape, length and caption pack", () => {
+  const want = { tiktok: [1080, 1920], reels: [1080, 1920], shorts: [1080, 1920], youtube: [1920, 1080], facebook: [1080, 1080], x: [1920, 1080], linkedin: [1080, 1080], threads: [1080, 1350], pinterest: [1080, 1620] };
+  assert.deepEqual(Object.keys(want).sort(), [...v7.PRESETS].sort());
+  const product = { title: "Fixture mug", price: "12", description: "Fixture-only description" };
+  const script = v7.fallbackScript(product, "talking-head");
+  const packs = v7.allSitePacks(product, script);
+  assert.equal(packs.length, 9);
+  for (const pack of packs) {
+    assert.deepEqual([pack.width, pack.height], want[pack.site], pack.site);
+    assert.ok(pack.seconds <= pack.maxSeconds);
+    assert.equal(pack.beatSeconds * 4, pack.seconds);
+    assert.ok(pack.captionPack.caption.length <= pack.captionMax);
+    assert.ok(pack.captionPack.hashtags.length <= pack.hashtagCount);
+    assert.ok(pack.captionPack.hashtags.length >= 1);
+  }
+  assert.ok(v7.sitePlan("shorts").seconds <= 60);
+  assert.ok(v7.sitePlan("tiktok").hookFirstSecond);
+  assert.ok(v7.sitePlan("youtube").seconds > v7.sitePlan("tiktok").seconds);
+  assert.ok(v7.sitePlan("x").seconds < v7.sitePlan("youtube").seconds);
+  assert.equal(v7.captionPack(product, script, "linkedin").hook.startsWith("Now available"), true);
+  assert.throws(() => v7.sitePlan("myspace"), /Unknown platform preset/);
+  const long = v7.captionPack({ title: "x".repeat(400) }, script, "x");
+  assert.ok(long.caption.length <= 240);
+});
+
+test("commercial CLI accepts --site and every site has a renderer size", () => {
+  const { parseArgs } = require("./commercial");
+  assert.equal(parseArgs(["abc", "--site", "all"]).opts.site, "all");
+  const py = require("node:fs").readFileSync(require("node:path").join(__dirname, "quick_commercial.py"), "utf8");
+  for (const site of v7.PRESETS) {
+    const { width, height } = v7.sitePlan(site);
+    assert.ok(py.includes(`"${site}": (${width}, ${height},`), site);
+  }
+});

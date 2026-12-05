@@ -9,7 +9,7 @@ function parseArgs(argv) {
   const opts = { format: "9:16", style: "talking-head", output: "public/commercials" };
   let input;
   for (let i = 0; i < argv.length; i++) {
-    if (["--topic", "--format", "--style", "--output"].includes(argv[i])) opts[argv[i].slice(2)] = argv[++i];
+    if (["--topic", "--format", "--style", "--output", "--site"].includes(argv[i])) opts[argv[i].slice(2)] = argv[++i];
     else if (!input) input = argv[i];
   }
   return { input, opts };
@@ -32,6 +32,23 @@ async function productFromInput(input) {
   if (!product) throw new Error(`No saved inventory item found for ID/SKU: ${input}`);
   return { ...product, image_url: product.image_url, price: product.price ?? "" };
 }
+function renderQuick(product, platform, outDir, beatSeconds) {
+  const price = product.price == null ? "" : String(product.price);
+  const image = String(product.image_url);
+  const imageArgs = image.startsWith("/uploads/") ? ["--image-path", path.join(process.cwd(), "public", image.slice(1))] : (fs.existsSync(image) ? ["--image-path", image] : ["--image-url", image]);
+  const args = ["scripts/quick_commercial.py", "--title", product.title || "", ...imageArgs, "--platform", platform, "--out-dir", outDir];
+  if (price) args.push("--price", price);
+  if (beatSeconds) args.push("--beat-seconds", String(beatSeconds));
+  if (process.env.COMMERCIAL_NO_VOICE === "1") args.push("--no-voice");
+  const result = spawnSync(process.env.PYTHON || "python3", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (result.status !== 0) throw new Error(result.stderr || "Local quick-cut render failed");
+  return result.stdout.trim().split(/\r?\n/).at(-1);
+}
+// One separate commercial per site: its own shape and length.
+function renderSite(product, site, outDir) {
+  const plan = v7.sitePlan(site);
+  return { site, label: plan.label, ratio: plan.ratio, width: plan.width, height: plan.height, seconds: plan.seconds, video: renderQuick(product, site, outDir, plan.beatSeconds) };
+}
 async function run(argv = process.argv.slice(2)) {
   const { input, opts } = parseArgs(argv);
   if (opts.topic) {
@@ -39,7 +56,7 @@ async function run(argv = process.argv.slice(2)) {
     process.stdout.write(`${JSON.stringify({ script: draft.script, score: draft.score, video: null, note: "Topic-only script preview; add a seller-owned image to render. Nothing posted." }, null, 2)}\n`);
     return 0;
   }
-  if (!input || input === "--help") { process.stdout.write("Usage: node scripts/commercial.js <product-id|url> [--topic TEXT] [--format 9:16|3:4] [--style STYLE]\n"); return input ? 0 : 2; }
+  if (!input || input === "--help") { process.stdout.write("Usage: node scripts/commercial.js <product-id|url> [--topic TEXT] [--site tiktok|reels|shorts|youtube|facebook|x|linkedin|threads|pinterest|all] [--format 9:16|3:4] [--style STYLE]\n"); return input ? 0 : 2; }
   if (!v7.RATIOS[opts.format]) throw new Error("Format must be 9:16 or 3:4");
   const product = await productFromInput(input);
   if (product.cardShowcaseId) {
@@ -49,16 +66,17 @@ async function run(argv = process.argv.slice(2)) {
   }
   if (!product.image_url) throw new Error("No product photo found; a video was not rendered.");
   const script = v7.judgeScript(v7.fallbackScript(product, opts.style));
-  const price = product.price == null ? "" : String(product.price);
-  const image = String(product.image_url);
-  const imageArgs = image.startsWith("/uploads/") ? ["--image-path", path.join(process.cwd(), "public", image.slice(1))] : ["--image-url", image];
-  const args = ["scripts/quick_commercial.py", "--title", product.title || "", ...imageArgs, "--platform", opts.format === "3:4" ? "3:4" : "tiktok", "--out-dir", opts.output];
-  if (price) args.push("--price", price);
-  const result = spawnSync(process.env.PYTHON || "python3", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (result.status !== 0) throw new Error(result.stderr || "Local quick-cut render failed");
-  const output = result.stdout.trim().split(/\r?\n/).at(-1);
-  process.stdout.write(`${JSON.stringify({ script: script.script, score: script.score, video: output, captionPack: v7.captionPack(product, script.script, "tiktok"), posted: false }, null, 2)}\n`);
+  if (opts.site) {
+    const sites = opts.site === "all" ? v7.PRESETS : [opts.site];
+    const videos = sites.map((site) => ({ ...renderSite(product, site, opts.output), captionPack: v7.captionPack(product, script.script, site) }));
+    process.stdout.write(`${JSON.stringify({ script: script.script, score: script.score, videos, posted: false }, null, 2)}
+`);
+    return 0;
+  }
+  const output = renderQuick(product, opts.format === "3:4" ? "3:4" : "tiktok", opts.output);
+  process.stdout.write(`${JSON.stringify({ script: script.script, score: script.score, video: output, captionPack: v7.captionPack(product, script.script, "tiktok"), posted: false }, null, 2)}
+`);
   return 0;
 }
 if (require.main === module) run().catch((err) => { process.stderr.write(`commercial: ${err.message}\n`); process.exitCode = 1; });
-module.exports = { parseArgs, productFromInput, run };
+module.exports = { renderSite, parseArgs, productFromInput, run };

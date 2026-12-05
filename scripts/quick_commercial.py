@@ -36,7 +36,13 @@ SIZES = {"tiktok": (1080, 1920, "Explore listing"),
          "instagram": (1080, 1920, "Explore listing"),
          "shorts": (1080, 1920, "Explore listing"),
          "3:4": (1080, 1440, "Explore listing"),
-         "facebook": (1080, 1080, "Explore listing")}
+         "facebook": (1080, 1080, "Explore listing"),
+         "reels": (1080, 1920, "Explore listing"),
+         "youtube": (1920, 1080, "Explore listing"),
+         "x": (1920, 1080, "Explore listing"),
+         "linkedin": (1080, 1080, "View listing"),
+         "threads": (1080, 1350, "Explore listing"),
+         "pinterest": (1080, 1620, "Save and explore")}
 
 
 def upgrade_ebay_url(url):
@@ -241,7 +247,11 @@ def main():
     ap.add_argument("--out-dir", default="out/commercials")
     ap.add_argument("--music-path", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav"))
     ap.add_argument("--no-voice", action="store_true")
+    ap.add_argument("--beat-seconds", type=float, help="seconds per beat (4 beats); sets total length per site")
     a = ap.parse_args()
+    if a.beat_seconds:
+        global BEAT_SECONDS
+        BEAT_SECONDS = max(1.0, min(15.0, a.beat_seconds))
     speech = None
     if not a.no_voice:
         from scripts.voice_music_factory import generate_speech_array

@@ -15,6 +15,10 @@ export default function CommercialStudio({
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [narrationEnabled, setNarrationEnabled] = useState(true);
+  const [siteChoice, setSiteChoice] = useState("all");
+  const [siteVideos, setSiteVideos] = useState([]);
+  const [siteBusy, setSiteBusy] = useState(false);
+  const [siteError, setSiteError] = useState("");
   const [aspectRatio, setAspectRatio] = useState("9:16"); // "9:16" or "1:1"
   const [isRecording, setIsRecording] = useState(false);
   const [recordProgress, setRecordProgress] = useState(0);
@@ -353,6 +357,26 @@ export default function CommercialStudio({
     }, sceneRecordDurationMs);
   };
 
+  // Renders a separate commercial per site on this computer. Nothing is posted.
+  const makeSiteCommercials = async () => {
+    setSiteBusy(true);
+    setSiteError("");
+    try {
+      const res = await authedFetch("/api/omni-lister/commercial-sites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: product.name || product.title || "", price: product.price ?? "", image_url: product.image_url || "", description: product.description || "", site: siteChoice }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Render failed");
+      setSiteVideos(data.videos || []);
+    } catch (err) {
+      setSiteError(err.message || "Render failed");
+    } finally {
+      setSiteBusy(false);
+    }
+  };
+
   const canvasW = aspectRatio === "9:16" ? 360 : 420;
   const canvasH = aspectRatio === "9:16" ? 640 : 420;
 
@@ -518,6 +542,38 @@ export default function CommercialStudio({
               </div>
             </div>
 
+            {/* 4. One commercial per site */}
+            <div style={styles.panelBox}>
+              <h4 style={styles.panelTitle}>4. Commercial for each site</h4>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <select value={siteChoice} onChange={(e) => setSiteChoice(e.target.value)} style={styles.aspectBtn} aria-label="Which site">
+                  <option value="all">Make for all sites</option>
+                  {SITE_OPTIONS.map(([key, label]) => <option key={key} value={key}>{label} only</option>)}
+                </select>
+                <button onClick={makeSiteCommercials} disabled={siteBusy} style={styles.exportBtn}>
+                  {siteBusy ? "Rendering…" : siteChoice === "all" ? "Make for all sites" : "Make this site"}
+                </button>
+              </div>
+              {siteError && <div style={{ color: "#ff7b72", marginTop: "8px" }}>{siteError}</div>}
+              {siteVideos.length > 0 && (
+                <div style={{ display: "flex", gap: "12px", overflowX: "auto", marginTop: "12px", alignItems: "flex-start" }}>
+                  {siteVideos.map((v) => (
+                    <div key={v.site} style={{ flex: "0 0 auto", width: v.ok && v.width > v.height ? 260 : 150 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{v.label || v.site} {v.ok ? `· ${v.ratio} · ${v.seconds}s` : ""}</div>
+                      {v.ok ? (
+                        <>
+                          <video src={v.video} controls muted playsInline style={{ width: "100%", borderRadius: 6, background: "#000" }} />
+                          <div style={{ fontSize: 11, whiteSpace: "pre-wrap", opacity: 0.85 }}>{v.captionPack?.caption}</div>
+                          <div style={{ fontSize: 11, color: "#58a6ff" }}>{(v.captionPack?.hashtags || []).join(" ")}</div>
+                          <a href={v.video} download style={styles.downloadLink}>⬇ Download</a>
+                        </>
+                      ) : <div style={{ fontSize: 12, color: "#ff7b72" }}>{v.error}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* 3. Export Actions */}
             <div style={styles.panelBox}>
               <h4 style={styles.panelTitle}>3. Export Finished Commercial</h4>
@@ -547,6 +603,8 @@ export default function CommercialStudio({
     </div>
   );
 }
+
+const SITE_OPTIONS = [["tiktok", "TikTok"], ["reels", "Instagram Reels"], ["shorts", "YouTube Shorts"], ["youtube", "YouTube"], ["facebook", "Facebook"], ["x", "X"], ["linkedin", "LinkedIn"], ["threads", "Threads"], ["pinterest", "Pinterest"]];
 
 const styles = {
   container: {
