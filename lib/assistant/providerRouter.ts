@@ -107,6 +107,8 @@ export type ProviderOptions = {
   fetchImpl?: FetchLike;
   /** Used by the local provider; defaults to whatever Ollama reports. */
   localModel?: string | null;
+  /** Return a reason to skip a provider without calling it (a held paid buddy). Nothing is removed from the chain. */
+  hold?: (provider: AiProviderId) => string | null | undefined;
 };
 
 function envOf(options: ProviderOptions) {
@@ -368,6 +370,11 @@ export async function generateText(request: AiRequest, options: ProviderOptions 
   if (!request.prompt || !request.prompt.trim()) throw new Error("There is nothing to ask the AI.");
   const skipped: { provider: AiProviderId; reason: string }[] = [];
   for (const provider of PROVIDER_ORDER) {
+    const held = options.hold ? options.hold(provider) : null;
+    if (held) {
+      skipped.push({ provider, reason: held });
+      continue;
+    }
     try {
       const result = await callProvider(provider, request, options);
       return skipped.length ? { ...result, skipped } : result;
