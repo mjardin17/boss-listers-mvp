@@ -33,6 +33,7 @@ FONT = os.environ.get("COMMERCIAL_FONT") or (os.path.join(os.environ.get("WINDIR
 GOLD = (255, 215, 90)
 BEAT_SECONDS = 3.75
 FPS = 24
+DEFAULT_MUSIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav")
 SIZES = {"tiktok": (1080, 1920, "Explore listing"),
          "instagram": (1080, 1920, "Explore listing"),
          "shorts": (1080, 1920, "Explore listing"),
@@ -192,10 +193,17 @@ def make_voice(lines, pipeline_fn):
     return np.concatenate(parts), sr
 
 
-def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_path=None, script=None):
+def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_path=None, script=None, style=None):
     w, h, _ = SIZES[platform]
     im = load_image(product.get("image_url"), product.get("image_path"))
-    beats = build_beats(im, product, platform, script)
+    if style == "host":
+        from scripts.vice_city_live import host_beats
+        price = product.get("price")
+        price_txt = f"${float(price):,.2f}" if price not in (None, "") else None
+        beats = host_beats(im, {**product, "title": short_title(product["title"])}, w, h, script, price_txt)
+        music_path = music_path if music_path != DEFAULT_MUSIC else None  # the show is voice only, like the clip
+    else:
+        beats = build_beats(im, product, platform, script)
     work = tempfile.mkdtemp(prefix="qc_")
     try:
         segs = []
@@ -214,7 +222,7 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
                         os.path.join(work, "list.txt"), "-c", "copy", silent], check=True)
         os.makedirs(out_dir, exist_ok=True)
         name = tag or re.sub(r"[^a-z0-9]+", "-", product["title"].lower())[:40].strip("-")
-        out = os.path.join(out_dir, f"{name}_{platform}.mp4")
+        out = os.path.join(out_dir, f"{name}_{platform}{'_host' if style == 'host' else ''}.mp4")
         audio_inputs = ["-i", silent]
         filters = []
         audio_labels = []
@@ -225,7 +233,7 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
             audio_inputs += ["-i", wav]
             filters.append("[1:a]volume=1.0[voice]")
             audio_labels.append("[voice]")
-        chosen_music = music_path or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav")
+        chosen_music = music_path if style == "host" else (music_path or DEFAULT_MUSIC)
         if chosen_music and os.path.isfile(chosen_music):
             audio_inputs += ["-stream_loop", "-1", "-i", chosen_music]
             music_index = 2 if speech is not None else 1
@@ -260,7 +268,8 @@ def main():
     ap.add_argument("--image-path")
     ap.add_argument("--platform", default="tiktok", choices=list(SIZES))
     ap.add_argument("--out-dir", default="out/commercials")
-    ap.add_argument("--music-path", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav"))
+    ap.add_argument("--music-path", default=DEFAULT_MUSIC)
+    ap.add_argument("--style", choices=["quick", "host"], default="quick", help="host = Vice City Live late-night host segment")
     ap.add_argument("--no-voice", action="store_true")
     ap.add_argument("--script-json", help="path to a JSON file with 4 {headline, voice} beats for this site")
     ap.add_argument("--beat-seconds", type=float, help="seconds per beat (4 beats); sets total length per site")
@@ -272,9 +281,12 @@ def main():
     if not a.no_voice:
         from scripts.voice_music_factory import generate_speech_array
         speech = generate_speech_array
+        if a.style == "host":
+            from scripts.vice_city_live import HOST_VOICE
+            speech = lambda text: generate_speech_array(text, voice=HOST_VOICE)  # noqa: E731
     print(render({"title": a.title, "price": a.price, "condition": a.condition,
                   "image_url": a.image_url, "image_path": a.image_path}, a.out_dir, a.platform, speech, music_path=a.music_path,
-                 script=load_script(a.script_json)))
+                 script=load_script(a.script_json), style=a.style))
 
 
 if __name__ == "__main__":

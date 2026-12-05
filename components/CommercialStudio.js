@@ -16,6 +16,7 @@ export default function CommercialStudio({
   const [isPlaying, setIsPlaying] = useState(false);
   const [narrationEnabled, setNarrationEnabled] = useState(true);
   const [siteChoice, setSiteChoice] = useState("all");
+  const [siteStyle, setSiteStyle] = useState("");
   const [siteVideos, setSiteVideos] = useState([]);
   const [siteBusy, setSiteBusy] = useState(false);
   const [siteError, setSiteError] = useState("");
@@ -365,7 +366,7 @@ export default function CommercialStudio({
       const res = await authedFetch("/api/omni-lister/commercial-sites", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: product.name || product.title || "", price: product.price ?? "", image_url: product.image_url || "", description: product.description || "", site: siteChoice }),
+        body: JSON.stringify({ title: product.name || product.title || "", price: product.price ?? "", image_url: product.image_url || "", description: product.description || "", site: siteChoice, style: siteStyle }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Render failed");
@@ -549,6 +550,10 @@ export default function CommercialStudio({
                 <select value={siteChoice} onChange={(e) => setSiteChoice(e.target.value)} style={styles.aspectBtn} aria-label="Which site">
                   <option value="all">Make for all sites</option>
                   {SITE_OPTIONS.map(([key, label]) => <option key={key} value={key}>{label} only</option>)}
+                </select>
+                <select value={siteStyle} onChange={(e) => setSiteStyle(e.target.value)} style={styles.aspectBtn} aria-label="Look">
+                  <option value="">Quick product look</option>
+                  <option value="late-night-host">Vice City Live host</option>
                 </select>
                 <button onClick={makeSiteCommercials} disabled={siteBusy} style={styles.exportBtn}>
                   {siteBusy ? "Rendering…" : siteChoice === "all" ? "Make for all sites" : "Make this site"}
