@@ -122,7 +122,7 @@ export default async function handler(req, res) {
     await tokenManager.verifyOAuthState(env, state, normalizedPlatform);
 
     // 2. Exchange code for access token
-    const tokenData = await socialMediaAuth.getAccessToken(normalizedPlatform, code);
+    const tokenData = await socialMediaAuth.getAccessToken(normalizedPlatform, code, state);
 
     if (!tokenData || !tokenData.accessToken) {
       console.error(`[OAuth] ${platform} token exchange returned no access token`);
