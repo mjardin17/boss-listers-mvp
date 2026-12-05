@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import BatchIntake from "../../components/BatchIntake";
 import { requireSession, authedFetch, clearSession } from "../../lib/clientAuth";
 
 function formatPrice(price) {
@@ -75,6 +76,8 @@ export default function InventoryPage() {
           </button>
         </nav>
       </header>
+
+      <BatchIntake />
 
       {error && (
         <div style={{ padding: 16, background: "rgba(248, 113, 113, 0.12)", color: "var(--danger, #f87171)", borderRadius: 8, marginBottom: 16 }}>

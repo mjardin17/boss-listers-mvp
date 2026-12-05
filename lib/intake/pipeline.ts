@@ -1,0 +1,139 @@
+// lib/intake/pipeline.ts
+// The bosses an item walks through, one stage per call so a page or a timer
+// can keep it moving: Identify (looks at the photos) -> Listing (writes it)
+// -> Price (real listed prices only) -> Draft (saved, not live) -> Review.
+// Nothing here posts anywhere. Josh approves in the Lounge first.
+
+import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
+import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
+import { getItem, updateItem, withLog, type IntakeItem, type IntakeStage } from "./store";
+
+export type IntakeDeps = {
+  /** Fetches a photo and returns it ready for a vision model. */
+  fetchPhoto: (url: string) => Promise<{ mediaType: string; base64: string }>;
+  /** Real asking prices for a title, or null when no data exists. */
+  priceLookup: (title: string) => Promise<{ median: number; low: number; high: number; count: number } | null>;
+  /** Saves an inactive draft product and returns its sku. */
+  saveDraft: (tenantId: string, item: IntakeItem) => Promise<string>;
+  ai?: (request: AiRequest, options?: ProviderOptions) => Promise<AiResult>;
+  lessons?: Lesson[];
+  /** Free models only unless Josh turned paid buddies on in Buddy Lounge. */
+  allowPaid?: boolean;
+};
+
+const MIN_CONFIDENCE = 0.55;
+const MAX_PHOTOS_SEEN = 4;
+const PAID_HELD: AiProviderId[] = ["openai", "anthropic"];
+const NEXT: Record<IntakeStage, IntakeStage> = { identify: "listing", listing: "price", price: "draft", draft: "review", review: "review" };
+
+const hold = (allowPaid: boolean): ProviderOptions["hold"] => (p) => (PAID_HELD.includes(p) && !allowPaid ? "paid buddy held" : null);
+const text = (v: unknown, max = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const list = (v: unknown, max = 12) => (Array.isArray(v) ? v.map((x) => text(x, 80)).filter(Boolean).slice(0, max) : []);
+
+function lessonsBlock(deps: IntakeDeps): string {
+  const block = lessonsForPrompt(deps.lessons || []);
+  return block ? `\nLessons Josh already taught you (follow them):\n${block}` : "";
+}
+
+async function identify(item: IntakeItem, deps: IntakeDeps) {
+  const ai = deps.ai || generateText;
+  const images = await Promise.all(item.photos.slice(0, MAX_PHOTOS_SEEN).map((u) => deps.fetchPhoto(u)));
+  const result = await ai(
+    {
+      system: "You identify one physical item for a reseller from its photos. Never guess a brand you cannot see. Answer with one JSON object.",
+      prompt: `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nReturn {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","confidence":0.0,"notes":"what you can and cannot tell"} where confidence is 0 to 1.`,
+      images, temperature: 0.2, maxTokens: 500,
+    },
+    { hold: hold(Boolean(deps.allowPaid)) },
+  );
+  const p: any = extractJson(result.text);
+  const title = text(p?.title, 120);
+  if (!title) throw new Error("The buddy could not tell what the item is.");
+  const confidence = Math.min(Math.max(Number(p?.confidence) || 0, 0), 1);
+  return {
+    draft: { ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, confidence },
+    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure). ${text(p?.notes, 160)}`,
+    provider: result.provider,
+  };
+}
+
+async function writeListing(item: IntakeItem, deps: IntakeDeps) {
+  const ai = deps.ai || generateText;
+  const result = await ai(
+    {
+      system: "You write honest resale listings. Use only what is known about the item. Do not invent measurements, flaws or accessories. Answer with one JSON object.",
+      prompt: `Item: ${JSON.stringify({ title: item.draft.title, brand: item.draft.brand, category: item.draft.category, condition: item.draft.condition })}${lessonsBlock(deps)}\nReturn {"title":"under 80 characters","description":"short, plain, honest","features":[],"tags":[]}.`,
+      temperature: 0.4, maxTokens: 700,
+    },
+    { hold: hold(Boolean(deps.allowPaid)) },
+  );
+  const p: any = extractJson(result.text);
+  const description = text(p?.description, 1500);
+  if (!description) throw new Error("The buddy wrote an empty listing.");
+  return {
+    draft: { ...item.draft, title: text(p?.title, 80) || item.draft.title, description, features: list(p?.features), tags: list(p?.tags) },
+    note: "Wrote the title and description.",
+    provider: result.provider,
+  };
+}
+
+async function checkPrice(item: IntakeItem, deps: IntakeDeps) {
+  const found = await deps.priceLookup(item.draft.title || "");
+  if (!found) {
+    return { price: { suggested: null, basis: "none" as const, note: "No real listed prices found. You set the price." }, note: "No real price data, so no price guessed." };
+  }
+  return {
+    price: { suggested: found.median, basis: "real-data" as const, note: `${found.count} live eBay listings, $${found.low} to $${found.high}, median $${found.median}.` },
+    note: `Median asking price $${found.median} from ${found.count} live listings.`,
+  };
+}
+
+/** Moves one item forward by exactly one stage. Failures park it as "stuck" with the reason. */
+export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps): Promise<IntakeItem | null> {
+  const item = getItem(tenantId, id);
+  if (!item || !["queued", "working"].includes(item.status)) return item;
+  updateItem(tenantId, id, () => ({ status: "working" }));
+  try {
+    let change: Partial<IntakeItem> = {};
+    let boss: string = item.stage;
+    let note = "";
+    let provider: string | undefined;
+    if (item.stage === "identify") {
+      const r = await identify(item, deps);
+      change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Identify boss";
+    } else if (item.stage === "listing") {
+      const r = await writeListing(item, deps);
+      change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Listing boss";
+    } else if (item.stage === "price") {
+      const r = await checkPrice(item, deps);
+      change = { price: r.price }; note = r.note; boss = "Price boss";
+    } else if (item.stage === "draft") {
+      const sku = await deps.saveDraft(tenantId, { ...item, price: item.price });
+      change = { sku }; note = `Saved as a draft (${sku}). Not live.`; boss = "Draft boss";
+    }
+    const stage = NEXT[item.stage];
+    const lowConfidence = item.stage === "identify" && (change.draft?.confidence ?? 1) < MIN_CONFIDENCE;
+    const done = stage === "review";
+    const status = lowConfidence ? "needs_ok" : done ? "needs_ok" : "queued";
+    const extra = lowConfidence ? " Not sure enough. Please check the title." : done ? " Ready for your OK." : "";
+    return updateItem(tenantId, id, (cur) => ({ ...change, stage, status, error: null, log: withLog(cur, boss, note + extra, provider) }));
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : "Unknown problem";
+    return updateItem(tenantId, id, (cur) => ({ status: "stuck", error: reason.slice(0, 300), log: withLog(cur, `${item.stage} boss`, `Stuck: ${reason}`) }));
+  }
+}
+
+/** Walks every waiting item of this tenant forward, up to `maxSteps` stages in total. */
+export async function runQueue(tenantId: string, ids: string[], deps: IntakeDeps, maxSteps = 6): Promise<IntakeItem[]> {
+  const out: IntakeItem[] = [];
+  let steps = 0;
+  for (const id of ids) {
+    let current = getItem(tenantId, id);
+    while (current && current.status === "queued" && steps < maxSteps) {
+      current = await advanceItem(tenantId, id, deps);
+      steps += 1;
+    }
+    if (current) out.push(current);
+  }
+  return out;
+}

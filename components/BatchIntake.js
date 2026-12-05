@@ -1,0 +1,154 @@
+"use client";
+
+// components/BatchIntake.js
+// Buddy Lounge on the Boss List page: drop in a pile of photos, say how many
+// belong to each item, and the free buddies walk every item through the bosses
+// (Identify, Listing, Price, Draft). Josh approves at the end. Nothing goes live.
+
+import { useEffect, useRef, useState } from "react";
+import imageCompression from "browser-image-compression";
+import { authedFetch } from "../lib/clientAuth";
+
+const INK = "#f1e9d6";
+const MUTED = "#8e9db3";
+const PANEL = "#151e2d";
+const RAISED = "#1f2a3b";
+const AMBER = "#e0a84a";
+const GREEN = "#6fbf8e";
+const RED = "#e8917f";
+const STATUS = {
+  queued: ["Waiting", MUTED], working: ["Working", AMBER], needs_ok: ["Needs your OK", AMBER],
+  stuck: ["Stuck", RED], approved: ["Approved", GREEN], rejected: ["Rejected", MUTED],
+};
+const STAGES = ["identify", "listing", "price", "draft", "review"];
+
+function toBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read a photo"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadPhoto(file) {
+  const small = await imageCompression(file, { maxSizeMB: 1.5, maxWidthOrHeight: 1600, useWebWorker: true }).catch(() => file);
+  const imageBase64 = await toBase64(small);
+  const res = await authedFetch("/api/uploads/image", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ imageBase64, imageMediaType: small.type || "image/jpeg", imageFilename: file.name }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || "Photo upload failed");
+  return data.url;
+}
+
+export default function BatchIntake() {
+  const [items, setItems] = useState([]);
+  const [perItem, setPerItem] = useState(6);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const fileRef = useRef(null);
+
+  async function load() {
+    const res = await authedFetch("/api/intake").catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (data.ok) setItems(data.items);
+  }
+  useEffect(() => { load(); }, []);
+
+  async function run() {
+    setBusy("The buddies are working...");
+    const res = await authedFetch("/api/intake/run", { method: "POST" }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (data.ok) setItems(data.items); else setError(data.error || "The buddies could not run.");
+    setBusy("");
+  }
+
+  async function onPick(event) {
+    const files = [...(event.target.files || [])].filter((f) => f.type.startsWith("image/"));
+    event.target.value = "";
+    if (!files.length) return;
+    setError("");
+    const groups = [];
+    for (let i = 0; i < files.length; i += perItem) groups.push(files.slice(i, i + perItem));
+    try {
+      for (let g = 0; g < groups.length; g += 1) {
+        setBusy(`Uploading item ${g + 1} of ${groups.length}...`);
+        const urls = [];
+        for (const file of groups[g]) urls.push(await uploadPhoto(file));
+        const res = await authedFetch("/api/intake", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos: urls }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || "Could not add the item");
+      }
+      await load();
+      await run();
+    } catch (err) {
+      setError(err.message || "Upload failed");
+      setBusy("");
+      load();
+    }
+  }
+
+  async function decide(id, action) {
+    const res = await authedFetch("/api/intake/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action }) });
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok) return setError(data.error || "Could not save that");
+    await load();
+    if (action !== "reject") await run();
+  }
+
+  const waiting = items.filter((i) => i.status === "queued").length;
+
+  return (
+    <section style={{ background: PANEL, border: `1px solid ${RAISED}`, borderRadius: 14, padding: 16, marginBottom: 18, color: INK }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Buddy Lounge: add a pile of items</h2>
+          <p style={{ margin: "4px 0 0", color: MUTED, fontSize: 13 }}>Photos of items from around the house. The free buddies identify, write, price and draft each one. You approve. Nothing goes live.</p>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <label style={{ fontSize: 13, color: MUTED }}>Photos per item{" "}
+            <select value={perItem} onChange={(e) => setPerItem(Number(e.target.value))} style={{ background: RAISED, color: INK, border: 0, borderRadius: 6, padding: "6px 8px" }}>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onPick} />
+          <button type="button" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 8, padding: "9px 14px", fontWeight: 600, cursor: "pointer" }}>Choose photos</button>
+          {waiting > 0 && !busy && <button type="button" onClick={run} style={{ background: RAISED, color: INK, border: 0, borderRadius: 8, padding: "9px 14px", cursor: "pointer" }}>Run {waiting} waiting</button>}
+        </div>
+      </div>
+      {busy && <p style={{ color: AMBER, fontSize: 13, margin: "10px 0 0" }}>{busy}</p>}
+      {error && <p style={{ color: RED, fontSize: 13, margin: "10px 0 0" }}>{error}</p>}
+      {items.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12, marginTop: 14 }}>
+          {items.slice(0, 24).map((item) => {
+            const [label, color] = STATUS[item.status] || ["", MUTED];
+            const step = Math.max(STAGES.indexOf(item.stage), 0);
+            const last = item.log[item.log.length - 1];
+            return (
+              <article key={item.id} style={{ background: RAISED, borderRadius: 12, padding: 12 }}>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <img src={item.photos[0]} alt="" width={64} height={64} style={{ objectFit: "cover", borderRadius: 8, flex: "none" }} />
+                  <div style={{ minWidth: 0 }}>
+                    <strong style={{ fontSize: 14, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.draft.title || "Looking at the photos..."}</strong>
+                    <span style={{ color, fontSize: 12 }}>● {label}</span>
+                    <span style={{ color: MUTED, fontSize: 12 }}> · {item.photos.length} photos · step {Math.min(step + 1, 5)} of 5</span>
+                  </div>
+                </div>
+                {item.price && <p style={{ margin: "8px 0 0", fontSize: 13 }}>{item.price.suggested ? `Suggested $${item.price.suggested}` : "No price found"} <span style={{ color: MUTED }}>{item.price.note}</span></p>}
+                {item.error && <p style={{ margin: "8px 0 0", fontSize: 12, color: RED }}>{item.error}</p>}
+                {last && <p style={{ margin: "8px 0 0", fontSize: 12, color: MUTED }}>{last.boss}: {last.text}</p>}
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  {item.status === "needs_ok" && <button type="button" onClick={() => decide(item.id, "approve")} style={{ background: GREEN, color: "#0d1a12", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontWeight: 600 }}>{item.stage === "review" ? "Approve" : "Looks right, keep going"}</button>}
+                  {item.status === "stuck" && <button type="button" onClick={() => decide(item.id, "retry")} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer" }}>Try again</button>}
+                  {["needs_ok", "stuck"].includes(item.status) && <button type="button" onClick={() => decide(item.id, "reject")} style={{ background: "transparent", color: MUTED, border: `1px solid ${MUTED}`, borderRadius: 6, padding: "6px 10px", cursor: "pointer" }}>Reject</button>}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
