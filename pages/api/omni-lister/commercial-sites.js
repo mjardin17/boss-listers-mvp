@@ -2,7 +2,7 @@
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
 const v7 = require("../../../lib/commercialV7");
-const { renderSite } = require("../../../scripts/commercial");
+const { renderSiteWithScript } = require("../../../scripts/commercial");
 
 export const config = { api: { responseLimit: false } };
 
@@ -30,7 +30,7 @@ export default async function handler(req, res) {
   const videos = [];
   for (const s of sites) {
     try {
-      const r = renderSite(product, s, outDir);
+      const r = await renderSiteWithScript(product, s, outDir);
       const file = String(r.video).replace(/\\/g, "/").split("/").pop();
       videos.push({ ...r, video: `/commercials/sites/${file}`, captionPack: v7.captionPack(product, script, s), ok: true });
     } catch (err) {

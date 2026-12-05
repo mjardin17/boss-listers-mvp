@@ -2,6 +2,7 @@
 "use strict";
 const path = require("node:path");
 const fs = require("node:fs");
+const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 const v7 = require("../lib/commercialV7");
 
@@ -32,22 +33,38 @@ async function productFromInput(input) {
   if (!product) throw new Error(`No saved inventory item found for ID/SKU: ${input}`);
   return { ...product, image_url: product.image_url, price: product.price ?? "" };
 }
-function renderQuick(product, platform, outDir, beatSeconds) {
+function renderQuick(product, platform, outDir, beatSeconds, scriptPath) {
   const price = product.price == null ? "" : String(product.price);
   const image = String(product.image_url);
   const imageArgs = image.startsWith("/uploads/") ? ["--image-path", path.join(process.cwd(), "public", image.slice(1))] : (fs.existsSync(image) ? ["--image-path", image] : ["--image-url", image]);
   const args = ["scripts/quick_commercial.py", "--title", product.title || "", ...imageArgs, "--platform", platform, "--out-dir", outDir];
   if (price) args.push("--price", price);
   if (beatSeconds) args.push("--beat-seconds", String(beatSeconds));
+  if (scriptPath) args.push("--script-json", scriptPath);
   if (process.env.COMMERCIAL_NO_VOICE === "1") args.push("--no-voice");
   const result = spawnSync(process.env.PYTHON || "python3", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (result.status !== 0) throw new Error(result.stderr || "Local quick-cut render failed");
   return result.stdout.trim().split(/\r?\n/).at(-1);
 }
-// One separate commercial per site: its own shape and length.
-function renderSite(product, site, outDir) {
+// One separate commercial per site: its own shape, length and (optional) script.
+function renderSite(product, site, outDir, siteScript) {
   const plan = v7.sitePlan(site);
-  return { site, label: plan.label, ratio: plan.ratio, width: plan.width, height: plan.height, seconds: plan.seconds, video: renderQuick(product, site, outDir, plan.beatSeconds) };
+  let scriptPath;
+  if (siteScript?.beats?.length === 4) {
+    scriptPath = path.join(os.tmpdir(), `bl-script-${site}-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(scriptPath, JSON.stringify({ beats: siteScript.beats }));
+  }
+  try {
+    return { site, label: plan.label, ratio: plan.ratio, width: plan.width, height: plan.height, seconds: plan.seconds, script: siteScript || null, video: renderQuick(product, site, outDir, plan.beatSeconds, scriptPath) };
+  } finally {
+    if (scriptPath) fs.rmSync(scriptPath, { force: true });
+  }
+}
+// Gemini writes this site's script (free tier), then the site's video is rendered with voice.
+async function renderSiteWithScript(product, site, outDir, opts = {}) {
+  const { writeSiteScript } = require("../lib/commercialSiteScripts");
+  const siteScript = await writeSiteScript(product, site, opts);
+  return renderSite(product, site, outDir, siteScript);
 }
 async function run(argv = process.argv.slice(2)) {
   const { input, opts } = parseArgs(argv);
@@ -68,7 +85,8 @@ async function run(argv = process.argv.slice(2)) {
   const script = v7.judgeScript(v7.fallbackScript(product, opts.style));
   if (opts.site) {
     const sites = opts.site === "all" ? v7.PRESETS : [opts.site];
-    const videos = sites.map((site) => ({ ...renderSite(product, site, opts.output), captionPack: v7.captionPack(product, script.script, site) }));
+    const videos = [];
+    for (const site of sites) videos.push({ ...(await renderSiteWithScript(product, site, opts.output)), captionPack: v7.captionPack(product, script.script, site) });
     process.stdout.write(`${JSON.stringify({ script: script.script, score: script.score, videos, posted: false }, null, 2)}
 `);
     return 0;
@@ -79,4 +97,4 @@ async function run(argv = process.argv.slice(2)) {
   return 0;
 }
 if (require.main === module) run().catch((err) => { process.stderr.write(`commercial: ${err.message}\n`); process.exitCode = 1; });
-module.exports = { renderSite, parseArgs, productFromInput, run };
+module.exports = { renderSite, renderSiteWithScript, parseArgs, productFromInput, run };

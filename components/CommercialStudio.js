@@ -563,6 +563,7 @@ export default function CommercialStudio({
                       {v.ok ? (
                         <>
                           <video src={v.video} controls muted playsInline style={{ width: "100%", borderRadius: 6, background: "#000" }} />
+                          <div style={{ fontSize: 11, opacity: 0.7 }}>{v.script?.generatedBy === "gemini" ? "Script by Gemini" : "Standard script"}</div>
                           <div style={{ fontSize: 11, whiteSpace: "pre-wrap", opacity: 0.85 }}>{v.captionPack?.caption}</div>
                           <div style={{ fontSize: 11, color: "#58a6ff" }}>{(v.captionPack?.hashtags || []).join(" ")}</div>
                           <a href={v.video} download style={styles.downloadLink}>⬇ Download</a>
