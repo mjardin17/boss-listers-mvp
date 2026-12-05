@@ -448,7 +448,7 @@ export default function StorefrontsPage() {
     <>
       <header className="sf-top">
         <h1>Storefronts</h1>
-        <p>{ebayLive} live on eBay · {ebayDrafts} drafts waiting</p>
+        <p>{ebayLive} live on eBay · {ebayDrafts} drafts waiting · <a className="sf-link" href="/campaigns">Campaigns</a></p>
       </header>
 
       <div className="sf-grid">
