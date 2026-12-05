@@ -13,7 +13,10 @@ const CONFIG = { ownerTenantId: "tenant-1", digitalSkus: ["EBOOK"], ebayWritesEn
 const reply = (status, body) => ({ ok: status < 400, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)), json: async () => body });
 
 // A fake world: eBay's live list, what GetItem says about each listing, and the BossListers products.
-function world({ live = {}, items = {}, products = [], ebayFails = false, rpc = () => [{ applied: true }], lastRun = null, patchFails = false } = {}) {
+// `variations` adds a group listing's choices to its live entry:
+//   variations: { "999": [{ sku: "pick-a", quantity: 4, sold: 1 }] } — quantity is eBay's total
+//   (available + sold), exactly as GetMyeBaySelling reports it.
+function world({ live = {}, variations = {}, items = {}, products = [], ebayFails = false, rpc = () => [{ applied: true }], lastRun = null, patchFails = false } = {}) {
   const calls = [];
   const fetchImpl = async (url, opts = {}) => {
     const u = String(url);
@@ -28,7 +31,12 @@ function world({ live = {}, items = {}, products = [], ebayFails = false, rpc = 
     if (u.endsWith("/rest/v1/sync_logs")) return reply(201, "");
     if (call === "GetMyeBaySelling") {
       if (ebayFails) return reply(200, "<GetMyeBaySellingResponse><Ack>Failure</Ack></GetMyeBaySellingResponse>");
-      const xml = Object.entries(live).map(([id, [qty, sold]]) => `<Item><ItemID>${id}</ItemID><Quantity>${qty}</Quantity><SellingStatus><QuantitySold>${sold}</QuantitySold></SellingStatus></Item>`).join("");
+      const xml = Object.entries(live).map(([id, [qty, sold]]) => {
+        const vars = variations[id]
+          ? `<Variations>${variations[id].map((v) => `<Variation><SKU>${v.sku}</SKU><StartPrice>${v.price ?? "9.99"}</StartPrice><Quantity>${v.quantity}</Quantity><SellingStatus><QuantitySold>${v.sold || 0}</QuantitySold></SellingStatus></Variation>`).join("")}</Variations>`
+          : "";
+        return `<Item><ItemID>${id}</ItemID><Quantity>${qty}</Quantity>${vars}<SellingStatus><QuantitySold>${sold}</QuantitySold></SellingStatus></Item>`;
+      }).join("");
       return reply(200, `<GetMyeBaySellingResponse><Ack>Success</Ack><ActiveList><ItemArray>${xml}</ItemArray><PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages></PaginationResult></ActiveList></GetMyeBaySellingResponse>`);
     }
     if (call === "GetItem") {
@@ -266,4 +274,83 @@ test("calculated shipping is saved as calculated, listed as needing attention, a
   });
   await run(w2, CONFIG, ENV, AN_HOUR_WITH_NO_ROTATION);
   assert.strictEqual(w2.calls.filter((c) => c.call === "GetItem").length, 0);
+});
+
+// ---- group listings: one eBay listing, several items, counted per item ----
+
+test("a group listing counts each choice: one sold choice lowers only its own item", async () => {
+  const rpcBodies = [];
+  const w = world({
+    // Parent listing total 7; pick-a has sold 1 of 4 (3 left), pick-b has all 3.
+    live: { ...manyLive(20), 999: [7, 0] },
+    variations: { 999: [{ sku: "pick-a", quantity: 4, sold: 1 }, { sku: "pick-b", quantity: 3, sold: 0 }] },
+    products: [...many(20), product("pick-a", "999", 4, 4), product("pick-b", "999", 3, 3)],
+    rpc: (body) => { rpcBodies.push(body); return [{ applied: true }]; },
+  });
+  const out = await run(w);
+  assert.deepStrictEqual(out.applied, [{ sku: "pick-a", from: 4, to: 3 }]);
+  assert.deepStrictEqual(out.ebayChanged, []); // eBay already shows 3 — nothing to revise
+  assert.deepStrictEqual(out.held, []);
+  const step = rpcBodies.find((b) => b.p_sku === "pick-a");
+  assert.strictEqual(step.p_ebay_baseline, 3); // the baseline saved is THIS choice's count
+  assert.strictEqual(out.status, "success");
+});
+
+test("with eBay changes on, a store sale of one choice revises only that variation", async () => {
+  const w = world({
+    live: { ...manyLive(20), 999: [8, 0] },
+    variations: { 999: [{ sku: "pick-a", quantity: 4, sold: 0 }, { sku: "pick-b", quantity: 3, sold: 0 }] },
+    // The store says 2 while eBay's choice still says 3: eBay must come down to 2, by SKU.
+    products: [...many(20), product("pick-a", "999", 4, 4), product("pick-b", "999", 2, 3)],
+  });
+  const out = await run(w, { ...CONFIG, ebayWritesEnabled: true });
+  assert.deepStrictEqual(out.ebayChanged, [{ sku: "pick-b", set: 2, ended: false }]);
+  const revise = w.calls.find((c) => c.call === "ReviseInventoryStatus");
+  assert.ok(revise, "the choice was revised");
+  assert.match(revise.body, /<ItemID>999<\/ItemID><SKU>pick-b<\/SKU><Quantity>2<\/Quantity>/);
+  assert.strictEqual(w.calls.filter((c) => c.call === "EndFixedPriceItem").length, 0, "never ends the shared listing");
+  assert.strictEqual(out.status, "success");
+});
+
+test("lot members all follow the shared lot count, never their own stock", async () => {
+  const w = world({
+    live: { ...manyLive(20), 888: [2, 0] }, // 2 lots left on eBay
+    // lot-a holds 5 spare units (baseline 5), lot-b holds 3: when lots went 3 -> 2,
+    // each member drops by the same one lot, down to what the lot math gives.
+    products: [...many(20), product("lot-a", "888", 5, 5), product("lot-b", "888", 3, 3)],
+  });
+  const out = await run(w);
+  assert.deepStrictEqual(out.applied, [
+    { sku: "lot-a", from: 5, to: 2 },
+    { sku: "lot-b", from: 3, to: 2 },
+  ]);
+  assert.deepStrictEqual(out.ebayChanged, []); // eBay already shows the 2 lots
+  assert.deepStrictEqual(out.held, []);
+  assert.strictEqual(out.status, "success");
+});
+
+test("a lot member holding fewer units than eBay's lots is held, not counted", async () => {
+  const w = world({
+    live: { ...manyLive(20), 888: [2, 0] },
+    products: [...many(20), product("lot-c", "888", 1, 1), product("lot-d", "888", 4, 4)],
+  });
+  const out = await run(w);
+  assert.strictEqual(out.held.length, 1);
+  assert.strictEqual(out.held[0].sku, "lot-c");
+  assert.match(out.held[0].reason, /eBay offers 2 lots but this item only holds 1/);
+  // the consistent member still settles
+  assert.deepStrictEqual(out.applied, [{ sku: "lot-d", from: 4, to: 2 }]);
+});
+
+test("a group member whose choice eBay did not report is held, never guessed", async () => {
+  const w = world({
+    live: { ...manyLive(20), 999: [4, 0] },
+    variations: { 999: [{ sku: "pick-a", quantity: 4, sold: 0 }] }, // pick-z missing
+    products: [...many(20), product("pick-a", "999", 4, 4), product("pick-z", "999", 2, 2)],
+  });
+  const out = await run(w);
+  assert.strictEqual(out.held.length, 1);
+  assert.strictEqual(out.held[0].sku, "pick-z");
+  assert.match(out.held[0].reason, /no stock count for this item/);
+  assert.deepStrictEqual(out.applied, []);
 });

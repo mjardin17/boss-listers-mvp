@@ -13,24 +13,14 @@
 
 const { requireSession } = require("../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../lib/rateLimit");
-const { MultiPlatformPoster, RETIRED_PLATFORMS } = require("../../lib/multiPlatformPoster");
+const { MultiPlatformPoster, RETIRED_PLATFORMS, splitRetiredPlatforms } = require("../../lib/multiPlatformPoster");
 const { publishToInventory } = require("../../lib/supabaseInventory");
 const { ensurePublicBucketExists, uploadPublicImage } = require("../../lib/supabaseStorage");
+const { PLATFORM_FOR, planPostEverything } = require("../../lib/postEverythingPlan");
 
 export const config = { api: { bodyParser: { sizeLimit: "12mb" } } };
 
 const poster = new MultiPlatformPoster();
-
-// Page marketplace id -> poster platform id. Anything else has no integration.
-const PLATFORM_FOR = {
-  ebay: "ebay",
-  etsy: "etsy",
-  amazon: "amazon",
-  facebook_marketplace: "facebook",
-  tiktok_shop: "tiktok",
-  instagram_shop: "instagram",
-  woocommerce: "woocommerce",
-};
 
 const MAX_MARKETPLACES = 30;
 
@@ -71,14 +61,17 @@ export default async function handler(req, res) {
   if (!productInfo || !productInfo.title || !Array.isArray(marketplaces) || marketplaces.length === 0 || marketplaces.length > MAX_MARKETPLACES) {
     return res.status(400).json({ success: false, error: "productInfo (with a title) and a list of marketplaces are required." });
   }
-  const live = confirmLive === "PUBLISH_LIVE";
+  const plan = planPostEverything({ confirmLive });
+  const live = plan.live;
   const price = Number(productInfo.price);
 
   try {
-    const imageUrl = await hostPhoto(photo).catch((err) => {
-      console.error("[api/post-everything] photo hosting failed:", err.message);
-      return null;
-    });
+    const imageUrl = plan.hostPhoto
+      ? await hostPhoto(photo).catch((err) => {
+          console.error("[api/post-everything] photo hosting failed:", err.message);
+          return null;
+        })
+      : null;
     const sku = /^[A-Za-z0-9._-]{3,60}$/.test(String(productInfo.id || "")) ? String(productInfo.id) : `BL-${Date.now().toString(36).toUpperCase()}`;
     const product = {
       sku,
@@ -90,15 +83,27 @@ export default async function handler(req, res) {
       image_url: imageUrl,
     };
 
-    await publishToInventory({ ...product, imageUrl }, session.tenantId);
+    if (plan.writeInventory) {
+      await publishToInventory({ ...product, imageUrl }, session.tenantId);
+    }
 
-    const platforms = [...new Set(marketplaces.map((m) => PLATFORM_FOR[m]).filter(Boolean))];
-    const posted = platforms.length ? await poster.postToAllPlatforms(session.tenantId, product, platforms, { live }) : {};
+    const requested = [...new Set(marketplaces.map((m) => PLATFORM_FOR[m]).filter(Boolean))];
+    const { active, retired } = splitRetiredPlatforms(requested);
+    // Shopify stays previewable. A live call is refused because the storefront is retired.
+    const toRun = live ? active : requested;
+    const posted = toRun.length ? await poster.postToAllPlatforms(session.tenantId, product, toRun, { live }) : {};
+    if (live) {
+      for (const platform of retired) {
+        posted[platform] = { success: false, retired: true, error: RETIRED_PLATFORMS[platform] };
+      }
+    }
 
     const results = marketplaces.map((m) => toProgressItem(m, PLATFORM_FOR[m] ? posted[PLATFORM_FOR[m]] : null));
     return res.status(200).json({
       success: results.every((r) => r.status === "success"),
       live,
+      persisted: plan.writeInventory,
+      dryRun: !live,
       sku,
       results,
       timestamp: new Date().toISOString(),

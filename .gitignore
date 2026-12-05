@@ -15,6 +15,7 @@ scripts/boss-kisters-mvp.txt
 data
 public/uploads/*
 !public/uploads/.gitkeep
+!public/uploads/oddish-lost-origin-test-placeholder.png
 .env
 .env.local
 .vercel
@@ -34,3 +35,12 @@ __pycache__/
 
 # Product finder run output (live product pages, regenerate any time)
 research-output/
+demo/
+data/whatnot-sync-state.json
+
+# local-only, not code (build backups, tools, local db, rendered videos)
+.next.bak-*/
+.taste-skill/
+orchestra.db
+public/commercials/
+.next-check/

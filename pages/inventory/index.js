@@ -144,8 +144,12 @@ export default function InventoryPage() {
                     <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>{product.status || "—"}</td>
                     <td style={{ padding: "10px 8px", whiteSpace: "nowrap" }}>
                       {product.sku && (
-                        <Link className="nav-link" href={`/post?sku=${encodeURIComponent(product.sku)}`}>
-                          Post
+                        <Link
+                          className="nav-link"
+                          href={`/channels/create-listing?sku=${encodeURIComponent(product.sku)}`}
+                          title="Opens the listing page already filled in — check it, then press OK"
+                        >
+                          List this
                         </Link>
                       )}
                     </td>
