@@ -80,3 +80,22 @@ test("voice lines are trimmed to fit each site's scene length", async () => {
     for (const b of s.fallbackSiteScript(product, site).beats) assert.ok(b.voice.split(" ").length <= Math.max(s.voiceWords(site), 6), site);
   }
 });
+
+test("too-long Gemini lines trigger one retry asking for shorter lines", async () => {
+  const long = "word ".repeat(40).trim();
+  const prompts = [];
+  let call = 0;
+  const fetch = async (url, init) => {
+    prompts.push(JSON.parse(init.body).contents[0].parts[0].text);
+    call++;
+    const beats = call === 1 ? [{ headline: "H", voice: long }, { headline: "D", voice: "Short one." }, { headline: "C", voice: "See it." }]
+      : [{ headline: "H", voice: "Look at this." }, { headline: "D", voice: "Short one." }, { headline: "C", voice: "See it." }];
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ beats }) }] } }] }) };
+  };
+  const out = await s.writeSiteScript(product, "tiktok", { apiKey: "k", fetch });
+  assert.equal(call, 2);
+  assert.match(prompts[1], /too long/);
+  assert.equal(out.generatedBy, "gemini");
+  assert.equal(out.beats[0].voice, "Look at this.");
+  assert.equal(s.fitWords("Look at this card, number 001 out of 196 total", 8), "Look at this card.");
+});
