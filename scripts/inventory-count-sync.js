@@ -20,6 +20,13 @@
 //   Each Whatnot change adds its own line to logs/inventory-sync.log. A Whatnot error is logged and
 //   the eBay sync carries on.
 //
+//   Etsy and TikTok Shop (automatic mode, when their credentials are set), the same two legs:
+//     - a paid Etsy receipt / paid TikTok order for a tracked SKU lowers the one stock count
+//       (config etsySalesLowerStock / tiktokSalesLowerStock), so every other site drops on the
+//       next run. Handled ids live in data/etsy-orders-state.json and data/tiktok-orders-state.json.
+//     - listings recorded in products.listing_config.platforms when a group/variation was posted
+//       get the count pushed back (Etsy: read → adjust → PUT; TikTok: INCREMENTAL deltas).
+//
 //   Shopify is left out: Josh stopped using it on 2026-11-11. --with-shopify turns that leg back on.
 //
 // Live mode works on ONE named SKU at a time and needs migration 0022 applied
@@ -218,7 +225,11 @@ async function main() {
   // variation on eBay, "lot" follows the shared lot count.
   const groupModes = groupModesFor(products, ebay.variations);
   // Whatnot sales first: they lower eBay (and the eBay map), so the plan below lowers the database.
+  // Etsy/TikTok sales lower the one count the same way (config flags etsySalesLowerStock /
+  // tiktokSalesLowerStock), before the plan, so every other site drops on this run.
   const whatnot = args.auto ? await whatnotSalesStep({ ebay, tenantId, products, config, rest, groupModes }) : null;
+  const etsySales = args.auto ? await etsySalesStep({ tenantId, products, config, rest }) : null;
+  const tiktokSales = args.auto ? await tiktokSalesStep({ tenantId, products, config, rest }) : null;
   const plan = planCounts({ products: rows, ebay: ebay.map, shopify: shopify.map, digitalSkus: config.digitalSkus || [], acceptGone: args.acceptGone, groupVariations: ebay.variations });
 
   console.log(`eBay live listings: ${ebay.map.size} | Shopify products: ${shopify.map.size} | database products: ${products.length}`);
@@ -226,6 +237,11 @@ async function main() {
   if (args.auto) {
     const result = await runAuto({ plan, ebay, tenantId, rest, ebayWrites: config.ebayWritesEnabled === true });
     if (whatnot) result.whatnot = await whatnotQuantityStep({ whatnot, ebay, tenantId, blocked: plan.blocked, products, groupModes });
+    // Then the recorded Etsy/TikTok listings follow the count back down (and up).
+    const etsyQty = await etsyQuantityStep({ tenantId, products });
+    const tiktokQty = await tiktokQuantityStep({ products });
+    if (etsySales || etsyQty) result.etsy = { ...(etsySales ? { sales: etsySales.sales } : {}), ...(etsyQty || {}) };
+    if (tiktokSales || tiktokQty) result.tiktok = { ...(tiktokSales ? { sales: tiktokSales.sales } : {}), ...(tiktokQty || {}) };
     logRun(result, ebay.map.size);
     if (result.blocked || result.failed.length) process.exitCode = 1;
     return;
@@ -416,6 +432,292 @@ async function whatnotQuantityStep({ whatnot, ebay, tenantId, blocked, products 
   return { ordersRead: s.ordersRead, ebayLowered: s.ebayLowered, lowered: qty.lowered, raised: qty.raised, held: [...s.held, ...qty.held], failed: [...s.failed, ...qty.failed] };
 }
 
+// ---------------------------------------------------------------- Etsy + TikTok
+// The same two legs Whatnot already has, for the sites that now carry
+// buyer-selectable options:
+//   sales   — a sale there lowers the ONE stock count (set_inventory_count),
+//             so every other site drops on the next automatic run;
+//   quantity — the count is pushed back to that site's listing(s), recorded in
+//             products.listing_config.platforms when the group was posted.
+// Handled order/receipt ids live in data/-state files: no sale counts twice,
+// and the first run only adopts "now" — history is never replayed.
+
+const STATE_DIR = path.join(process.cwd(), "data");
+
+function loadJsonState(file, fallback) {
+  try {
+    if (!fs.existsSync(file)) return fallback;
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJsonState(file, value) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  } catch (err) {
+    console.error(`Could not write ${file}: ${err.message}`);
+  }
+}
+
+/** Etsy/TikTok timestamps as epoch seconds, whichever unit they arrive in. */
+function epochSeconds(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+}
+
+/**
+ * One platform sale against the single stock engine. A lot/parent SKU lowers
+ * every member (the lot contains all of them); anything else lowers its own
+ * row. Idempotent inside the engine — the seen-id list keeps receipts/orders
+ * from ever counting twice.
+ */
+async function applyPlatformSale({ products, changeDb, sku, sold, externalId, note, sales, ref }) {
+  const key = String(sku);
+  const row = (products || []).find((p) => p && p.sku != null && String(p.sku) === key);
+  if (!row) return; // not one of ours — not an error
+  const children = (products || []).filter((p) => p && p.parent_sku != null && String(p.parent_sku) === key);
+  const targets = children.length ? children : [row];
+  for (const target of targets) {
+    const out = await changeDb({ sku: String(target.sku), sold, externalId, note });
+    if (out && out.ok) {
+      sales.lowered.push({ order: ref, sku: String(target.sku), from: out.from, to: out.to, already: out.already === true });
+    } else {
+      sales.failed.push({ order: ref, sku: String(target.sku), reason: (out && out.reason) || "the stock engine said no" });
+    }
+  }
+}
+
+/** Etsy leg, part 1 (before the plan): a paid receipt lowers the count. Never throws. */
+async function etsySalesStep({ tenantId, products, config, rest = null, deps = {} }) {
+  if (!config || config.etsySalesLowerStock !== true) return null;
+  if (!deps.etsy && !process.env.ETSY_KEYSTRING) return null;
+  const sales = { ordersRead: 0, lowered: [], held: [], failed: [] };
+  const changeDb = deps.changeDb !== undefined
+    ? deps.changeDb
+    : (rest ? makeWhatnotDbLower({ rest, tenantId }) : null);
+  if (!changeDb) return null;
+
+  const stateFile = path.join(STATE_DIR, "etsy-orders-state.json");
+  let state = deps.state !== undefined ? deps.state : loadJsonState(stateFile, null);
+  if (!state) {
+    // First run: adopt "now". Older receipts already live in the counts.
+    state = { adoptedAt: new Date().toISOString(), minLastModified: Math.floor(Date.now() / 1000), seen: [] };
+    saveJsonState(stateFile, state);
+    return { sales, adopted: true };
+  }
+  try {
+    const connector = deps.etsy || new EtsyConnector();
+    const receipts = await connector.listReceipts(tenantId, { minLastModified: state.minLastModified || 0 });
+    for (const receipt of receipts) {
+      const id = String(receipt.receipt_id);
+      if ((state.seen || []).includes(id)) continue;
+      state.seen = [...(state.seen || []), id].slice(-500);
+      sales.ordersRead += 1;
+      if (receipt.was_canceled) continue;
+      for (const t of receipt.transactions || []) {
+        if (!t || !t.sku) {
+          sales.held.push({ order: id, reason: "an Etsy receipt line has no SKU" });
+          continue;
+        }
+        await applyPlatformSale({
+          products,
+          changeDb,
+          sku: t.sku,
+          sold: Number(t.quantity) || 1,
+          externalId: `etsy:${id}`,
+          note: `Etsy sale (receipt ${id})`,
+          sales,
+          ref: id,
+        });
+      }
+      const modified = epochSeconds(receipt.last_modified);
+      if (modified > (state.minLastModified || 0)) state.minLastModified = modified;
+    }
+    if (deps.state === undefined) saveJsonState(stateFile, state);
+  } catch (err) {
+    sales.failed.push({ reason: `Etsy receipts: ${String(err.message).slice(0, 200)}` });
+  }
+  for (const c of sales.lowered) {
+    console.log(`  Etsy sale ${c.order}: ${c.sku} in stock ${c.already ? "already counted" : `${c.from} -> ${c.to}`}`);
+  }
+  return { sales };
+}
+
+/** TikTok leg, part 1 (before the plan): a paid order lowers the count. Never throws. */
+async function tiktokSalesStep({ tenantId, products, config, rest = null, deps = {} }) {
+  if (!config || config.tiktokSalesLowerStock !== true) return null;
+  if (!deps.tiktok && !process.env.TIKTOK_SHOP_APP_KEY) return null;
+  const sales = { ordersRead: 0, lowered: [], held: [], failed: [] };
+  const changeDb = deps.changeDb !== undefined
+    ? deps.changeDb
+    : (rest ? makeWhatnotDbLower({ rest, tenantId }) : null);
+  if (!changeDb) return null;
+
+  const stateFile = path.join(STATE_DIR, "tiktok-orders-state.json");
+  let state = deps.state !== undefined ? deps.state : loadJsonState(stateFile, null);
+  if (!state) {
+    state = { adoptedAt: new Date().toISOString(), since: Math.floor(Date.now() / 1000), seen: [] };
+    saveJsonState(stateFile, state);
+    return { sales, adopted: true };
+  }
+  try {
+    const connector = deps.tiktok || new TikTokShopConnector();
+    const orders = await connector.searchOrders({ createTimeGe: state.since || 0 });
+    for (const order of orders) {
+      const id = String(order.order_id);
+      if ((state.seen || []).includes(id)) continue;
+      state.seen = [...(state.seen || []), id].slice(-500);
+      sales.ordersRead += 1;
+      const status = String(order.order_status || "");
+      // Not firm sales: unpaid, in the cancel window, or cancelled.
+      if (status === "CANCELLED" || status === "UNPAID" || status === "ON_HOLD") continue;
+      for (const line of order.line_items || []) {
+        // TikTok's line-item SKU field has appeared under a few names; the
+        // first present wins and an absent one is held, never guessed.
+        const sku = line.seller_sku || line.sku || line.sku_name;
+        if (!sku) {
+          sales.held.push({ order: id, reason: "a TikTok order line has no seller SKU" });
+          continue;
+        }
+        await applyPlatformSale({
+          products,
+          changeDb,
+          sku,
+          sold: Number(line.quantity) || 1,
+          externalId: `tiktok:${id}`,
+          note: `TikTok Shop sale (order ${id})`,
+          sales,
+          ref: id,
+        });
+      }
+      const created = epochSeconds(order.create_time);
+      if (created > (state.since || 0)) state.since = created;
+    }
+    if (deps.state === undefined) saveJsonState(stateFile, state);
+  } catch (err) {
+    sales.failed.push({ reason: `TikTok orders: ${String(err.message).slice(0, 200)}` });
+  }
+  for (const c of sales.lowered) {
+    console.log(`  TikTok sale ${c.order}: ${c.sku} in stock ${c.already ? "already counted" : `${c.from} -> ${c.to}`}`);
+  }
+  return { sales };
+}
+
+/** Groups the rows that recorded an Etsy/TikTok listing id when the group posted. */
+function rowsByPlatformListing(products, platformKey) {
+  const byListing = new Map();
+  for (const row of products || []) {
+    const platforms = row && row.listing_config && row.listing_config.platforms;
+    const ref = platforms && (platforms[platformKey] || (platformKey === "tiktok-shop" && platforms.tiktok));
+    if (!ref || !ref.listing_id) continue;
+    const key = String(ref.listing_id);
+    if (!byListing.has(key)) byListing.set(key, { lot: ref.lot === true, lotSku: ref.sku || null, items: [] });
+    byListing.get(key).items.push(row);
+  }
+  return byListing;
+}
+
+/** Etsy leg, part 2 (after the plan): absolute quantities via read → adjust → PUT. Never throws. */
+async function etsyQuantityStep({ tenantId, products, deps = {} }) {
+  if (!deps.etsy && !process.env.ETSY_KEYSTRING) return null;
+  const byListing = rowsByPlatformListing(products, "etsy");
+  if (!byListing.size) return null;
+  const connector = deps.etsy || new EtsyConnector();
+  const qty = { pushed: [], held: [], failed: [] };
+  for (const [listingId, group] of byListing) {
+    try {
+      const updates = group.lot
+        ? [{ sku: group.lotSku || group.items[0].sku, quantity: Math.min(...group.items.map((r) => Math.max(0, Number(r.quantity) || 0))) }]
+        : group.items.map((r) => ({ sku: String(r.sku), quantity: Math.max(0, Number(r.quantity) || 0) }));
+      const out = await connector.setInventoryQuantities(tenantId, listingId, updates);
+      qty.pushed.push(...(out.pushed || []).map((p) => ({ listingId, ...p })));
+      qty.held.push(...(out.held || []).map((h) => ({ listingId, ...h })));
+    } catch (err) {
+      qty.failed.push({ listingId, reason: String(err.message).slice(0, 200) });
+    }
+  }
+  for (const p of qty.pushed) console.log(`  Etsy qty ${p.sku} -> ${p.quantity} (listing ${p.listingId})`);
+  for (const h of qty.held) console.log(`  ETSY QTY HELD ${h.sku}: ${h.reason}`);
+  for (const f of qty.failed) console.log(`  ETSY QTY FAILED ${f.listingId}: ${f.reason}`);
+  return qty;
+}
+
+/** TikTok leg, part 2: INCREMENTAL deltas from our own last-pushed baseline
+ * (or TikTok's own reported stock on the first push). Never throws. */
+async function tiktokQuantityStep({ products, deps = {} }) {
+  if (!deps.tiktok && !process.env.TIKTOK_SHOP_APP_KEY) return null;
+  const byProduct = rowsByPlatformListing(products, "tiktok-shop");
+  if (!byProduct.size) return null;
+  const connector = deps.tiktok || new TikTokShopConnector();
+  const stateFile = path.join(STATE_DIR, "tiktok-qty-state.json");
+  const state = deps.state !== undefined ? deps.state : loadJsonState(stateFile, { products: {} });
+  const qty = { pushed: [], held: [], failed: [] };
+  let warehouseId = deps.warehouseId || null;
+  for (const [productId, group] of byProduct) {
+    try {
+      const target = {};
+      if (group.lot) {
+        target[group.lotSku || group.items[0].sku] = Math.min(...group.items.map((r) => Math.max(0, Number(r.quantity) || 0)));
+      } else {
+        for (const r of group.items) target[String(r.sku)] = Math.max(0, Number(r.quantity) || 0);
+      }
+      const remembered = state.products && state.products[productId];
+      let current = remembered ? { ...remembered.qty } : null;
+      let ids = remembered ? { ...remembered.ids } : null;
+      if (!current || !ids) {
+        const read = await connector.getProductSkus(productId);
+        ids = read.skuIdBySellerSku;
+        current = read.current;
+        if (!current) {
+          qty.held.push({ productId, reason: "TikTok did not report current stock — no baseline, nothing pushed" });
+          continue;
+        }
+      }
+      if (!warehouseId) warehouseId = await connector.getWarehouseId();
+      if (!warehouseId) {
+        qty.held.push({ productId, reason: "the TikTok shop has no warehouse to stock" });
+        continue;
+      }
+      const deltas = [];
+      for (const [sku, want] of Object.entries(target)) {
+        const have = current[sku];
+        if (have == null) {
+          qty.held.push({ productId, sku, reason: "no current TikTok stock reported for this SKU" });
+          continue;
+        }
+        if (!ids[sku]) {
+          qty.held.push({ productId, sku, reason: "TikTok did not report this SKU's id" });
+          continue;
+        }
+        const delta = want - have;
+        if (!delta) continue;
+        deltas.push({ sku, delta, want });
+      }
+      for (const d of deltas) {
+        await connector.updateSkuQuantity({ productId, skuId: ids[d.sku], sellerSku: d.sku, warehouseId, delta: d.delta });
+        qty.pushed.push({ productId, sku: d.sku, to: d.want, delta: d.delta });
+      }
+      if (deltas.length || !remembered) {
+        const nextQty = { ...current };
+        for (const d of deltas) nextQty[d.sku] = d.want;
+        state.products = state.products || {};
+        state.products[productId] = { qty: nextQty, ids, at: new Date().toISOString() };
+      }
+    } catch (err) {
+      qty.failed.push({ productId, reason: String(err.message).slice(0, 200) });
+    }
+  }
+  if (deps.state === undefined) saveJsonState(stateFile, state);
+  for (const p of qty.pushed) console.log(`  TikTok qty ${p.sku} -> ${p.to} (delta ${p.delta > 0 ? "+" : ""}${p.delta})`);
+  for (const h of qty.held) console.log(`  TIKTOK QTY HELD ${h.sku || h.productId}: ${h.reason}`);
+  for (const f of qty.failed) console.log(`  TIKTOK QTY FAILED ${f.productId}: ${f.reason}`);
+  return qty;
+}
+
 function appendLog(entry) {
   try {
     fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
@@ -432,10 +734,28 @@ function logWhatnotChange(change) {
 
 /** One line per run, so anyone can see when it last ran and what it did. */
 function logRun(result, ebayLive) {
-  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.whatnot ? { whatnot: result.whatnot } : {}) });
+  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
 }
 
-module.exports = { parseArgs, readShopify, setShopify, whyGone, runAuto, whatnotSalesStep, whatnotQuantityStep, makeWhatnotDbLower, CONFIRM_WORD, AUTO_CONFIRM_WORD };
+module.exports = {
+  parseArgs,
+  readShopify,
+  setShopify,
+  whyGone,
+  runAuto,
+  whatnotSalesStep,
+  whatnotQuantityStep,
+  makeWhatnotDbLower,
+  etsySalesStep,
+  etsyQuantityStep,
+  tiktokSalesStep,
+  tiktokQuantityStep,
+  applyPlatformSale,
+  loadJsonState,
+  saveJsonState,
+  CONFIRM_WORD,
+  AUTO_CONFIRM_WORD,
+};
 
 if (require.main === module) {
   main().catch((err) => {
