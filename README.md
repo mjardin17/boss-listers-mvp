@@ -113,6 +113,7 @@ Boss Listers is a module of the Empire OS hub. The hub calls these routes (serve
 | `GET /empire/listings?limit=10&stage=ready` | Stock list totals by stage and the newest items (owner's tenant). |
 | `GET /empire/platforms` | Which selling sites have credentials set (names only, no live calls). |
 | `POST /empire/stock/add` | Adds an item to the stock list as an **unlisted draft**, like the Stock page's Add form. `"dryRun": true` only checks it. Nothing is posted to any selling site. |
+| `POST /empire/books/draft` | An approved Orchestra book becomes a **draft listing package** in the stock list: title, description, price (default $4.99 ebook), keywords, cover and targets (store, KDP, D2D, Etsy ...). A `cover_data_url` (jpeg/png/webp, 8 MB at most) is uploaded with the Stock page's photo storage and becomes the draft's photo. Unlisted and unapproved; it waits for Josh's yes in Stock. `"dryRun": true` only checks it. Nothing is posted to any selling site. |
 
 Every route except health needs the header `X-Empire-Key` matching `EMPIRE_SHARED_KEY` (set the same value as `BOSSLISTERS_EMPIRE_KEY` in Empire OS). Without `EMPIRE_SHARED_KEY` those routes answer 503. Data is read for `PLATFORM_OWNER_TENANT_ID` (falling back to `ownerTenantId` in `config/inventory-sync.json`).
 
