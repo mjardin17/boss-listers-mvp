@@ -26,7 +26,7 @@ test("1. Pinterest API v5: full 3-step successful video pin flow with correct UR
     calls.push({ url: urlStr, method: options.method || "GET", headers: options.headers, body: options.body });
 
     // Step 1: Register media upload
-    if (urlStr === "https://api.pinterest.com/v5/media/uploads" && options.method === "POST") {
+    if (urlStr === "https://api.pinterest.com/v5/media" && options.method === "POST") {
       return {
         ok: true,
         status: 201,
@@ -53,7 +53,7 @@ test("1. Pinterest API v5: full 3-step successful video pin flow with correct UR
     }
 
     // Step 2b: Media status check
-    if (urlStr === "https://api.pinterest.com/v5/media/uploads/media_test_123" && options.method === "GET") {
+    if (urlStr === "https://api.pinterest.com/v5/media/media_test_123" && options.method === "GET") {
       return {
         ok: true,
         status: 200,
@@ -105,18 +105,18 @@ test("1. Pinterest API v5: full 3-step successful video pin flow with correct UR
     // Verify 3-step sequence in calls
     assert.equal(calls.length, 4); // Step 1, Step 2, Step 2b (status), Step 3
 
-    // Step 1: POST /v5/media/uploads
-    assert.equal(calls[0].url, "https://api.pinterest.com/v5/media/uploads");
+    // Step 1: POST /v5/media
+    assert.equal(calls[0].url, "https://api.pinterest.com/v5/media");
     assert.equal(calls[0].method, "POST");
     assert.equal(calls[0].headers.Authorization, "Bearer pina_test_token_secret");
-    assert.deepEqual(JSON.parse(calls[0].body), { media_type: "video/mp4" });
+    assert.deepEqual(JSON.parse(calls[0].body), { media_type: "video" });
 
     // Step 2: Upload to S3
     assert.equal(calls[1].url, "https://s3.amazonaws.com/pinterest-upload-bucket/video.mp4");
     assert.equal(calls[1].method, "POST");
 
-    // Step 2b: GET /v5/media/uploads/media_test_123
-    assert.equal(calls[2].url, "https://api.pinterest.com/v5/media/uploads/media_test_123");
+    // Step 2b: GET /v5/media/media_test_123
+    assert.equal(calls[2].url, "https://api.pinterest.com/v5/media/media_test_123");
     assert.equal(calls[2].method, "GET");
     assert.equal(calls[2].headers.Authorization, "Bearer pina_test_token_secret");
 
@@ -131,6 +131,7 @@ test("1. Pinterest API v5: full 3-step successful video pin flow with correct UR
     assert.deepEqual(pinBody.media_source, {
       source_type: "video_id",
       media_id: "media_test_123",
+      cover_image_key_frame_time: 0,
     });
   } finally {
     global.fetch = origFetch;
@@ -143,7 +144,7 @@ test("2. Pinterest API v5: async media processing state surfaces cleanly without
   global.fetch = async (url, options = {}) => {
     const urlStr = String(url);
 
-    if (urlStr === "https://api.pinterest.com/v5/media/uploads" && options.method === "POST") {
+    if (urlStr === "https://api.pinterest.com/v5/media" && options.method === "POST") {
       return {
         ok: true,
         status: 201,
@@ -157,7 +158,7 @@ test("2. Pinterest API v5: async media processing state surfaces cleanly without
     if (urlStr.includes("s3.amazonaws.com")) {
       return { ok: true, status: 204, text: async () => "" };
     }
-    if (urlStr.includes("/v5/media/uploads/media_async_456")) {
+    if (urlStr.includes("/v5/media/media_async_456")) {
       return {
         ok: true,
         status: 200,
@@ -245,7 +246,7 @@ test("6. Retry behavior: transient network error retries and succeeds", async ()
 
   global.fetch = async (url, options = {}) => {
     const urlStr = String(url);
-    if (urlStr === "https://api.pinterest.com/v5/media/uploads") {
+    if (urlStr === "https://api.pinterest.com/v5/media") {
       attempts++;
       if (attempts === 1) {
         throw new Error("Temporary network glitch");
@@ -263,7 +264,7 @@ test("6. Retry behavior: transient network error retries and succeeds", async ()
     if (urlStr.includes("s3.amazonaws.com")) {
       return { ok: true, status: 204, text: async () => "" };
     }
-    if (urlStr.includes("/v5/media/uploads/m_retry_ok")) {
+    if (urlStr.includes("/v5/media/m_retry_ok")) {
       return {
         ok: true,
         status: 200,
@@ -293,7 +294,7 @@ test("6. Retry behavior: transient network error retries and succeeds", async ()
 test("7. Descriptive Errors: registration rejected naming the step", async () => {
   const origFetch = global.fetch;
   global.fetch = async (url) => {
-    if (String(url).includes("/v5/media/uploads")) {
+    if (String(url).includes("/v5/media")) {
       return {
         ok: false,
         status: 400,
@@ -326,7 +327,7 @@ test("7. Descriptive Errors: registration rejected naming the step", async () =>
 test("8. Descriptive Errors: video upload failed naming the step", async () => {
   const origFetch = global.fetch;
   global.fetch = async (url, options = {}) => {
-    if (String(url) === "https://api.pinterest.com/v5/media/uploads") {
+    if (String(url) === "https://api.pinterest.com/v5/media") {
       return {
         ok: true,
         status: 201,
@@ -370,7 +371,7 @@ test("8. Descriptive Errors: video upload failed naming the step", async () => {
 test("9. Descriptive Errors: media processing failed naming the step", async () => {
   const origFetch = global.fetch;
   global.fetch = async (url, options = {}) => {
-    if (String(url) === "https://api.pinterest.com/v5/media/uploads") {
+    if (String(url) === "https://api.pinterest.com/v5/media") {
       return {
         ok: true,
         status: 201,
@@ -384,7 +385,7 @@ test("9. Descriptive Errors: media processing failed naming the step", async () 
     if (String(url).includes("s3.amazonaws.com")) {
       return { ok: true, status: 204, text: async () => "" };
     }
-    if (String(url).includes("/v5/media/uploads/m_proc_fail")) {
+    if (String(url).includes("/v5/media/m_proc_fail")) {
       return {
         ok: true,
         status: 200,
@@ -420,7 +421,7 @@ test("9. Descriptive Errors: media processing failed naming the step", async () 
 test("10. Descriptive Errors: pin creation rejected naming the step", async () => {
   const origFetch = global.fetch;
   global.fetch = async (url, options = {}) => {
-    if (String(url) === "https://api.pinterest.com/v5/media/uploads") {
+    if (String(url) === "https://api.pinterest.com/v5/media") {
       return {
         ok: true,
         status: 201,
@@ -434,7 +435,7 @@ test("10. Descriptive Errors: pin creation rejected naming the step", async () =
     if (String(url).includes("s3.amazonaws.com")) {
       return { ok: true, status: 204, text: async () => "" };
     }
-    if (String(url).includes("/v5/media/uploads/m_pin_fail")) {
+    if (String(url).includes("/v5/media/m_pin_fail")) {
       return {
         ok: true,
         status: 200,

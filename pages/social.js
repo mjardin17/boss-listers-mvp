@@ -3,9 +3,8 @@ import { useRouter } from "next/router";
 import { useCallback, useEffect, useState } from "react";
 import { requireSession, authedFetch } from "../lib/clientAuth";
 
-// Social connections dashboard: honest per-platform status for the 8
-// platforms wired into lib/socialMediaAuth.js (Instagram, TikTok,
-// YouTube, Facebook, Twitter, LinkedIn, Snapchat, Pinterest). Same rule
+// Social connections dashboard: honest per-platform status for every
+// platform in lib/socialMediaAuth.js, including Threads. Same rule
 // as pages/channels.js — no platform is ever shown "Connected" unless a
 // real stored OAuth token exists (see pages/api/social/status.js).
 // Nothing here auto-posts or auto-submits anything; this page only shows
@@ -137,9 +136,10 @@ export default function SocialConnectionsPage() {
                     <>App credentials are set up, but no account is connected yet.</>
                   )}
                   {p.status === "not_configured" && (
-                    <>App credentials for {p.label} are not set in the environment yet.</>
+                    <>App credentials for {p.label} are not set{p.envKeys && p.envKeys.length ? ` (${p.envKeys.join(" and ")})` : ""}.</>
                   )}
                 </p>
+                {p.note ? <p style={{ fontSize: 12, color: "#92400e" }}>{p.note}</p> : null}
 
                 <button
                   type="button"
@@ -162,6 +162,201 @@ export default function SocialConnectionsPage() {
           </div>
         )}
       </section>
+
+      <PostPanel />
     </div>
+  );
+}
+
+function PostPanel() {
+  const [info, setInfo] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [commercial, setCommercial] = useState("");
+  const [videoUrl, setVideoUrl] = useState("");
+  const [chosen, setChosen] = useState(["instagram", "facebook"]);
+  const [caption, setCaption] = useState("");
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reply, setReply] = useState(null);
+  const [boardId, setBoardId] = useState("");
+  const [boards, setBoards] = useState([]);
+  const [boardNote, setBoardNote] = useState("");
+  const [profileId, setProfileId] = useState("");
+  const [threadsKind, setThreadsKind] = useState("VIDEO");
+  const [imageUrl, setImageUrl] = useState("");
+
+  useEffect(() => {
+    authedFetch("/api/social/post-video")
+      .then((r) => r.json())
+      .then((j) => {
+        if (!j.ok) return setLoadError(j.error || "Could not load the posting form");
+        setInfo(j);
+        setCommercial(j.commercials[0]?.name || "");
+      })
+      .catch(() => setLoadError("Could not load the posting form"));
+  }, []);
+
+  const still = threadsKind === "TEXT" || threadsKind === "IMAGE";
+  const platforms = still ? ["threads"] : chosen;
+  const ready = !busy && platforms.length > 0 && (still || Boolean(commercial) || Boolean(videoUrl.trim()));
+
+  function toggle(platform) {
+    setChosen((cur) => (cur.includes(platform) ? cur.filter((p) => p !== platform) : [...cur, platform]));
+    setReply(null);
+  }
+
+  async function loadBoards() {
+    setBoardNote("");
+    try {
+      const res = await authedFetch("/api/social/pinterest-boards");
+      const data = await res.json();
+      setBoards(data.boards || []);
+      setBoardNote(data.note || data.error || (data.boards && data.boards.length ? "" : "No boards came back"));
+      if (data.boards && data.boards[0] && !boardId) setBoardId(data.boards[0].id);
+    } catch {
+      setBoardNote("Could not load boards");
+    }
+  }
+
+  async function send(confirm) {
+    setBusy(true);
+    setReply(null);
+    const body = {
+      platforms,
+      caption,
+      confirm,
+      threads: { kind: threadsKind, imageUrl },
+      ...(platforms.includes("pinterest") ? { pinterest: { boardId } } : {}),
+      ...(platforms.includes("snapchat") ? { snapchat: { profileId } } : {}),
+    };
+    if (!still) {
+      if (videoUrl.trim()) body.videoUrl = videoUrl.trim();
+      else body.commercial = commercial;
+    }
+    try {
+      const res = await authedFetch("/api/social/post-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      setReply(await res.json());
+    } catch {
+      setReply({ ok: false, error: "The request did not reach the server." });
+    } finally {
+      setBusy(false);
+      setTyped("");
+    }
+  }
+
+  return (
+    <section style={{ marginTop: 28 }}>
+      <h2 className="section-heading">Post</h2>
+      <p className="panel-sub">
+        Preview sends nothing. A live post needs the confirmation phrase. Threads can also
+        take text or a public image; every other platform here needs a video.
+      </p>
+      {loadError ? <p style={{ color: "#dc2626" }}>{loadError}</p> : null}
+      {!info && !loadError ? <p className="panel-sub">Loading…</p> : null}
+      {info ? (
+        <div className="panel" style={{ padding: 14, display: "grid", gap: 12 }}>
+          <label>
+            Threads post type{" "}
+            <select value={threadsKind} onChange={(e) => { setThreadsKind(e.target.value); setReply(null); }}>
+              <option value="VIDEO">Video</option>
+              <option value="IMAGE">Image</option>
+              <option value="TEXT">Text</option>
+            </select>
+          </label>
+
+          {!still ? (
+            <>
+              <label>
+                Commercial{" "}
+                <select value={commercial} onChange={(e) => setCommercial(e.target.value)}>
+                  <option value="">None</option>
+                  {(info.commercials || []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                </select>
+              </label>
+              <label>
+                Or a public https video address
+                <input value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} style={{ display: "block", width: "100%" }} />
+              </label>
+              <fieldset>
+                <legend>Send to</legend>
+                {info.platforms.map((id) => (
+                  <label key={id} style={{ display: "block" }}>
+                    <input type="checkbox" checked={chosen.includes(id)} onChange={() => toggle(id)} /> {id}
+                    {info.platformNotes && info.platformNotes[id] ? <span style={{ display: "block", fontSize: 12, color: "#92400e", marginLeft: 22 }}>{info.platformNotes[id]}</span> : null}
+                  </label>
+                ))}
+              </fieldset>
+            </>
+          ) : (
+            <p className="panel-sub">This {threadsKind === "TEXT" ? "text" : "image"} goes to Threads only.</p>
+          )}
+
+          {threadsKind === "IMAGE" ? (
+            <label>
+              Public https image address
+              <input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} style={{ display: "block", width: "100%" }} />
+            </label>
+          ) : null}
+
+          {(still ? false : chosen.includes("pinterest")) ? (
+            <label>
+              Pinterest board
+              <span style={{ display: "flex", gap: 8 }}>
+                <input value={boardId} onChange={(e) => setBoardId(e.target.value)} placeholder="Board id" />
+                <button type="button" onClick={loadBoards}>Load my boards</button>
+              </span>
+              {boards.length ? (
+                <select value={boardId} onChange={(e) => setBoardId(e.target.value)}>
+                  {boards.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.id})</option>)}
+                </select>
+              ) : null}
+              {boardNote ? <span style={{ display: "block", fontSize: 12 }}>{boardNote}</span> : null}
+            </label>
+          ) : null}
+
+          {(still ? false : chosen.includes("snapchat")) ? (
+            <label>
+              Snapchat Public Profile id
+              <input value={profileId} onChange={(e) => setProfileId(e.target.value)} placeholder="UUID, or leave blank to use SNAPCHAT_PUBLIC_PROFILE_ID" style={{ display: "block", width: "100%" }} />
+            </label>
+          ) : null}
+
+          <label>
+            Caption
+            <textarea rows={4} value={caption} onChange={(e) => setCaption(e.target.value)} style={{ display: "block", width: "100%" }} />
+          </label>
+
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "end" }}>
+            <button type="button" disabled={!ready} onClick={() => send(undefined)}>{busy ? "Working…" : "Preview (sends nothing)"}</button>
+            <label>
+              Type {info.confirmPhrase} to post for real
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" style={{ display: "block" }} />
+            </label>
+            <button type="button" disabled={!ready || typed !== info.confirmPhrase} onClick={() => send(info.confirmPhrase)}>Post live</button>
+          </div>
+
+          {reply && !reply.ok ? <p style={{ color: "#dc2626" }}>{reply.error}</p> : null}
+          {reply && reply.ok ? (
+            <ul>
+              <li>{reply.live ? "Live post attempted." : "Preview only. Nothing was posted."}</li>
+              {Object.entries(reply.results || {}).map(([platform, result]) => (
+                <li key={platform}>
+                  <strong>{platform}:</strong>{" "}
+                  {result.success
+                    ? <>posted. {result.url ? <a href={result.url} target="_blank" rel="noreferrer">Open</a> : result.note || ""}</>
+                    : result.dryRun
+                      ? `ready. A live post would: ${(result.steps || []).map((s) => s.what).join(", then ")}.`
+                      : result.error}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }

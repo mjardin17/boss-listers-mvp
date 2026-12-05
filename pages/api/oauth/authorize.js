@@ -81,6 +81,9 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error(`[OAuth] Authorization URL generation failed:`, err.message);
+    if (/not set|not configured/i.test(err.message || "")) {
+      return res.status(400).json({ ok: false, error: err.message });
+    }
 
     return res.status(500).json({
       ok: false,

@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS public.social_media_credentials (
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   platform TEXT NOT NULL CHECK (platform IN (
     'instagram', 'tiktok', 'youtube', 'facebook', 'twitter',
-    'linkedin', 'snapchat', 'pinterest'
+    'linkedin', 'snapchat', 'pinterest', 'threads'
   )),
 
   -- Encrypted JSON containing { accessToken, refreshToken, expiresIn, scopes, etc. }

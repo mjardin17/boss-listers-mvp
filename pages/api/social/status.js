@@ -21,6 +21,7 @@
 //     OAuth callback uses) — proves the (now-fresh) token still works,
 //     not just that a row exists.
 const socialMediaAuth = require('../../../lib/socialMediaAuth');
+const { PLATFORM_POST_NOTES } = require('../../../lib/socialMediaPosters');
 const supabaseAuth = require('../../../lib/supabaseAuth');
 const { requireSession } = require("../../../lib/requireSession");
 const supabaseCredentials = require('../../../lib/supabaseCredentials');
@@ -141,6 +142,8 @@ export default async function handler(req, res) {
       connected,
       accountIdentifier: connection?.accountIdentifier || null,
       connectedAt: connection?.connectedAt || null,
+      envKeys: cfg.envKeys || [],
+      note: PLATFORM_POST_NOTES[id] || null,
       live,
     };
   }));
