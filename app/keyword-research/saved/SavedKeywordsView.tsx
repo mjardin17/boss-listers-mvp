@@ -3,28 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Bookmark, Loader2 } from "lucide-react";
-import { getSupabaseBrowserClient } from "../../saas/supabaseClient";
+import { getSession } from "../../../lib/clientAuth";
 import { getSavedKeywordsAction } from "../actions";
 import type { SavedKeyword } from "../../../lib/youtube-keywords/types";
 
 const numberFormatter = new Intl.NumberFormat("en-US");
 
-async function getAccessToken() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) throw new Error("Supabase is not configured.");
-
-  let session = (await supabase.auth.getSession()).data.session;
-  if (!session) {
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    session = data.session;
+function bossAccessToken() {
+  const session = getSession();
+  if (!session?.accessToken) {
+    throw new Error("Sign in to view saved keywords.");
   }
-
-  if (!session?.access_token) {
-    throw new Error("Unable to start a Supabase session.");
-  }
-
-  return session.access_token;
+  return session.accessToken;
 }
 
 export default function SavedKeywordsView() {
@@ -37,8 +27,13 @@ export default function SavedKeywordsView() {
 
     async function loadSavedKeywords() {
       try {
-        const accessToken = await getAccessToken();
-        const response = await getSavedKeywordsAction(accessToken);
+        const accessToken = bossAccessToken();
+        const response = await Promise.race([
+          getSavedKeywordsAction(accessToken),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error("Saved keywords took too long to load.")), 12000);
+          }),
+        ]);
 
         if (!mounted) return;
         if (!response.ok) {

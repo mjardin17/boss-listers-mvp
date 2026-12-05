@@ -1,4 +1,5 @@
 import DashboardLoader from "./DashboardLoader";
+import DashboardOverview from "./DashboardOverview";
 
 type DashboardPageProps = {
   searchParams?: Promise<{
@@ -16,7 +17,11 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           <h1 className="mt-2 text-3xl font-bold tracking-normal">Analytics dashboard</h1>
         </header>
 
-        <DashboardLoader listingId={resolvedSearchParams?.listingId} />
+        {resolvedSearchParams?.listingId ? (
+          <DashboardLoader listingId={resolvedSearchParams.listingId} />
+        ) : (
+          <DashboardOverview />
+        )}
       </div>
     </main>
   );

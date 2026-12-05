@@ -4,6 +4,19 @@ import { authedFetch } from "../lib/clientAuth";
 import StyleFrameStudio from "../components/StyleFrameStudio";
 import CommercialStudio from "../components/CommercialStudio";
 
+const DRY_RUN_CHANNELS = [
+  { id: "ebay", label: "eBay" },
+  { id: "whatnot", label: "Whatnot" },
+  { id: "facebook", label: "Facebook" },
+  { id: "instagram", label: "Instagram" },
+  { id: "etsy", label: "Etsy" },
+  { id: "shopify", label: "Shopify (retired, preview only)" },
+  { id: "bonanza", label: "Bonanza" },
+  { id: "amazon", label: "Amazon" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "woocommerce", label: "WooCommerce" },
+];
+
 export default function OmniLister() {
   const [method, setMethod] = useState("image"); // 'image', 'text', or 'url'
   const [file, setFile] = useState(null);
@@ -32,6 +45,10 @@ export default function OmniLister() {
   const [cuttingCommercials, setCuttingCommercials] = useState(false);
   const [commercialResults, setCommercialResults] = useState(null);
   const [commercialError, setCommercialError] = useState(null);
+  const [selectedChannels, setSelectedChannels] = useState(DRY_RUN_CHANNELS.map((channel) => channel.id));
+  const [dryBusy, setDryBusy] = useState(false);
+  const [dryError, setDryError] = useState("");
+  const [dryReport, setDryReport] = useState(null);
 
   const handleCutCommercials = async () => {
     const savedProductId = saveStatus?.product?.id;
@@ -208,6 +225,52 @@ export default function OmniLister() {
     }
   };
 
+  const toggleChannel = (id) => {
+    setSelectedChannels((current) => (
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+    ));
+  };
+
+  const handleDryRun = async () => {
+    const title = String(result?.title || result?.name || "").trim();
+    if (!title) {
+      setDryError("Analyze an item first so the preview has a title.");
+      return;
+    }
+    if (!selectedChannels.length) {
+      setDryError("Pick at least one channel.");
+      return;
+    }
+    setDryBusy(true);
+    setDryError("");
+    setDryReport(null);
+    try {
+      const res = await authedFetch("/api/post-everything", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productInfo: {
+            title,
+            description: result.description || "",
+            price: Number(result.price) || 0,
+            condition: result.condition || null,
+            id: result.sku || undefined,
+          },
+          marketplaces: selectedChannels,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.results)) {
+        throw new Error(data.error || "Preview failed");
+      }
+      setDryReport(data);
+    } catch (err) {
+      setDryError(err.message || "Preview failed");
+    } finally {
+      setDryBusy(false);
+    }
+  };
+
   const handleSaveToInventory = async () => {
     if (!result) return;
     setSaving(true);
@@ -251,6 +314,43 @@ export default function OmniLister() {
         <p style={styles.subtitle}>
           Universal product analyzer & background removal (Commercial Maker v6) for multi-channel listing.
         </p>
+
+        <section style={styles.channelBox}>
+          <h2 style={styles.channelHeading}>Channels</h2>
+          <p style={styles.channelNote}>
+            Dry run is the default. Preview does not upload the photo, does not write inventory, and does not publish.
+            Shopify is retired and stays preview-only.
+          </p>
+          <div style={styles.channelGrid}>
+            {DRY_RUN_CHANNELS.map((channel) => (
+              <label key={channel.id} style={styles.channelLabel}>
+                <input
+                  type="checkbox"
+                  checked={selectedChannels.includes(channel.id)}
+                  onChange={() => toggleChannel(channel.id)}
+                />
+                {channel.label}
+              </label>
+            ))}
+          </div>
+          <button type="button" onClick={handleDryRun} disabled={dryBusy} style={styles.previewButton}>
+            {dryBusy ? "Previewing…" : "Preview dry run"}
+          </button>
+          {!result && <p style={styles.channelNote}>Analyze an item, then preview it on the channels above.</p>}
+          {dryError && <p style={styles.errorBox}>{dryError}</p>}
+          {dryReport && (
+            <div style={styles.dryReport}>
+              <strong>{dryReport.dryRun === false ? "Live run" : "Dry run — nothing was saved or posted"}</strong>
+              <ul style={styles.dryList}>
+                {(dryReport.results || []).map((item) => (
+                  <li key={item.id || item.name}>
+                    {item.name}: {item.status}{item.error ? ` — ${item.error}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
 
         <form onSubmit={handleSubmit}>
           {/* METHOD 1: IMAGE */}
@@ -612,6 +712,54 @@ const styles = {
     WebkitBackgroundClip: "text",
     WebkitTextFillColor: "transparent",
     margin: "0 0 8px 0",
+  },
+  channelBox: {
+    margin: "16px 0 20px",
+    padding: "14px",
+    borderRadius: "10px",
+    border: "1px solid #2d3748",
+    background: "#151922",
+  },
+  channelHeading: {
+    margin: "0 0 6px",
+    fontSize: "16px",
+    color: "#fff",
+  },
+  channelNote: {
+    margin: "0 0 10px",
+    color: "#a0aec0",
+    fontSize: "13px",
+  },
+  channelGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+    gap: "8px",
+    marginBottom: "12px",
+  },
+  channelLabel: {
+    display: "flex",
+    gap: "8px",
+    alignItems: "center",
+    color: "#e2e8f0",
+    fontSize: "13px",
+  },
+  previewButton: {
+    background: "#2563eb",
+    color: "#fff",
+    border: "none",
+    borderRadius: "8px",
+    padding: "10px 14px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  dryReport: {
+    marginTop: "12px",
+    color: "#e2e8f0",
+    fontSize: "13px",
+  },
+  dryList: {
+    margin: "8px 0 0",
+    paddingLeft: "18px",
   },
   subtitle: {
     textAlign: "center",

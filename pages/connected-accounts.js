@@ -42,6 +42,7 @@ const LABELS = {
   "tiktok-shop": "TikTok Shop",
   shopify: "Shopify",
   facebook: "Facebook Marketplace",
+  instagram: "Instagram",
   bonanza: "Bonanza",
   whatnot: "Whatnot",
   pinterest: "Pinterest",
@@ -109,6 +110,24 @@ function toFacebookRow(data) {
   };
 }
 
+function toInstagramRow(data) {
+  // Live Graph read of the same IG_ACCESS_TOKEN / INSTAGRAM_ACCESS_TOKEN
+  // Storefronts uses. No Connect button: the token is set on the server.
+  if (!data.ok) {
+    return { label: "Instagram", status: "error", detail: data.error, canConnect: false, canDisconnect: false };
+  }
+  if (data.status === "connected") {
+    return { label: "Instagram", status: "connected", detail: data.detail, canConnect: false, canDisconnect: false };
+  }
+  return {
+    label: "Instagram",
+    status: data.status === "not_connected" ? "needs_login" : "error",
+    detail: data.detail,
+    canConnect: false,
+    canDisconnect: false,
+  };
+}
+
 function toWhatnotRow(data) {
   if (!data.ok) {
     return { label: "Whatnot", status: "error", detail: data.error, canConnect: false, canDisconnect: false };
@@ -160,6 +179,10 @@ export default function ConnectedAccountsPage() {
         const res = await authedFetch("/api/channels/facebook/status?live=true");
         const data = await res.json();
         setRows((prev) => ({ ...prev, facebook: toFacebookRow(data) }));
+      } else if (id === "instagram") {
+        const res = await authedFetch("/api/channels/instagram/status?live=true");
+        const data = await res.json();
+        setRows((prev) => ({ ...prev, instagram: toInstagramRow(data) }));
       } else if (id === "bonanza") {
         setRows((prev) => ({ ...prev, bonanza: BONANZA_ROW }));
       } else if (id === "whatnot") {
@@ -181,7 +204,7 @@ export default function ConnectedAccountsPage() {
   const checkAll = useCallback(async () => {
     setLoading(true);
     setError("");
-    await Promise.all([...MARKETPLACE_IDS, "facebook", "bonanza", "whatnot", "pinterest"].map(checkOne));
+    await Promise.all([...MARKETPLACE_IDS, "facebook", "instagram", "bonanza", "whatnot", "pinterest"].map(checkOne));
     setLoading(false);
   }, [checkOne]);
 
@@ -227,7 +250,7 @@ export default function ConnectedAccountsPage() {
     }
   }
 
-  const orderedIds = [...MARKETPLACE_IDS, "facebook", "bonanza", "whatnot", "pinterest"];
+  const orderedIds = [...MARKETPLACE_IDS, "facebook", "instagram", "bonanza", "whatnot", "pinterest"];
 
   return (
     <div className="app-shell">
