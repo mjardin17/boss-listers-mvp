@@ -408,7 +408,7 @@ export default function StockPage() {
     <>
       <header className="st-top">
         <h1>In-house stock</h1>
-        <p>{plural(total, "item")} · {plural(onHand, "unit")} on hand · <a className="st-link" href="/storefronts">Storefronts</a></p>
+        <p>{plural(total, "item")} · {plural(onHand, "unit")} on hand · <a className="st-link" href="/storefronts">Storefronts</a> · <a className="st-link" href="/listofa">Listofa tools</a></p>
       </header>
 
       <div className="st-body">
