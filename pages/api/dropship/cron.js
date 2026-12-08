@@ -1,6 +1,11 @@
 // pages/api/dropship/cron.js
 // pg_cron calls this. It only runs the supplier check. It does not import,
 // publish, change a sell price, or place a supplier order.
+//
+// No owner session: the database job has no browser login. Callers must send
+// DROPSHIP_CRON_SECRET in x-dropship-cron-secret. The compare is constant-time,
+// matching pages/api/market/search.js. The route is on the reviewed public
+// allowlist in scripts/test-api-auth.js for that reason.
 
 const crypto = require("crypto");
 const { client, isMissingColumn, isMissingTable } = require("../../../lib/dropship/db");
