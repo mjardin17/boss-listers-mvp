@@ -7,6 +7,7 @@
 //   node scripts/sas-lookup.js https://www.amazon.com/dp/B0C1234567 --cost 6.5
 //   node scripts/sas-lookup.js --photo shelf.jpg --cost 5       (barcode in the photo, else the vision model if one is set up)
 //   node scripts/sas-lookup.js --page saved.html [--offers offers.html] --cost 5   (a page saved from your browser: no Amazon request)
+// --save-pages [dir] keeps the raw pages Amazon returned (to build test fixtures from real pages).
 // Options: --cost, --zone, --stock, --ebay-units, --out file. Writes research-output/sas-latest.json (git-ignored), which the
 // /research page loads with "Load a PC lookup" so the numbers can be changed there without asking Amazon again.
 const fs = require("fs");
@@ -28,7 +29,17 @@ function args(argv) {
   const settings = {};
   if (a.zone) settings.usps = { zone: Number(a.zone) };
   if (a.stock) settings.stockUnits = Number(a.stock);
-  const opts = { cost, settings, ebayMonthlyUnits: a["ebay-units"] ? Number(a["ebay-units"]) : null };
+  let saved = 0;
+  const saveDir = a["save-pages"] ? (a["save-pages"] === true ? path.join(__dirname, "..", "research-output", "sas-pages") : a["save-pages"]) : null;
+  const onPage = saveDir ? (url, text, status) => {
+    fs.mkdirSync(saveDir, { recursive: true });
+    const kind = /\/gp\/aod\//.test(url) ? "offers" : /\/s\?k=/.test(url) ? "search" : "product";
+    const id = (/asin=([A-Z0-9]{10})/.exec(url) || /\/dp\/([A-Z0-9]{10})/.exec(url) || [])[1] || "query";
+    const file = path.join(saveDir, `${kind}-${id}.html`);
+    fs.writeFileSync(file, text);
+    saved++; console.log(`saved ${file} (${text.length} bytes, HTTP ${status || "?"})`);
+  } : undefined;
+  const opts = { onPage, cost, settings, ebayMonthlyUnits: a["ebay-units"] ? Number(a["ebay-units"]) : null };
   let r;
   if (a.photo) {
     const buf = fs.readFileSync(a.photo);
