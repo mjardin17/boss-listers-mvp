@@ -116,6 +116,7 @@ function Channels({ r }) {
           {c.priceBasis ? <p>{c.priceBasis}</p> : null}
           {c.unitsBasis ? <p>{c.unitsBasis}</p> : null}
           {c.note ? <p>{c.note}</p> : null}
+          {c.unitsNote ? <p>{c.unitsNote}</p> : null}
         </details>
       ))}
     </div>
@@ -126,7 +127,7 @@ export default function SasCheck({ initialResult = null }) {
   const [query, setQuery] = useState("");
   const [cost, setCost] = useState("");
   const [set, setSet] = useState({ zone: "", packagingCost: "", stockUnits: "", ebayUnits: "", placement: "" });
-  const [ov, setOv] = useState({ l: "", w: "", h: "", oz: "" });
+  const [ov, setOv] = useState({ l: "", w: "", h: "", oz: "", price: "" });
   const [res, setRes] = useState(initialResult);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -146,6 +147,7 @@ export default function SasCheck({ initialResult = null }) {
     const f = (x) => (x !== "" && Number(x) > 0 ? Number(x) : null);
     if (f(ov.l) && f(ov.w) && f(ov.h)) o.dims = { lengthIn: f(ov.l), widthIn: f(ov.w), heightIn: f(ov.h) };
     if (f(ov.oz)) o.weightOz = f(ov.oz);
+    if (f(ov.price)) o.price = f(ov.price);
     return { cost: cost === "" ? null : Number(cost), settings: settingsBody(), ebayMonthlyUnits: set.ebayUnits === "" ? null : Number(set.ebayUnits), overrides: o };
   }
 
@@ -218,6 +220,7 @@ export default function SasCheck({ initialResult = null }) {
               <option value="">Minimal split, mid fee</option><option value="optimized">Amazon-optimized (no fee)</option><option value="minimal-low">Minimal split, low fee</option><option value="minimal-high">Minimal split, high fee</option>
             </select>
           </label>
+          <label className="pf-f">Price if Amazon hid it ($)<input type="number" step="0.01" min="0" value={ov.price} onChange={(e) => setOv({ ...ov, price: e.target.value })} placeholder="from the page" style={{ width: 120 }} /></label>
           {res && res.snapshot ? <button className="pf-btn quiet" disabled={busy} onClick={recalc}>Recalculate</button> : null}
         </div>
         <p className="sas-det">Postage is USPS Ground Advantage commercial price from zip 02740. Change the zone to match where the buyer is.</p>
@@ -233,6 +236,12 @@ export default function SasCheck({ initialResult = null }) {
         <div style={{ display: "grid", gap: 8 }}>
           <p className="pf-err"><b>{res.error || "Could not check that."}</b></p>
           {res.fallback ? <p className="pf-warn">{res.fallback}</p> : null}
+          {res.needsPrice && res.snapshot ? (
+            <div className="pf-row">
+              <label className="pf-f">Price on Amazon ($)<input type="number" step="0.01" min="0" value={ov.price} onChange={(e) => setOv({ ...ov, price: e.target.value })} style={{ width: 110 }} placeholder="5.99" /></label>
+              <button className="pf-btn primary" disabled={busy || !ov.price} onClick={recalc}>Work it out</button>
+            </div>
+          ) : null}
           {res.limit ? <p className="pf-warn">{res.limit}</p> : null}
           {res.photo && res.photo.notes ? res.photo.notes.map((n, i) => <p className="pf-note" key={i}>{n}</p>) : null}
         </div>
@@ -243,7 +252,7 @@ export default function SasCheck({ initialResult = null }) {
           {amz ? <div className="sas-amz">AMAZON SELLS THIS ITEM<small>{amz.reason} Your share of sales will be much smaller than usual.</small></div> : null}
           <div>
             <h3 style={{ margin: 0, fontSize: 15 }}>{L.title}</h3>
-            <p className="pf-note">{L.brand ? `${L.brand} · ` : ""}ASIN {res.asin} · {$(L.price)} · {L.mainRank ? `rank #${N(L.mainRank)} in ${L.mainCategory || "its category"}` : "no rank on the page"} · <a href={`https://www.amazon.com/dp/${res.asin}`} target="_blank" rel="noreferrer">open on Amazon</a> · found by {res.matchedBy || "n/a"} · {res.source}{res.fetchedAt ? ` · ${new Date(res.fetchedAt).toLocaleString()}` : ""}</p>
+            <p className="pf-note">{L.brand ? `${L.brand} · ` : ""}ASIN {res.asin} · {$(L.price)}{L.priceSource && L.priceSource !== "buy box" ? ` (${L.priceSource})` : ""} · {L.mainRank ? `rank #${N(L.mainRank)} in ${L.mainCategory || "its category"}` : "no rank on the page"} · <a href={`https://www.amazon.com/dp/${res.asin}`} target="_blank" rel="noreferrer">open on Amazon</a> · found by {res.matchedBy || "n/a"} · {res.source}{res.fetchedAt ? ` · ${new Date(res.fetchedAt).toLocaleString()}` : ""}</p>
             {res.photo ? res.photo.notes.map((n, i) => <p className="pf-note" key={i}>Photo: {n}</p>) : null}
           </div>
           <Alerts alerts={res.alerts} />

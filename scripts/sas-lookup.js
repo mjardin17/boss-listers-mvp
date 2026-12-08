@@ -8,6 +8,7 @@
 //   node scripts/sas-lookup.js --photo shelf.jpg --cost 5       (barcode in the photo, else the vision model if one is set up)
 //   node scripts/sas-lookup.js --page saved.html [--offers offers.html] --cost 5   (a page saved from your browser: no Amazon request)
 // --save-pages [dir] keeps the raw pages Amazon returned (to build test fixtures from real pages).
+// --price 5.99 --weight 8 (ounces) --dims 6x4x2 (inches) type what the page did not show (Amazon hides the price from visitors with no delivery location).
 // Options: --cost, --zone, --stock, --ebay-units, --out file. Writes research-output/sas-latest.json (git-ignored), which the
 // /research page loads with "Load a PC lookup" so the numbers can be changed there without asking Amazon again.
 const fs = require("fs");
@@ -39,7 +40,11 @@ function args(argv) {
     fs.writeFileSync(file, text);
     saved++; console.log(`saved ${file} (${text.length} bytes, HTTP ${status || "?"})`);
   } : undefined;
-  const opts = { onPage, cost, settings, ebayMonthlyUnits: a["ebay-units"] ? Number(a["ebay-units"]) : null };
+  const overrides = {};
+  if (a.price) overrides.price = Number(a.price);
+  if (a.weight) overrides.weightOz = Number(a.weight);
+  if (a.dims) { const d = String(a.dims).split(/[x,]/).map(Number); if (d.length === 3 && d.every((v) => v > 0)) overrides.dims = { lengthIn: d[0], widthIn: d[1], heightIn: d[2] }; }
+  const opts = { onPage, overrides, cost, settings, ebayMonthlyUnits: a["ebay-units"] ? Number(a["ebay-units"]) : null };
   let r;
   if (a.photo) {
     const buf = fs.readFileSync(a.photo);
@@ -54,10 +59,11 @@ function args(argv) {
   }
   if (r.photo) for (const n of r.photo.notes || []) console.log("photo: " + n);
   console.log(toText(r));
-  if (r.ok) {
+  if (r.ok || r.snapshot) {
     const out = a.out || path.join(__dirname, "..", "research-output", "sas-latest.json");
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, JSON.stringify(r, null, 2));
     console.log(`\nSaved: ${path.relative(process.cwd(), out)}`);
-  } else process.exitCode = r.blocked ? 2 : 1;
+  }
+  if (!r.ok) process.exitCode = r.blocked ? 2 : 1;
 })().catch((e) => { console.error(e.message); process.exit(1); });

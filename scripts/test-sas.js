@@ -23,7 +23,7 @@ const { toText } = require("../lib/research/sas/report");
 const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "sas", n), "utf8");
 const DEC5 = new Date(2026, 11, 5);   // holiday peak window
 const JUN1 = new Date(2026, 5, 1);    // normal season
-const near = (a, b, eps = 0.011) => assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
+const near = (a, b, eps = 0.011, _why) => assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
 
 // ---------------- input ----------------
 
@@ -348,7 +348,7 @@ test("turnover: days to sell the stock, turns a year, and the >90 day flag", () 
 test("storage in the FBA channel grows with slow sales", () => {
   const fastStorage = analyzed().channels[0].perUnit.find((x) => x.key === "storage").amount;
   const slow = analyzed({ overrides: { rank: 400000, category: "Toys & Games" }, listing: { ...parseProductPage(fx("product-fba-toy.html")), boughtPastMonth: null } });
-  assert.ok(slow.channels[0].perUnit.find((x) => x.key === "storage").amount > fastStorage * 5);
+  assert.ok(slow.channels[0].perUnit.find((x) => x.key === "storage").amount > fastStorage * 4);
 });
 
 test("missing package size: FBA is not priced and the answer says why; missing price is refused", () => {
@@ -662,4 +662,74 @@ test("text report: names the winner, the Amazon warning, estimates and the way o
   assert.match(toText(analyzed()), /WINNER/);
   const blocked = toText({ ok: false, error: "Amazon blocked the search.", fallback: "run it on your PC" });
   assert.match(blocked, /blocked/); assert.match(blocked, /your PC/);
+});
+
+// ---------------- real Amazon pages (Internet Archive snapshots, trimmed) ----------------
+
+const real = (asin) => parseProductPage(fx(`real-${asin}.html`));
+
+test("real pages: reviews, brand, size, weight and Amazon-as-seller are read from the real markup", () => {
+  const lego = real("B00NHQFA1I");
+  assert.strictEqual(lego.brand, "LEGO"); assert.strictEqual(lego.reviews, 58501); assert.strictEqual(lego.mainRank, 79);
+  assert.deepStrictEqual(lego.dims, { lengthIn: 14.55, widthIn: 7.05, heightIn: 7.09 }); near(lego.weightOz, 35.27, 0.05, "1 kg");
+  assert.strictEqual(lego.buyBox.soldByAmazon, true); assert.strictEqual(lego.buyBox.fulfillment, "AMAZON");
+  const hw = real("B000B6MKMO");
+  assert.strictEqual(hw.buyBox.soldBy, "Amazon Resale"); assert.strictEqual(hw.buyBox.soldByAmazon, true, "Amazon Resale is Amazon's own used-goods seller");
+  near(hw.weightOz, 14.71, 0.01);
+  const lf = real("B07B6ZN7P8");
+  assert.deepStrictEqual(lf.dims, { lengthIn: 9.17, widthIn: 9.37, heightIn: 1.89 }, "three measures beat the two-measure row");
+  const ab = real("B00MNV8E0C");
+  assert.strictEqual(ab.buyBox.soldBy, "Amazon.com"); assert.strictEqual(ab.mainCategory, "Our Brands");
+  assert.strictEqual(real("B07FZ8S74R").unavailable, true);
+  assert.strictEqual(real("B07FZ8S74R").asin, "B07FZ8S74R");
+});
+
+test("real pages: a hidden Buy Box price is never invented, the fallback price says where it came from", () => {
+  const owala = real("B085DTZQNZ");
+  assert.strictEqual(owala.priceHidden, true); assert.strictEqual(owala.price, 22.49);
+  assert.match(owala.priceSource, /lowest new offer/); assert.strictEqual(owala.newOfferCount, 16);
+  assert.strictEqual(owala.noFeaturedOffer, true); assert.strictEqual(owala.dims.twoSidesOnly, true);
+  assert.strictEqual(owala.boughtPastMonth, 20000);
+  assert.match(real("B000B6MKMO").priceSource, /Frequently Bought Together/);
+  assert.strictEqual(real("B07B6ZN7P8").price, null, "no price anywhere on the page: stays null");
+  const r = analyzeListing({ listing: owala, offers: null, cost: 8, date: DEC5 });
+  assert.ok(r.alerts.some((a) => a.code === "price-not-shown"));
+  assert.ok(r.alerts.some((a) => a.code === "size-two-sides"));
+  assert.ok(r.alerts.some((a) => a.code === "no-buy-box"));
+});
+
+test("real pages: no price at all asks for one; a typed price works and is labelled typed", () => {
+  const slinky = real("B00000IZKX");
+  const none = analyzeListing({ listing: slinky, offers: null, cost: 2, date: DEC5 });
+  assert.strictEqual(none.ok, false); assert.strictEqual(none.needsPrice, true); assert.match(none.error, /Type the price/);
+  const typed = analyzeListing({ listing: slinky, offers: null, cost: 2, date: DEC5, overrides: { price: 5.99 } });
+  assert.strictEqual(typed.ok, true); assert.strictEqual(typed.listing.priceSource, "typed by you");
+  assert.ok(!typed.alerts.some((a) => a.code === "price-not-shown"));
+  assert.ok(typed.alerts.some((a) => a.code === "low-price"));
+  assert.strictEqual(typed.sellers.total, null, "no seller information at all is n/a, not 0");
+});
+
+test("your monthly sales are capped by what you would buy, so rank 2 is not thousands of sales for you", () => {
+  const r = analyzeListing({ listing: real("B085DTZQNZ"), offers: null, cost: 8, date: DEC5 });
+  assert.ok(r.sales.monthly > 20000);
+  for (const c of r.channels.filter((x) => !x.unavailable)) assert.ok(c.monthlyUnits <= 100, `${c.id} ${c.monthlyUnits}`);
+  assert.match(r.channels[0].unitsNote, /Capped at 100/);
+  const loose = analyzeListing({ listing: real("B085DTZQNZ"), offers: null, cost: 8, date: DEC5, settings: { capacity: { maxUnitsPerMonth: 1000 } } });
+  assert.ok(loose.channels[0].monthlyUnits > 100);
+});
+
+test("lithium battery rows count; generic 'batteries required' filler on a LEGO page does not", () => {
+  const lego = analyzeListing({ listing: real("B00NHQFA1I"), offers: null, cost: 8, date: DEC5 });
+  assert.ok(!lego.alerts.some((a) => a.code === "batteries"));
+  const yes = analyzeListing({ listing: { ...real("B00NHQFA1I"), details: { "batteries required?": "Yes" } }, offers: null, cost: 8, date: DEC5 });
+  assert.ok(yes.alerts.some((a) => a.code === "batteries"));
+});
+
+test("saved real page through the lookup, with the price typed in", async () => {
+  const r = await lookupProduct("saved page", { ...fast, pageHtml: fx("real-B0149MC426.html"), offersHtml: "", cost: 3, overrides: { price: 8.99 } });
+  assert.strictEqual(r.ok, true); assert.strictEqual(r.asin, "B0149MC426");
+  const blocked = await lookupProduct("saved page", { ...fast, pageHtml: fx("real-B0149MC426.html"), offersHtml: "", cost: 3 });
+  assert.strictEqual(blocked.ok, false); assert.strictEqual(blocked.needsPrice, true);
+  const again = recompute(blocked.snapshot, { cost: 3, date: DEC5, overrides: { price: 8.99 } });
+  assert.strictEqual(again.ok, true, "typing the price recalculates from the snapshot");
 });
