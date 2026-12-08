@@ -9,6 +9,9 @@
 //   node scripts/sas-lookup.js --page saved.html [--offers offers.html] --cost 5   (a page saved from your browser: no Amazon request)
 // --save-pages [dir] keeps the raw pages Amazon returned (to build test fixtures from real pages).
 // --price 5.99 --weight 8 (ounces) --dims 6x4x2 (inches) type what the page did not show (Amazon hides the price from visitors with no delivery location).
+// eBay numbers: --ebay-csv sold.csv --ebay-days 30 --ebay-match "water beads" (Seller Hub > Research > Product research, or your Orders
+//   report), or --ebay-price 11.50 --ebay-units 20 (your own). With EBAY_APP_TOKEN set in the environment the eBay Browse API adds
+//   ASKING prices of active listings (not sold prices). Without any of these the eBay numbers are assumptions and the result says so.
 // Options: --cost, --zone, --stock, --ebay-units, --out file. Writes research-output/sas-latest.json (git-ignored), which the
 // /research page loads with "Load a PC lookup" so the numbers can be changed there without asking Amazon again.
 const fs = require("fs");
@@ -44,7 +47,13 @@ function args(argv) {
   if (a.price) overrides.price = Number(a.price);
   if (a.weight) overrides.weightOz = Number(a.weight);
   if (a.dims) { const d = String(a.dims).split(/[x,]/).map(Number); if (d.length === 3 && d.every((v) => v > 0)) overrides.dims = { lengthIn: d[0], widthIn: d[1], heightIn: d[2] }; }
-  const opts = { onPage, overrides, cost, settings, ebayMonthlyUnits: a["ebay-units"] ? Number(a["ebay-units"]) : null };
+  const ebayInput = {};
+  if (a["ebay-csv"]) ebayInput.csv = fs.readFileSync(a["ebay-csv"], "utf8");
+  if (a["ebay-days"]) ebayInput.days = Number(a["ebay-days"]);
+  if (a["ebay-match"] && a["ebay-match"] !== true) ebayInput.match = String(a["ebay-match"]);
+  if (a["ebay-price"]) ebayInput.soldPrice = Number(a["ebay-price"]);
+  if (a["ebay-units"]) ebayInput.monthlyUnits = Number(a["ebay-units"]);
+  const opts = { ebayInput, onPage, overrides, cost, settings };
   let r;
   if (a.photo) {
     const buf = fs.readFileSync(a.photo);

@@ -30,6 +30,10 @@ const CSS = `
 .sas-det table{border-collapse:collapse;margin-top:6px}
 .sas-det td{padding:3px 12px 3px 0;color:#c9d2e0}
 .sas-cand{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;font-size:13px}
+.sas-ebay{display:grid;gap:8px;margin-top:10px;padding:10px;border:1px solid #1f2a3b;border-radius:10px}
+.sas-ta{width:100%;background:#0c121c;color:#f1e9d6;border:1px solid #33425a;border-radius:8px;padding:8px;font:12px/1.4 ui-monospace,monospace}
+.sas-real{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
+.sas-real.yes{background:#1a3d2a;color:#8fd1a3}.sas-real.part{background:#3d3416;color:#e0a84a}.sas-real.no{background:#3d1a16;color:#e8917f}
 .sas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 `;
 
@@ -92,7 +96,7 @@ function Channels({ r }) {
               <tr key={c.id}><td>{c.label}</td><td colSpan={8} style={{ textAlign: "left", color: "#8e9db3" }}>Not priced: {c.reason}</td></tr>
             ) : (
               <tr key={c.id} className={r.winner && r.winner.id === c.id ? "win" : ""}>
-                <td>{c.label}{r.winner && r.winner.id === c.id ? <span className="sas-tag win">WINNER</span> : null}{c.sitsLong && !c.needsCost ? <span className="sas-tag">may sit over 90 days</span> : null}</td>
+                <td>{c.label}{r.winner && r.winner.id === c.id ? <span className="sas-tag win">WINNER</span> : null}{c.id === "ebay" && c.real ? <span className={"sas-real " + (c.real.price === "assumed" && c.real.units === "assumed" ? "no" : c.real.price !== "assumed" && c.real.units !== "assumed" ? "yes" : "part")}>{c.real.price === "assumed" && c.real.units === "assumed" ? "ASSUMED" : c.real.price !== "assumed" && c.real.units !== "assumed" ? "REAL" : "PART REAL"}</span> : null}{c.sitsLong && !c.needsCost ? <span className="sas-tag">may sit over 90 days</span> : null}</td>
                 <td>{$(c.price)}</td>
                 <td>{$(c.perUnit.reduce((a, x) => a + x.amount, 0))}</td>
                 <td className={c.needsCost ? "" : cls(c.profit)}>{c.needsCost ? <span title="Type a buy cost">buy at {$(c.breakEvenCost)} or less</span> : $(c.profit)}</td>
@@ -128,6 +132,7 @@ export default function SasCheck({ initialResult = null }) {
   const [cost, setCost] = useState("");
   const [set, setSet] = useState({ zone: "", packagingCost: "", stockUnits: "", ebayUnits: "", placement: "" });
   const [ov, setOv] = useState({ l: "", w: "", h: "", oz: "", price: "" });
+  const [eb, setEb] = useState({ csv: "", name: "", days: "30", match: "", price: "", units: "" });
   const [res, setRes] = useState(initialResult);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -148,7 +153,8 @@ export default function SasCheck({ initialResult = null }) {
     if (f(ov.l) && f(ov.w) && f(ov.h)) o.dims = { lengthIn: f(ov.l), widthIn: f(ov.w), heightIn: f(ov.h) };
     if (f(ov.oz)) o.weightOz = f(ov.oz);
     if (f(ov.price)) o.price = f(ov.price);
-    return { cost: cost === "" ? null : Number(cost), settings: settingsBody(), ebayMonthlyUnits: set.ebayUnits === "" ? null : Number(set.ebayUnits), overrides: o };
+    const ebay = { csv: eb.csv || "", days: eb.days === "" ? null : Number(eb.days), match: eb.match || "", soldPrice: eb.price === "" ? null : Number(eb.price), monthlyUnits: eb.units !== "" ? Number(eb.units) : set.ebayUnits === "" ? null : Number(set.ebayUnits) };
+    return { cost: cost === "" ? null : Number(cost), settings: settingsBody(), ebay, overrides: o };
   }
 
   async function run(body, label) {
@@ -214,7 +220,6 @@ export default function SasCheck({ initialResult = null }) {
           <label className="pf-f">USPS zone (1-9)<input type="number" min="1" max="9" value={set.zone} onChange={(e) => setSet({ ...set, zone: e.target.value })} placeholder="5" style={{ width: 80 }} /></label>
           <label className="pf-f">Box + tape each ($)<input type="number" step="0.05" value={set.packagingCost} onChange={(e) => setSet({ ...set, packagingCost: e.target.value })} placeholder="0.60" style={{ width: 90 }} /></label>
           <label className="pf-f">Units in one buy<input type="number" min="1" value={set.stockUnits} onChange={(e) => setSet({ ...set, stockUnits: e.target.value })} placeholder="12" style={{ width: 90 }} /></label>
-          <label className="pf-f">eBay sales a month (mine)<input type="number" min="0" value={set.ebayUnits} onChange={(e) => setSet({ ...set, ebayUnits: e.target.value })} placeholder="auto (5% of Amazon)" style={{ width: 150 }} /></label>
           <label className="pf-f">Amazon inbound split
             <select value={set.placement} onChange={(e) => setSet({ ...set, placement: e.target.value })} style={{ width: 170 }}>
               <option value="">Minimal split, mid fee</option><option value="optimized">Amazon-optimized (no fee)</option><option value="minimal-low">Minimal split, low fee</option><option value="minimal-high">Minimal split, high fee</option>
@@ -222,6 +227,19 @@ export default function SasCheck({ initialResult = null }) {
           </label>
           <label className="pf-f">Price if Amazon hid it ($)<input type="number" step="0.01" min="0" value={ov.price} onChange={(e) => setOv({ ...ov, price: e.target.value })} placeholder="from the page" style={{ width: 120 }} /></label>
           {res && res.snapshot ? <button className="pf-btn quiet" disabled={busy} onClick={recalc}>Recalculate</button> : null}
+        </div>
+        <div className="sas-ebay">
+          <b>Real eBay numbers</b>
+          <p className="pf-note">Without these the eBay figures are guesses (90% of the Amazon price, 5% of Amazon&apos;s sales). Use the sold results from eBay Seller Hub &gt; Research &gt; Product research (copy the table, or load a CSV), or your own Orders report, or type the numbers.</p>
+          <div className="pf-row">
+            <label className="pf-btn quiet">Load eBay CSV<input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden onChange={async (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return; try { setEb((x) => ({ ...x, csv: "", name: "" })); const t = await readFile(f, "text"); setEb((x) => ({ ...x, csv: t, name: f.name })); } catch (er) { setErr(er.message); } }} /></label>
+            <label className="pf-f">Days the search covered<input type="number" min="1" value={eb.days} onChange={(e) => setEb({ ...eb, days: e.target.value })} style={{ width: 90 }} /></label>
+            <label className="pf-f">Only titles with (optional)<input value={eb.match} onChange={(e) => setEb({ ...eb, match: e.target.value })} placeholder="water beads" style={{ width: 150 }} /></label>
+            <label className="pf-f">My sold price ($)<input type="number" step="0.01" min="0" value={eb.price} onChange={(e) => setEb({ ...eb, price: e.target.value })} style={{ width: 100 }} placeholder="from data" /></label>
+            <label className="pf-f">eBay sold a month<input type="number" min="0" value={eb.units} onChange={(e) => setEb({ ...eb, units: e.target.value })} style={{ width: 110 }} placeholder="from data" /></label>
+          </div>
+          <textarea className="sas-ta" rows={3} value={eb.csv} onChange={(e) => setEb({ ...eb, csv: e.target.value, name: e.target.value ? "pasted table" : "" })} placeholder="...or paste the sold results table here, heading row first" />
+          {eb.name ? <p className="pf-note">Using: {eb.name} ({eb.csv.length.toLocaleString("en-US")} characters). Press Recalculate.</p> : null}
         </div>
         <p className="sas-det">Postage is USPS Ground Advantage commercial price from zip 02740. Change the zone to match where the buyer is.</p>
       </details>
@@ -271,6 +289,7 @@ export default function SasCheck({ initialResult = null }) {
               <button className="pf-btn quiet" disabled={busy} onClick={recalc}>Recalculate</button>
             </div>
           ) : null}
+          {res.ebay ? <p className="pf-note"><b>eBay data:</b> <span className={"sas-real " + (res.ebay.allReal ? "yes" : res.ebay.anyReal ? "part" : "no")}>{res.ebay.allReal ? "REAL" : res.ebay.anyReal ? "PART REAL" : "ASSUMED"}</span> {res.ebay.summary}{res.ebay.activeListings != null ? ` ${N(res.ebay.activeListings)} active eBay listings.` : ""}</p> : null}
           <Channels r={res} />
           {res.notes && res.notes.length ? <details className="sas-det"><summary>Notes and assumptions</summary>{res.notes.map((n, i) => <p key={i}>{n}</p>)}</details> : null}
           {res.candidates && res.candidates.length > 1 ? (

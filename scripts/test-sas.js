@@ -19,6 +19,7 @@ const { decodeBarcode, identifyPhoto } = require("../lib/research/sas/photo");
 const { recompute } = require("../lib/research/sas/lookup");
 const { handleSas, cleanOverrides } = require("../lib/research/sas/api");
 const { toText } = require("../lib/research/sas/report");
+const eb = require("../lib/research/sas/ebayData");
 
 const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "sas", n), "utf8");
 const DEC5 = new Date(2026, 11, 5);   // holiday peak window
@@ -732,4 +733,98 @@ test("saved real page through the lookup, with the price typed in", async () => 
   assert.strictEqual(blocked.ok, false); assert.strictEqual(blocked.needsPrice, true);
   const again = recompute(blocked.snapshot, { cost: 3, date: DEC5, overrides: { price: 8.99 } });
   assert.strictEqual(again.ok, true, "typing the price recalculates from the snapshot");
+});
+
+// ---------------- eBay real data ----------------
+
+const TERAPEAK = 'Listing,Avg sold price,Avg shipping,Total sold,Item sales,Bids,Date last sold\n"Kids Water Bead Kit, 12 colors",$14.50,$4.00,30,$435.00,0,"Dec 3, 2026"\nWater beads sensory toy 8000 pack,$9.99,$0.00,70,$699.30,0,"Dec 5, 2026"\nTotal,,,100,,,\n';
+
+test("eBay CSV: Product research columns, quoted commas, total row ignored, weighted by units sold, scaled to 30 days", () => {
+  const r = eb.parseSoldTable(TERAPEAK, { days: 90 });
+  assert.strictEqual(r.ok, true); assert.strictEqual(r.units, 100); assert.strictEqual(r.rows, 2);
+  near(r.avgSoldPrice, (14.5 * 30 + 9.99 * 70) / 100, 0.011); assert.strictEqual(r.avgSoldPrice, 11.34);
+  near(r.avgShipping, (4 * 30) / 100, 0.011); assert.strictEqual(r.freeShippingShare, 70);
+  near(r.monthlyUnits, 33.3, 0.05);
+  assert.strictEqual(r.periodBasis, "the days you entered");
+  const noDays = eb.parseSoldTable(TERAPEAK, {});
+  assert.match(noDays.periodBasis, /assumed/); assert.ok(noDays.notes.some((n) => /30 days is assumed/.test(n)));
+  assert.strictEqual(eb.parseSoldTable(TERAPEAK, { days: 30, match: "beads sensory" }).units, 70, "match keeps only titles with every word");
+  assert.strictEqual(eb.parseSoldTable(TERAPEAK, { days: 30, match: "zzz" }).ok, false);
+});
+
+test("eBay copied table (tabs) and the Orders report (one row per sale, dates give the period)", () => {
+  const pasted = "Listing\tAvg sold price\tAvg shipping\tTotal sold\nWater beads\t$12.00\t$3.50\t12\n";
+  const p = eb.parseSoldTable(pasted, { days: 30 });
+  assert.strictEqual(p.ok, true); assert.strictEqual(p.avgSoldPrice, 12); assert.strictEqual(p.monthlyUnits, 12);
+  const orders = "Sales report for Dec 2026\n\nItem Title,Sold For,Sale Date\nWater beads,$12.00,2026-11-05\nWater beads,$11.00,2026-11-20\nWater beads,$13.00,2026-12-04\n";
+  const o = eb.parseSoldTable(orders, {});
+  assert.strictEqual(o.ok, true); assert.strictEqual(o.units, 3); assert.strictEqual(o.avgSoldPrice, 12);
+  assert.strictEqual(o.days, 30); assert.match(o.periodBasis, /sale date/);
+  assert.strictEqual(eb.parseSoldTable("hello", {}).ok, false);
+  assert.strictEqual(eb.parseSoldTable("a,b\n1,2\n", {}).ok, false);
+});
+
+test("eBay Browse: no token means skipped, a token is sent to eBay only, asking prices are labelled asking", async () => {
+  assert.strictEqual((await eb.searchBrowse({ query: "water beads" })).skipped, true);
+  let seen = null;
+  const fake = async (url, init) => { seen = { url, headers: init.headers }; return { ok: true, status: 200, text: async () => JSON.stringify({ total: 412, itemSummaries: [{ price: { value: "9.99" }, shippingOptions: [{ shippingCost: { value: "0.00" } }] }, { price: { value: "14.50" } }, { price: { value: "11.00" }, shippingOptions: [{ shippingCost: { value: "3.00" } }] }] }) }; };
+  const b = await eb.searchBrowse({ query: "water beads", token: "TEST-TOKEN-VALUE", fetchImpl: fake });
+  assert.strictEqual(b.ok, true); assert.strictEqual(b.askMedian, 11); assert.strictEqual(b.count, 412);
+  assert.match(seen.url, /item_summary\/search\?q=water\+beads/); assert.strictEqual(seen.headers.Authorization, "Bearer TEST-TOKEN-VALUE");
+  assert.ok(!JSON.stringify(b).includes("TEST-TOKEN-VALUE"), "the token is never returned");
+  const gt = await eb.searchBrowse({ gtin: "036000291452", token: "t", fetchImpl: fake }); assert.match(seen.url, /gtin=036000291452/); assert.strictEqual(gt.ok, true);
+  const dead = await eb.searchBrowse({ query: "x", token: "t", fetchImpl: async () => ({ ok: false, status: 401, text: async () => "" }) });
+  assert.strictEqual(dead.ok, false); assert.match(dead.reason, /token/);
+  const ebay = eb.resolveEbay({ browse: b });
+  assert.strictEqual(ebay.priceKind, "asking"); assert.strictEqual(ebay.price, 11); assert.match(ebay.priceBasis, /NOT what buyers paid/);
+  assert.strictEqual(ebay.unitsKind, "assumed"); assert.match(ebay.summary, /PART REAL/);
+});
+
+test("eBay real-vs-assumed: assumed by default, real with sold CSV, typed numbers win over the CSV", () => {
+  assert.match(eb.resolveEbay({}).summary, /ASSUMED/);
+  const csv = eb.parseSoldTable(TERAPEAK, { days: 30 });
+  const real = eb.resolveEbay({ csv });
+  assert.strictEqual(real.allReal, true); assert.match(real.summary, /REAL/);
+  assert.strictEqual(real.price, 11.34); assert.strictEqual(real.monthlyUnits, 100);
+  const typed = eb.resolveEbay({ csv, manual: { soldPrice: 10, monthlyUnits: 7 } });
+  assert.strictEqual(typed.price, 10); assert.strictEqual(typed.monthlyUnits, 7); assert.strictEqual(typed.priceKind, "typed");
+  const bad = eb.resolveEbay({ csv: eb.parseSoldTable("nope", {}) });
+  assert.ok(bad.csvError); assert.match(bad.summary, /ASSUMED/);
+});
+
+test("eBay channel uses real sold price and units instead of the 90% and 5% guesses, and says so", () => {
+  const assumed = analyzed();
+  assert.match(assumed.channels[2].priceBasis, /ASSUMPTION/); assert.strictEqual(assumed.channels[2].real.price, "assumed");
+  assert.ok(assumed.alerts.some((a) => a.code === "ebay-assumed"));
+  const ebay = eb.resolveEbay({ csv: eb.parseSoldTable(TERAPEAK, { days: 30 }) });
+  const r = analyzed({ ebay });
+  const c = r.channels[2];
+  assert.strictEqual(c.price, 11.34); assert.match(c.priceBasis, /REAL: average sold price/);
+  assert.strictEqual(c.monthlyUnits, 100); assert.match(c.unitsBasis, /REAL/); assert.deepStrictEqual(c.real, { price: "sold", units: "sold" });
+  assert.ok(c.perUnit.some((x) => x.key === "shipPaid" && x.amount < 0), "shipping the buyer paid counts as money in");
+  near(c.perUnit.find((x) => x.key === "ebayFee").amount, (11.34 + 1.2) * 0.1325 + 0.3, 0.02);
+  assert.strictEqual(r.ebay.allReal, true);
+  assert.ok(!r.alerts.some((a) => a.code === "ebay-assumed"));
+  for (const x of r.channels) { const fe = x.perUnit.reduce((s, y) => s + y.amount, 0); near(x.price - fe - r.cost, x.profit, 0.03); }
+  // real eBay units are not capped by the Amazon share cap
+  const big = eb.resolveEbay({ manual: { monthlyUnits: 400 } });
+  assert.strictEqual(analyzed({ ebay: big }).channels[2].monthlyUnits, 400);
+});
+
+test("lookup + API: eBay CSV in the request, Browse via token in the environment, recompute keeps it and the token never leaks", async () => {
+  const fakeEbay = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ total: 55, itemSummaries: [{ price: { value: "13.00" } }] }) });
+  const first = await lookupProduct("B0C1234567", { ...fast, fetchImpl: fakeAmazon(), cost: 6.5, ebayToken: "SECRET-TOKEN-XYZ", ebayFetchImpl: fakeEbay });
+  assert.strictEqual(first.ok, true); assert.strictEqual(first.ebay.priceKind, "asking"); assert.strictEqual(first.ebay.activeListings, 55);
+  assert.ok(!JSON.stringify(first).includes("SECRET-TOKEN-XYZ"));
+  const deps = { lookupOpts: { ...fast, fetchImpl: fakeAmazon(), ebayToken: null } };
+  const withCsv = await handleSas({ mode: "lookup", query: "B0C1234567", cost: 6.5, ebay: { csv: TERAPEAK, days: 30 } }, deps);
+  assert.strictEqual(withCsv.json.ebay.allReal, true); assert.strictEqual(withCsv.json.channels[2].price, 11.34);
+  const re = await handleSas({ mode: "recompute", snapshot: first.snapshot, cost: 6.5, ebay: { csv: TERAPEAK, days: 60 } }, deps);
+  assert.strictEqual(re.json.channels[2].monthlyUnits, 50); assert.strictEqual(re.json.ebay.priceKind, "sold");
+  const again = await handleSas({ mode: "recompute", snapshot: first.snapshot, cost: 6.5 }, deps);
+  assert.strictEqual(again.json.ebay.priceKind, "asking", "the saved Browse result is reused without a new request");
+  const badCsv = await handleSas({ mode: "recompute", snapshot: first.snapshot, cost: 6.5, ebay: { csv: "garbage" } }, deps);
+  assert.ok(badCsv.json.ebay.csvError);
+  const typedOnly = await handleSas({ mode: "recompute", snapshot: first.snapshot, cost: 6.5, ebay: { soldPrice: 10.5, monthlyUnits: 20 } }, deps);
+  assert.strictEqual(typedOnly.json.channels[2].price, 10.5); assert.strictEqual(typedOnly.json.channels[2].monthlyUnits, 20);
 });
