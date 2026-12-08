@@ -1,0 +1,21 @@
+{
+  "name": "Boss Listers Scout",
+  "short_name": "Scout",
+  "description": "Scan a barcode or snap a photo and see Amazon FBA, Amazon FBM and eBay profit before you buy",
+  "id": "/research",
+  "start_url": "/research?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0c121c",
+  "background_color": "#0c121c",
+  "categories": ["business", "shopping", "productivity"],
+  "icons": [
+    {"src": "/research-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/research-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/research-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Scan a barcode", "short_name": "Scan", "url": "/research?scan=1&source=shortcut", "icons": [{"src": "/research-192.png", "sizes": "192x192", "type": "image/png"}]}
+  ]
+}

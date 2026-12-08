@@ -54,6 +54,16 @@ const CSS = `
 .pf-iss{padding:10px 12px;border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;display:grid;gap:4px}
 .pf-iss h4{margin:0;font-size:13px;font-weight:650}
 @media (max-width:760px){.pf-main,.pf-top{padding-left:16px;padding-right:16px}}
+@media (max-width:640px){
+.pf-top{padding-top:max(14px,env(safe-area-inset-top));gap:6px}
+.pf-top h1{font-size:18px}
+.pf-main{padding-bottom:max(22px,env(safe-area-inset-bottom));gap:12px}
+.pf-form,.pf-check,.pf-card{padding:12px}
+.pf-f input,.pf-f select{width:100%}
+.pf-row{gap:10px}
+.pf-btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+}
+@media (display-mode:standalone){.pf-top{padding-top:max(14px,env(safe-area-inset-top))}}
 `;
 
 const $ = (n) => (Number.isFinite(Number(n)) && n !== null && n !== undefined ? `$${Number(n).toFixed(2)}` : "n/a");
@@ -175,7 +185,11 @@ export default function ResearchPage() {
 
   return (
     <div className="pf-root">
-      <Head><title>Product finder · Boss Listers</title></Head>
+      <Head>
+        <title>Product finder · Boss Listers</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="mobile-web-app-capable" content="yes" />
+      </Head>
       <style>{CSS}</style>
       <div className="pf-top">
         <div><h1>Product finder</h1><p>Top sellers with the evidence, the source, and the eBay profit. Nothing is posted or bought here.</p></div>

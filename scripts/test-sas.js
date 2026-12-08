@@ -828,3 +828,54 @@ test("lookup + API: eBay CSV in the request, Browse via token in the environment
   const typedOnly = await handleSas({ mode: "recompute", snapshot: first.snapshot, cost: 6.5, ebay: { soldPrice: 10.5, monthlyUnits: 20 } }, deps);
   assert.strictEqual(typedOnly.json.channels[2].price, 10.5); assert.strictEqual(typedOnly.json.channels[2].monthlyUnits, 20);
 });
+
+// ---- Phone version (PWA + live camera scan) ----
+test("camera scan: a code is accepted only with a good check digit, read on two frames in a row", () => {
+  const { createStableReader, usableCode, upcEtoA } = require("../lib/research/sas/scanLogic");
+  assert.strictEqual(usableCode("036000291452"), "036000291452");
+  assert.strictEqual(usableCode("036000291453"), null); // one digit off: a mis-read frame
+  assert.strictEqual(usableCode("hello"), null);
+  assert.strictEqual(usableCode("04252614"), "042100005264"); // short UPC-E expands to the full UPC-A
+  const r = createStableReader({ need: 2 });
+  assert.strictEqual(r.feed("036000291452"), null); // first sighting
+  assert.strictEqual(r.feed("036000291453"), null); // a bad-check-digit frame is ignored (neither counted nor accepted)
+  assert.strictEqual(r.feed("036000291452"), "036000291452"); // the same good code again: accepted
+  const r2 = createStableReader({ need: 2 });
+  r2.feed("036000291452");
+  assert.strictEqual(r2.feed("0012345678905"), null); // a different valid code resets the count
+  assert.strictEqual(r2.feed("0012345678905"), "0012345678905");
+});
+
+test("research installs as a phone app: manifest, icons at their stated sizes, per-page manifest link", async () => {
+  const fs = require("fs"), path = require("path");
+  const pub = path.join(__dirname, "..", "public");
+  const m = JSON.parse(fs.readFileSync(path.join(pub, "manifest-research.json"), "utf8"));
+  assert.strictEqual(m.display, "standalone");
+  assert.ok(m.name && m.short_name && m.start_url.startsWith("/research") && m.id === "/research");
+  assert.ok(m.shortcuts.some((x) => /scan=1/.test(x.url)));
+  assert.ok(m.icons.some((i) => i.purpose === "maskable") && m.icons.some((i) => i.sizes === "192x192") && m.icons.some((i) => i.sizes === "512x512"));
+  const sharp = require("sharp");
+  for (const i of m.icons) {
+    const meta = await sharp(path.join(pub, i.src.replace(/^\//, ""))).metadata();
+    assert.strictEqual(`${meta.width}x${meta.height}`, i.sizes, i.src);
+  }
+  const doc = fs.readFileSync(path.join(__dirname, "..", "pages", "_document.js"), "utf8");
+  assert.match(doc, /"\/research"/);
+  assert.match(doc, /manifest-research\.json/);
+  assert.match(doc, /href=\{pwa\.manifest\}/); // one manifest link only, chosen per page (two links = the first one wins)
+  const page = fs.readFileSync(path.join(__dirname, "..", "pages", "research.js"), "utf8");
+  assert.ok(!/rel="manifest"/.test(page));
+});
+
+test("the phone screen has the camera scanner, a Take photo button for the rear camera, and a stacked results layout", () => {
+  const fs = require("fs"), path = require("path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "components", "SasCheck.js"), "utf8");
+  assert.match(src, /Scan barcode/);
+  assert.match(src, /capture="environment"/);
+  assert.match(src, /@media \(max-width:640px\)/);
+  const bs = fs.readFileSync(path.join(__dirname, "..", "components", "BarcodeScanner.js"), "utf8");
+  assert.match(bs, /BarcodeDetector/);
+  assert.match(bs, /@zxing\/library/);
+  assert.match(bs, /facingMode: \{ ideal: "environment" \}/);
+  assert.match(bs, /track\.stop|getTracks\(\)\.forEach/); // the camera is switched off when done
+});

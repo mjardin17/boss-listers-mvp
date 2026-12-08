@@ -114,6 +114,39 @@ node scripts/sas-lookup.js --page saved.html --offers offers.html --cost 5   (pa
 
 It prints the plain-words result and writes `research-output/sas-latest.json` (git-ignored). On `/research` press **Load a PC lookup**, pick that file, then change the cost and press Recalculate: Amazon is not asked again.
 
+### Real eBay numbers (instead of the 90% / 5% guesses)
+
+By default the eBay channel is an **assumption** (sells at 90% of the Amazon price, you get 5% of Amazon's units) and every result says so (an `ASSUMED` tag, a note, and `ebay.summary` in the JSON). Give it real data and the tag flips to `REAL` (or `PART REAL` when only the price or only the sales are real). Order of trust, per number:
+
+1. What you type (sold price, sold a month). Always wins.
+2. Sold data you load: an eBay Seller Hub CSV, a table pasted from Seller Hub > Research > Product research (Terapeak), or your own Orders report. The importer finds the columns by name (avg sold price, avg shipping, total sold / quantity, last sold date, title), skips junk rows, and can filter to titles containing a word (`match`). It needs the number of days the search covered (`days`, default 30) to turn "sold" into "sold a month". eBay has no one-click Terapeak CSV, so copy the table or export what you can and load it.
+3. Active-listing ASKING prices from the eBay Browse API, only when `EBAY_APP_TOKEN` is set in the server environment (never typed into the page, never returned, stored or logged). These are asking prices, not sold prices, so the result calls them that. The sold-items API (Marketplace Insights) is restricted by eBay and is not used.
+4. The 90% / 5% assumption.
+
+Real or typed eBay units are not capped by "my capacity"; assumed Amazon and eBay units are (default 100 a month, `capacity.maxUnitsPerMonth` in settings) so a rank-2 item does not promise 5,000 sales you cannot supply.
+
+Page: "My numbers" > Real eBay numbers (load CSV, paste, days, match, typed price, typed sold a month). PC: `--ebay-csv sold.csv --ebay-days 30 --ebay-match "water beads" --ebay-price 11.50 --ebay-units 20`.
+
+### What real Amazon pages taught the parsers
+
+The parsers were fixed against real product pages (public Internet Archive snapshots, trimmed, `scripts/fixtures/sas/real-*.html`), because Amazon blocks scripted fetches from the server and from home PCs alike (a "Click the button below to continue shopping" page). Nothing here tries to get around that gate. What real pages do:
+
+- The Buy Box price is hidden until a delivery location is set. The check falls back to the "New (N) from $X" line, then the "Frequently bought together" price for this item, and otherwise says **"price not shown"** and asks you to type the price (page field, `--price`, API `overrides.price`). Nothing is invented.
+- Details live in expanding tables with repeated labels; some items give only two package measures; weights can be in kg; the seller can be "Amazon Resale" (counts as Amazon).
+- A battery warning triggers only on a battery row, not on any page that mentions "lithium" in a title.
+
+If you can save a page from your own browser (Ctrl+S, "Webpage, HTML only") it can be fed in with `--page` or the page's "Use a saved Amazon page" button. The offers-panel address and live search-page parsing are still unverified against live Amazon.
+
+### Phone version (installable app, camera scan)
+
+`/research` installs from the browser menu ("Add to Home screen" / "Install") as **Scout**: its own icon, opens straight to the checker, with a "Scan a barcode" home-screen shortcut (`/research?scan=1`). Files: `public/manifest-research.json`, `public/research-*.png` icons (including a maskable one), per-page manifest choice in `pages/_document.js`. The existing offline service worker (`public/sw.js`) is shared; lookups need the network.
+
+- **Scan barcode**: opens the rear camera in the page. It uses the browser's built-in `BarcodeDetector` (Chrome on Android, Safari 17+) and falls back to the free zxing library everywhere else. A code counts only with a valid check digit and the same number read twice in a row. Frames never leave the phone; only the digits are used. If the camera is refused or there is no https, it says so and offers typing the number.
+- **Take photo** opens the phone's camera and sends the picture to the existing photo lookup (barcode first, then the vision step if the server has one). **Choose photo** picks from the gallery.
+- Layout: single column under 640px, 44px tap targets, results shown as one card per sales channel instead of a wide table.
+
+Test it in a phone-sized headless Chrome: `npm run build` then `node scripts/e2e-mobile.js` (needs Google Chrome and ffmpeg; feeds a fake camera video of a barcode; 17 checks). It is not part of `npm test`. It cannot prove a real phone's camera or the install prompt.
+
 ### Limits
 
 - Photo: the barcode read is local and works when the barcode is in focus (tries four rotations and three sizes). Without a barcode it needs a vision model; if the server has none the page says so and you can type the name. Naming a product from a photo is a guess: check the matched Amazon item.
@@ -122,4 +155,4 @@ It prints the plain-words result and writes `research-output/sas-latest.json` (g
 - Brand gating ("approval required") cannot be seen without your Seller Central: the check flags categories that commonly need approval and reuses the VeRO / sell check; open Add a Product in Seller Central to be sure.
 - Nothing here posts, buys or lists anything.
 
-Code: `lib/research/sas/` (parsers, `bsr.js`, `fees.js`, `profit.js`, `alerts.js`, `lookup.js`, `photo.js`), `pages/api/research/sas.js`, `components/SasCheck.js`, `scripts/sas-lookup.js`, tests `scripts/test-sas.js`.
+Code: `lib/research/sas/` (parsers, `ebayData.js`, `scanLogic.js`, `bsr.js`, `fees.js`, `profit.js`, `alerts.js`, `lookup.js`, `photo.js`), `pages/api/research/sas.js`, `components/SasCheck.js`, `components/BarcodeScanner.js`, `scripts/sas-lookup.js`, tests `scripts/test-sas.js`, phone check `scripts/e2e-mobile.js`.

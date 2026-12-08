@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { authedFetch } from "../lib/clientAuth";
+// The camera scanner (and the zxing fallback it loads) is only downloaded when the Scan button is pressed.
+const BarcodeScanner = dynamic(() => import("./BarcodeScanner"), { ssr: false });
 
 // Amazon sourcing check (SellerAmp-style) for the Product finder page. Reads public Amazon pages through /api/research/sas.
 // Every sales, share and eBay number is an ESTIMATE and says so. Nothing is posted, bought or listed from here.
@@ -34,6 +37,30 @@ const CSS = `
 .sas-ta{width:100%;background:#0c121c;color:#f1e9d6;border:1px solid #33425a;border-radius:8px;padding:8px;font:12px/1.4 ui-monospace,monospace}
 .sas-real{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700}
 .sas-real.yes{background:#1a3d2a;color:#8fd1a3}.sas-real.part{background:#3d3416;color:#e0a84a}.sas-real.no{background:#3d1a16;color:#e8917f}
+@media (max-width:640px){
+.sas-card{padding:12px;border-radius:10px}
+.sas-card .pf-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sas-card .pf-row>*{min-width:0!important}
+.sas-card .pf-row>.pf-f:first-child{grid-column:1/-1;flex:none!important}
+.sas-card .pf-f input,.sas-card .pf-f select{width:100%!important;min-height:44px;font-size:16px}
+.sas-card .pf-btn{min-height:44px;display:flex!important;align-items:center;justify-content:center;padding:0 12px;font-size:14px}
+.sas-card .pf-btn.primary{grid-column:1/-1}
+.sas-ebay .pf-row>.pf-btn{grid-column:1/-1}
+.sas-ta{font-size:16px}
+.sas-cand{flex-direction:column;align-items:stretch}
+.sas-det summary{padding:6px 0}
+.sas-wrap{overflow:visible}
+.sas-tbl,.sas-tbl tbody{display:block}
+.sas-tbl thead{display:none}
+.sas-tbl tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding:10px;margin-bottom:8px;border:1px solid #1f2a3b;border-radius:10px;background:#0c121c}
+.sas-tbl tr.win{background:#13281d;border-color:#3d7a52}
+.sas-tbl td{display:block;border:0;padding:3px 0;text-align:left;white-space:normal}
+.sas-tbl td:first-child{grid-column:1/-1;font-weight:650;font-size:14px}
+.sas-tbl td[data-label]:not(:first-child)::before{content:attr(data-label);display:block;font-size:11px;color:#8e9db3;font-weight:600}
+.sas-tbl td[colspan]{grid-column:1/-1}
+.pf-kpi div{flex:1 1 40%;min-width:0}
+.sas-amz{font-size:16px}
+}
 .sas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 `;
 
@@ -96,15 +123,15 @@ function Channels({ r }) {
               <tr key={c.id}><td>{c.label}</td><td colSpan={8} style={{ textAlign: "left", color: "#8e9db3" }}>Not priced: {c.reason}</td></tr>
             ) : (
               <tr key={c.id} className={r.winner && r.winner.id === c.id ? "win" : ""}>
-                <td>{c.label}{r.winner && r.winner.id === c.id ? <span className="sas-tag win">WINNER</span> : null}{c.id === "ebay" && c.real ? <span className={"sas-real " + (c.real.price === "assumed" && c.real.units === "assumed" ? "no" : c.real.price !== "assumed" && c.real.units !== "assumed" ? "yes" : "part")}>{c.real.price === "assumed" && c.real.units === "assumed" ? "ASSUMED" : c.real.price !== "assumed" && c.real.units !== "assumed" ? "REAL" : "PART REAL"}</span> : null}{c.sitsLong && !c.needsCost ? <span className="sas-tag">may sit over 90 days</span> : null}</td>
-                <td>{$(c.price)}</td>
-                <td>{$(c.perUnit.reduce((a, x) => a + x.amount, 0))}</td>
-                <td className={c.needsCost ? "" : cls(c.profit)}>{c.needsCost ? <span title="Type a buy cost">buy at {$(c.breakEvenCost)} or less</span> : $(c.profit)}</td>
-                <td>{c.monthlyUnits == null ? "n/a" : N(c.monthlyUnits)}</td>
-                <td className={c.needsCost ? "" : cls(c.monthlyProfit)}>{c.needsCost ? "needs cost" : $(c.monthlyProfit)}</td>
-                <td className={c.needsCost ? "" : cls(c.roiPercent)}>{c.needsCost ? "-" : `${c.roiPercent}%`}</td>
-                <td>{c.needsCost ? "-" : $(c.cashTied)}</td>
-                <td>{c.daysToSell == null ? "n/a" : `${N(c.daysToSell)}${c.turnsPerYear ? ` (${c.turnsPerYear}x/yr)` : ""}`}</td>
+                <td data-label="Way to sell">{c.label}{r.winner && r.winner.id === c.id ? <span className="sas-tag win">WINNER</span> : null}{c.id === "ebay" && c.real ? <span className={"sas-real " + (c.real.price === "assumed" && c.real.units === "assumed" ? "no" : c.real.price !== "assumed" && c.real.units !== "assumed" ? "yes" : "part")}>{c.real.price === "assumed" && c.real.units === "assumed" ? "ASSUMED" : c.real.price !== "assumed" && c.real.units !== "assumed" ? "REAL" : "PART REAL"}</span> : null}{c.sitsLong && !c.needsCost ? <span className="sas-tag">may sit over 90 days</span> : null}</td>
+                <td data-label="Sell price">{$(c.price)}</td>
+                <td data-label="Fees + your costs">{$(c.perUnit.reduce((a, x) => a + x.amount, 0))}</td>
+                <td data-label="Profit per sale" className={c.needsCost ? "" : cls(c.profit)}>{c.needsCost ? <span title="Type a buy cost">buy at {$(c.breakEvenCost)} or less</span> : $(c.profit)}</td>
+                <td data-label="Sales a month (est.)">{c.monthlyUnits == null ? "n/a" : N(c.monthlyUnits)}</td>
+                <td data-label="Profit a month" className={c.needsCost ? "" : cls(c.monthlyProfit)}>{c.needsCost ? "needs cost" : $(c.monthlyProfit)}</td>
+                <td data-label="ROI" className={c.needsCost ? "" : cls(c.roiPercent)}>{c.needsCost ? "-" : `${c.roiPercent}%`}</td>
+                <td data-label="Cash tied up">{c.needsCost ? "-" : $(c.cashTied)}</td>
+                <td data-label="Days to sell out">{c.daysToSell == null ? "n/a" : `${N(c.daysToSell)}${c.turnsPerYear ? ` (${c.turnsPerYear}x/yr)` : ""}`}</td>
               </tr>
             ))}
           </tbody>
@@ -133,6 +160,7 @@ export default function SasCheck({ initialResult = null }) {
   const [set, setSet] = useState({ zone: "", packagingCost: "", stockUnits: "", ebayUnits: "", placement: "" });
   const [ov, setOv] = useState({ l: "", w: "", h: "", oz: "", price: "" });
   const [eb, setEb] = useState({ csv: "", name: "", days: "30", match: "", price: "", units: "" });
+  const [scanning, setScanning] = useState(false);
   const [res, setRes] = useState(initialResult);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -171,6 +199,14 @@ export default function SasCheck({ initialResult = null }) {
 
   const look = (pick) => { if (!query.trim()) return; run({ mode: "lookup", query, pick, ...common() }, "Reading Amazon, one page at a time (about 10 seconds)..."); };
   const recalc = () => (res && res.snapshot ? run({ mode: "recompute", snapshot: res.snapshot, ...common() }) : null);
+
+  // A barcode read by the camera (or typed in the scanner): look it up straight away.
+  function onScanned(code) {
+    setScanning(false); setQuery(code);
+    run({ mode: "lookup", query: code, ...common() }, `Scanned ${code}. Reading Amazon, one page at a time (about 10 seconds)...`);
+  }
+  // The home-screen shortcut "Scan barcode" opens /research?scan=1.
+  useEffect(() => { if (typeof window !== "undefined" && /[?&]scan=1\b/.test(window.location.search)) setScanning(true); }, []);
 
   async function onPhoto(file) {
     if (!file) return;
@@ -212,8 +248,11 @@ export default function SasCheck({ initialResult = null }) {
           <input type="number" step="0.01" min="0" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="8.00" style={{ width: 100 }} />
         </label>
         <button className="pf-btn primary" disabled={busy || !query.trim()} onClick={() => look()}>{busy ? "Working..." : "Check"}</button>
-        <label className="pf-btn quiet">Photo<input type="file" accept="image/*" hidden onChange={(e) => { onPhoto(e.target.files && e.target.files[0]); e.target.value = ""; }} /></label>
+        <button className="pf-btn quiet sas-scan" disabled={busy} onClick={() => setScanning(true)}>Scan barcode</button>
+        <label className="pf-btn quiet">Take photo<input type="file" accept="image/*" capture="environment" hidden onChange={(e) => { onPhoto(e.target.files && e.target.files[0]); e.target.value = ""; }} /></label>
+        <label className="pf-btn quiet">Choose photo<input type="file" accept="image/*" hidden onChange={(e) => { onPhoto(e.target.files && e.target.files[0]); e.target.value = ""; }} /></label>
       </div>
+      {scanning ? <BarcodeScanner onCode={onScanned} onClose={() => setScanning(false)} /> : null}
       <details className="sas-det">
         <summary>My numbers (postage zone, packaging, stock, my own eBay sales)</summary>
         <div className="pf-row" style={{ marginTop: 8 }}>
