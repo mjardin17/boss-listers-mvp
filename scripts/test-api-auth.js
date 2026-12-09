@@ -28,6 +28,7 @@ const PUBLIC_ALLOWLIST = new Set([
   "oauth/[platform]/callback.js",
   "public/app-icon.js", // the public 1024px app icon for developer portals, no data
   "market/search.js", // HomeCount lookups: constant-time check of the shared x-sync-key (HOMECOUNT_SYNC_KEY)
+  "dropship/cron.js", // pg_cron has no user session: constant-time check of x-dropship-cron-secret (DROPSHIP_CRON_SECRET), same pattern as market/search.js
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token
