@@ -54,12 +54,34 @@ def upgrade_ebay_url(url):
     return url
 
 
+def trim_border(im, tol=18, pad=0.04):
+    """Cut away plain white/flat margins (studio sheets, letterboxing) so the product fills the frame."""
+    arr = np.asarray(im).astype(np.int16)
+    corner = arr[0, 0]
+    diff = np.abs(arr - corner).max(axis=2) > tol
+    ys, xs = np.where(diff)
+    if not len(xs):
+        return im
+    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    if (x1 - x0) * (y1 - y0) > 0.85 * im.width * im.height:
+        return im  # nothing worth trimming
+    px, py = int((x1 - x0) * pad), int((y1 - y0) * pad)
+    return im.crop((max(0, x0 - px), max(0, y0 - py), min(im.width, x1 + px), min(im.height, y1 + py)))
+
+
 def load_image(url=None, path=None):
     if path:
-        return Image.open(path).convert("RGB")
+        return trim_border(Image.open(path).convert("RGB"))
     req = urllib.request.Request(upgrade_ebay_url(url), headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return Image.open(io.BytesIO(r.read())).convert("RGB")
+        return trim_border(Image.open(io.BytesIO(r.read())).convert("RGB"))
+
+
+def close_up(im, frac=0.62):
+    """Centre crop for the detail beat, so every beat is not the same shot."""
+    w, h = int(im.width * frac), int(im.height * frac)
+    l, t = (im.width - w) // 2, (im.height - h) // 2
+    return im.crop((l, t, l + w, t + h))
 
 
 _ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -125,7 +147,9 @@ def backdrop(im, w, h):
     bg = im.resize((int(im.width * scale) + 1, int(im.height * scale) + 1)).filter(ImageFilter.GaussianBlur(45))
     left, top = (bg.width - w) // 2, (bg.height - h) // 2
     bg = bg.crop((left, top, left + w, top + h))
-    return Image.blend(bg, Image.new("RGB", (w, h), (8, 12, 24)), 0.62)
+    bg = Image.blend(bg, Image.new("RGB", (w, h), (8, 12, 24)), 0.72)
+    vignette = Image.radial_gradient("L").resize((w, h))
+    return Image.composite(Image.new("RGB", (w, h), (4, 6, 14)), bg, vignette.point(lambda v: int(v * 0.8)))
 
 
 def place_product(canvas, im, top, max_w, max_h):
@@ -152,20 +176,20 @@ def build_beats(im, product, platform, script=None):
     cond = (product.get("condition") or "").replace("_", " ").title()
     cond = None if cond.lower() in ("", "unknown") else cond
     s = h / 1920.0
-    pic_h = int(h * 0.52)
+    pic_h = int(h * 0.58)
     beats = []
 
     c = backdrop(im, w, h)
     top = int(150 * s)
     if sc:
         top = draw_text(c, sc[0]["headline"], top, int(70 * s), GOLD) + int(20 * s)
-    y = draw_text(c, title, top, int(78 * s))
+    y = draw_text(c, title, top, int(92 * s))
     place_product(c, im, int(max(y + 40 * s, 520 * s)), int(w * 0.9), pic_h)
     beats.append((c, sc[0]["voice"] if sc else f"{title}."))
 
     c = backdrop(im, w, h)
     y = draw_text(c, "Condition: " + cond if cond else (sc[1]["headline"] if sc else "Product details"), int(170 * s), int(70 * s), GOLD)
-    end = place_product(c, im, int(max(y + 50 * s, 440 * s)), int(w * 0.9), pic_h)
+    end = place_product(c, close_up(im), int(max(y + 50 * s, 440 * s)), int(w * 0.9), pic_h)
     draw_text(c, sc[1]["headline"] if sc and cond else "See listing for details", end + int(70 * s), int(54 * s))
     beats.append((c, sc[1]["voice"] if sc else ("Condition: " + cond + ". " if cond else "") + "See listing for details."))
 
@@ -176,10 +200,32 @@ def build_beats(im, product, platform, script=None):
 
     c = backdrop(im, w, h)
     end = place_product(c, im, int(300 * s), int(w * 0.85), int(h * 0.42))
-    y = draw_text(c, sc[3]["headline"] if sc else "Explore the listing", end + int(90 * s), int(96 * s))
-    draw_text(c, cta, y + int(20 * s), int(58 * s), GOLD)
+    y = draw_text(c, sc[3]["headline"] if sc else (f"Just {price_txt}" if price_txt else "Just listed"), end + int(90 * s), int(96 * s), GOLD)
+    draw_text(c, cta, y + int(20 * s), int(64 * s))
     beats.append((c, sc[3]["voice"] if sc else "Explore the listing for details."))
     return beats
+
+
+XFADE = 0.35
+
+
+def xfade(segs, out):
+    """Join beats with short crossfades. Every beat is held XFADE longer and beat i starts fading in at
+    i * BEAT_SECONDS, so the total stays len(segs) * BEAT_SECONDS and the voice slots stay in sync."""
+    if len(segs) == 1:
+        shutil.copy(segs[0], out)
+        return
+    inputs, chain = [], []
+    for i, seg in enumerate(segs):
+        inputs += ["-i", seg]
+        chain.append(f"[{i}:v]tpad=stop_mode=clone:stop_duration={XFADE}[p{i}]")
+    prev = "[p0]"
+    for i in range(1, len(segs)):
+        chain.append(f"{prev}[p{i}]xfade=transition=fade:duration={XFADE}:offset={i * BEAT_SECONDS:.3f}[v{i}]")
+        prev = f"[v{i}]"
+    subprocess.run([FFMPEG, "-loglevel", "error", "-y", *inputs, "-filter_complex", ";".join(chain), "-map", prev,
+                    "-t", f"{len(segs) * BEAT_SECONDS:.3f}", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", out],
+                   check=True)
 
 
 def make_voice(lines, pipeline_fn):
@@ -218,8 +264,7 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
         with open(os.path.join(work, "list.txt"), "w") as f:
             f.writelines(f"file '{s}'\n".replace("\\", "/") for s in segs)
         silent = os.path.join(work, "silent.mp4")
-        subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i",
-                        os.path.join(work, "list.txt"), "-c", "copy", silent], check=True)
+        xfade(segs, silent)
         os.makedirs(out_dir, exist_ok=True)
         name = tag or re.sub(r"[^a-z0-9]+", "-", product["title"].lower())[:40].strip("-")
         out = os.path.join(out_dir, f"{name}_{platform}{'_host' if style == 'host' else ''}.mp4")
@@ -240,7 +285,9 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
             filters.append(f"[{music_index}:a]volume=0.18[music]")
             audio_labels.append("[music]")
         if audio_labels:
-            filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=1[aout]")
+            total = BEAT_SECONDS * len(segs)
+            filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=1,"
+                           f"afade=t=in:d=0.3,afade=t=out:st={max(0.0, total - 0.8):.2f}:d=0.8[aout]")
             subprocess.run([FFMPEG, "-loglevel", "error", "-y", *audio_inputs, "-filter_complex", ";".join(filters),
                             "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", out], check=True)
         else:

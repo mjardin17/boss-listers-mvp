@@ -4,6 +4,7 @@ import {
   Audio,
   Img,
   interpolate,
+  staticFile,
   useCurrentFrame
 } from "remotion";
 
@@ -124,14 +125,14 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
 
   const logoY = interpolate(
     frame,
-    [0, 45, 75, 315, 345, 360],
+    [0, 12, 32, 315, 345, 360],
     [logoYCenter, logoYCenter, logoYTop, logoYTop, logoYCenter, logoYCenter],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   const logoScale = interpolate(
     frame,
-    [0, 45, 75, 315, 345, 360],
+    [0, 12, 32, 315, 345, 360],
     [1.0, 1.0, 0.58, 0.58, 1.0, 1.0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -147,7 +148,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // The final beat is deliberately logo-only, as requested.
   const brandNameOpacity = interpolate(
     frame,
-    [0, 15, 45, 65, 315, 330, 360],
+    [0, 6, 14, 26, 315, 330, 360],
     [0, 1, 1, 0, 0, 0, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -155,14 +156,14 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // 3. Gold Pill with our own follow CTA
   const goldPillOpacity = interpolate(
     frame,
-    [75, 90, 310, 330],
+    [30, 42, 310, 330],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   const goldPillTranslateY = interpolate(
     frame,
-    [75, 90],
+    [30, 42],
     [-20, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -170,7 +171,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // 4. Card Photo in Thin Gold Frame
   const cardOpacity = interpolate(
     frame,
-    [90, 115, 315, 335],
+    [24, 40, 315, 335],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -178,25 +179,29 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
   // Slow zoom-in Ken Burns effect while holding
   const cardZoom = interpolate(
     frame,
-    [90, 115, 315],
-    [0.96, 1.0, 1.06],
+    [24, 44, 315],
+    [0.82, 1.0, 1.08],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   // 5. Full poster typography (card name, set, number, price, bottom line)
   const posterTextOpacity = interpolate(
     frame,
-    [110, 130, 315, 335],
+    [44, 60, 315, 335],
     [0, 1, 1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
   const posterTextY = interpolate(
     frame,
-    [110, 130],
+    [44, 60],
     [25, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
+
+  // A light sweep crosses the card twice and the card sways slightly, so the hold never looks frozen.
+  const sweepX = interpolate(frame % 120, [0, 40], [-140, 140], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const cardTilt = Math.sin(frame / 28) * 1.6;
 
   const formattedPrice =
     typeof data.customerPrice === "number" &&
@@ -223,9 +228,10 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
       }}
     >
       {/* Background audio if provided */}
-      {data.musicUrl ? (
-        <Audio src={data.musicUrl} volume={0.3} />
-      ) : null}
+      <Audio
+        src={data.musicUrl || staticFile("music/commercial_bed_15s.wav")}
+        volume={(f) => interpolate(f, [0, 10, 330, 360], [0, 0.35, 0.35, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })}
+      />
 
       {/* LOGO & TOP HEADER CONTAINER */}
       <AbsoluteFill
@@ -338,7 +344,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
               "linear-gradient(135deg, #fff2a3 0%, #d4af37 40%, #996515 80%, #d4af37 100%)",
             boxShadow:
               "0 25px 65px rgba(0,0,0,0.95), 0 0 35px rgba(212, 175, 55, 0.28)",
-            transform: `scale(${cardZoom})`,
+            transform: `scale(${cardZoom}) rotate(${cardTilt}deg)`,
             transformOrigin: "center center",
             display: "flex",
             justifyContent: "center",
@@ -353,6 +359,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
               borderRadius: 14,
               overflow: "hidden",
               backgroundColor: "#0d1322",
+              position: "relative",
               display: "flex",
               justifyContent: "center",
               alignItems: "center"
@@ -368,6 +375,14 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
                 }}
               />
             ) : null}
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                background: `linear-gradient(110deg, transparent ${40 + sweepX / 4}%, rgba(255,255,255,0.28) ${50 + sweepX / 4}%, transparent ${60 + sweepX / 4}%)`,
+                mixBlendMode: "screen"
+              }}
+            />
           </div>
         </div>
       </AbsoluteFill>
@@ -458,7 +473,7 @@ export const CardShowcaseComposition: React.FC<{ card?: Partial<CardShowcaseProp
                 color: "#e2e8f0"
               }}
             >
-              CUSTOMER-ENTERED
+              PRICE
             </span>
             <span
               style={{
