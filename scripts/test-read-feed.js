@@ -26,3 +26,19 @@ test("stock items keep only safe fields and https photos", () => {
   assert.equal(item.image, null);
   assert.ok(!("cost" in item) && !("tenant_id" in item));
 });
+
+const { checkEditKey, editRequest } = require("../lib/readOnlyFeed");
+
+test("edit key is separate from the read key", () => {
+  const env = { READ_FEED_KEY: "r".repeat(40), EDIT_FEED_KEY: "e".repeat(40) };
+  assert.equal(checkEditKey({ "x-edit-key": env.READ_FEED_KEY }, env).status, 401);
+  assert.equal(checkEditKey({ "x-edit-key": env.EDIT_FEED_KEY }, env).ok, true);
+});
+
+test("edit requests allow only a title or a photo", () => {
+  assert.deepEqual(editRequest({ action: "title", sku: "S1", title: "Jeans" }).request, { action: "update", sku: "S1", fields: { title: "Jeans" } });
+  assert.equal(editRequest({ action: "photo", sku: "S1", photo: "data:x" }).request.action, "photo");
+  assert.equal(editRequest({ action: "update", sku: "S1", fields: { price: 1, quantity: 9 } }).ok, false);
+  assert.equal(editRequest({ action: "archive", sku: "S1" }).ok, false);
+  assert.equal(editRequest({ action: "title", sku: "S1" }).ok, false);
+});
