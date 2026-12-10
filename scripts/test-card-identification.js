@@ -139,3 +139,17 @@ test("Gemini is preferred when both keys are set", async () => {
   });
   assert.match(url, /generativelanguage\.googleapis\.com/);
 });
+
+test("card reader falls back to a backup model when the first one fails", async () => {
+
+  const seen = [];
+  const fetchImpl = async (url) => {
+    seen.push(url);
+    if (seen.length === 1) return { ok: false, status: 404, text: async () => "model retired" };
+    const body = { frontOcrText: "Kyogre 036/159", candidates: [{ player: "Kyogre", set: "Crown Zenith", cardNumber: "036/159", year: "2023", cardGame: "Pokémon" }] };
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(body) }] } }] }) };
+  };
+  const r = await identifyCard({ frontBytes: Buffer.from([1, 2]), frontMime: "image/jpeg", apiKey: "k", fetchImpl });
+  assert.equal(seen.length, 2);
+  assert.notEqual(r.status, "unknown");
+});

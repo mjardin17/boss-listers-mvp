@@ -54,7 +54,7 @@ export default function CardTeam({ initial, autoRun = false }) {
                 <td>{t.found ? money(t.median) : "not enough data"}</td>
                 <td>{t.found ? `${money(t.low)} to ${money(t.high)}` : "—"}</td>
                 <td>{t.listings || 0}</td>
-                <td><a className="pf-link" href={t.source} target="_blank" rel="noopener noreferrer">listings</a> · <a className="pf-link" href={t.soldCheck} target="_blank" rel="noopener noreferrer">sold</a></td>
+                <td><a className="pf-link" href={t.source} target="_blank" rel="noopener noreferrer">listings</a> · <a className="pf-link" href={t.soldCheck} target="_blank" rel="noopener noreferrer">sold</a>{t.priceCharting ? <> · <a className="pf-link" href={t.priceCharting} target="_blank" rel="noopener noreferrer">PriceCharting</a></> : null}</td>
               </tr>
             ))}</tbody>
           </table>
