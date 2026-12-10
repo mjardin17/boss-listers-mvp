@@ -413,7 +413,6 @@ export default function CardScan() {
                     ref={ref}
                     type="file"
                     accept="image/*"
-                    capture="environment"
                     style={{ display: "none" }}
                     onChange={(e) => { handlePhoto(side, e.target.files?.[0]); e.target.value = ""; }}
                   />

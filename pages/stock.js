@@ -208,7 +208,7 @@ function CapturePanel({ busy, onSaved }) {
       <div className="st-shoot">
         <label className="cam" aria-disabled={locked}>
           Take photo
-          <input type="file" accept="image/*" capture="environment" hidden disabled={locked} onChange={addPics} />
+          <input type="file" accept="image/*" hidden disabled={locked} onChange={addPics} />
         </label>
         <label className="lib" aria-disabled={locked}>
           Choose photos
@@ -297,7 +297,7 @@ function Row({ item, busy, onAct, onEdit, onPhoto }) {
       <div className="st-acts">
         {inHouse && (
           <>
-            <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { onPhoto(item, e.target.files?.[0], false); e.target.value = ""; }} />
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { onPhoto(item, e.target.files?.[0], false); e.target.value = ""; }} />
             <input ref={mainRef} type="file" accept="image/*" hidden onChange={(e) => { onPhoto(item, e.target.files?.[0], true); e.target.value = ""; }} />
             {photoCount < MAX_PHOTOS && <button className="st-btn quiet" disabled={busy} onClick={() => fileRef.current?.click()}>{photoCount ? "Add photo" : "Take photo"}</button>}
             {photoCount > 0 && <button className="st-btn quiet" disabled={busy} onClick={() => mainRef.current?.click()}>Change main photo</button>}

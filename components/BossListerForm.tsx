@@ -141,7 +141,6 @@ export function BossListerForm() {
             <input
               type="file"
               accept="image/*"
-              capture="environment"
               onChange={handlePhotoChange}
               className="mt-2 block min-h-12 w-full cursor-pointer rounded-[8px] border border-dashed border-zinc-700 bg-zinc-950 px-3 py-3 text-sm text-zinc-300 file:mr-3 file:rounded-[8px] file:border-0 file:bg-zinc-800 file:px-3 file:py-2 file:text-sm file:font-bold file:text-white"
             />
