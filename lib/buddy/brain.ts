@@ -10,7 +10,7 @@ import { lessonsForPrompt, type Lesson } from "./lessons";
 
 export type ChatTurn = { role: "user" | "buddy"; text: string };
 export type BuddyContext = { page?: string; lessons: Lesson[]; allowPaid: boolean };
-export type BuddyAnswer = { reply: string; actions: ProposedAction[]; provider?: AiProviderId; model?: string };
+export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; provider?: AiProviderId; model?: string };
 
 const MAX_STEPS = 4;
 const PAID_HELD: AiProviderId[] = ["openai", "anthropic"];
@@ -35,6 +35,7 @@ export function providerHold(allowPaid: boolean): ProviderOptions["hold"] {
 
 export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: BuddyDeps, options: ProviderOptions = {}): Promise<BuddyAnswer> {
   const actions: ProposedAction[] = [];
+  let navigate: string | undefined;
   const convo = history.slice(-12).map((t) => `${t.role === "user" ? "Josh" : "Buddy"}: ${t.text}`).join("\n");
   let scratch = "";
   let last: { provider?: AiProviderId; model?: string } = {};
@@ -45,15 +46,16 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
     );
     last = { provider: result.provider, model: result.model };
     let parsed: any;
-    try { parsed = extractJson(result.text); } catch { return { reply: String(result.text).slice(0, 600), actions, ...last }; }
+    try { parsed = extractJson(result.text); } catch { return { reply: String(result.text).slice(0, 600), actions, navigate, ...last }; }
     if (parsed && typeof parsed.tool === "string") {
       const outcome = await runTool(parsed.tool, parsed.args, deps);
       if (outcome.action) actions.push(outcome.action);
+      if (outcome.navigate) navigate = outcome.navigate;
       scratch += `${parsed.tool}(${JSON.stringify(parsed.args || {}).slice(0, 200)}) -> ${JSON.stringify(outcome.result).slice(0, 1500)}\n`;
       continue;
     }
     const reply = typeof parsed?.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : "I'm not sure. Can you say that another way?";
-    return { reply, actions, ...last };
+    return { reply, actions, navigate, ...last };
   }
-  return { reply: actions.length ? "I lined it up. Check the card below." : "I got stuck on that one. Try asking it simpler.", actions, ...last };
+  return { reply: actions.length ? "I lined it up. Check the card below." : "I got stuck on that one. Try asking it simpler.", actions, navigate, ...last };
 }

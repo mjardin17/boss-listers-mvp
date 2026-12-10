@@ -18,7 +18,15 @@ export type ProposedAction =
   | { type: "set_price"; sku: string; title: string; from: number; to: number; summary: string }
   | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string };
 
-export type ToolOutcome = { result: unknown; action?: ProposedAction };
+export type ToolOutcome = { result: unknown; action?: ProposedAction; navigate?: string };
+
+// Pages the buddy may open for Josh. Only these paths, never a free-typed URL.
+export const PAGES: Record<string, string> = {
+  storefronts: "/storefronts", stores: "/storefronts", home: "/home", stock: "/stock", inventory: "/inventory",
+  orders: "/orders", channels: "/channels", accounts: "/connected-accounts", cards: "/cards", "card-vault": "/card-vault",
+  "card-scan": "/card-scan", post: "/post", social: "/social", inbox: "/inbox", research: "/research",
+  dropship: "/dropship", history: "/history", capture: "/capture",
+};
 
 export const POST_PLATFORMS = ["ebay", "etsy", "tiktok-shop", "whatnot", "depop", "bonanza", "amazon", "facebook", "instagram"] as const;
 const ALIASES: Record<string, string> = { tiktok: "tiktok-shop", "tiktok shop": "tiktok-shop", fb: "facebook", "facebook marketplace": "facebook", ig: "instagram" };
@@ -27,6 +35,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - sales_recent {"days":7} : orders and money in the last N days.
+- open_page {"page":"storefronts"} : take Josh to a page in the app. Pages: ${[...new Set(Object.keys(PAGES))].join(", ")}.
 - propose_price {"sku":"...","price":12.5} : prepare a price change for Josh to confirm.
 - propose_post {"sku":"...","platforms":["ebay","depop"]} : prepare a live listing for Josh to confirm. Platforms: ${POST_PLATFORMS.join(", ")}.
 To answer Josh, reply with JSON {"reply":"plain short words"}.`;
@@ -86,6 +95,12 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     if (!p) return { result: { error: "No item with that sku. Search first." } };
     return { result: { ok: true, note: "Confirm card shown to Josh." },
       action: { type: "post_listing", sku: p.sku, title: p.title || p.sku, platforms, summary: `List "${p.title || p.sku}" live on ${platforms.join(", ")}` } };
+  }
+  if (name === "open_page") {
+    const key = String(a.page || "").trim().toLowerCase().replace(/^\//, "").replace(/\s+/g, "-");
+    const path = PAGES[key] || PAGES[key.replace(/s$/, "")] || PAGES[`${key}s`];
+    if (!path) return { result: { error: `I can open: ${Object.keys(PAGES).join(", ")}` } };
+    return { result: { ok: true, opened: path }, navigate: path };
   }
   return { result: { error: `Unknown tool ${String(name).slice(0, 40)}` } };
 }

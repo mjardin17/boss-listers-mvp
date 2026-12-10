@@ -78,3 +78,16 @@ test("lounge paid switch fails closed", async () => {
   assert.equal(await lessons.loungeAllowsPaid(async () => { throw new Error("off"); }), false);
   assert.equal(await lessons.loungeAllowsPaid(async () => ({ ok: true, json: async () => ({ allow_paid: true }) })), true);
 });
+
+test("the buddy can open the storefronts page, and only known pages", async () => {
+  const ok = await tools.runTool("open_page", { page: "Storefronts" }, deps);
+  assert.equal(ok.navigate, "/storefronts");
+  assert.equal((await tools.runTool("open_page", { page: "/store" }, deps)).navigate, "/storefronts");
+  const bad = await tools.runTool("open_page", { page: "https://evil.example" }, deps);
+  assert.equal(bad.navigate, undefined);
+  const replies = [JSON.stringify({ tool: "open_page", args: { page: "storefronts" } }), JSON.stringify({ reply: "Here are your storefronts." })];
+  const fetchImpl = async () => ({ ok: true, status: 200, text: async () => "", json: async () => ({ candidates: [{ content: { parts: [{ text: replies.shift() }] } }] }) });
+  const out = await brain.buddyTurn([{ role: "user", text: "pull up my storefronts" }], { page: "/home", lessons: [], allowPaid: false },
+    deps, { env: { GEMINI_API_KEY: "test" }, fetchImpl });
+  assert.equal(out.navigate, "/storefronts");
+});
