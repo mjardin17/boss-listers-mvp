@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import CardTeam from "../components/CardTeam";
 import Link from "next/link";
 import { requireSession, authedFetch, clearSession } from "../lib/clientAuth";
 import { toInventoryCardDetails } from "../lib/cardFields";
@@ -491,6 +492,12 @@ export default function CardScan() {
           {finalFields && result.identification.status !== "unknown" && (
             <div style={{ marginTop: "1rem" }}>
               <CardFieldsSummary fields={finalFields} />
+            </div>
+          )}
+
+          {finalFields && result.identification.status !== "unknown" && (
+            <div style={{ marginTop: "1rem" }}>
+              <CardTeam autoRun initial={{ player: finalFields.player || "", set: finalFields.set || "", cardNumber: finalFields.cardNumber || "", year: finalFields.year ? String(finalFields.year) : "", parallel: finalFields.parallel || "" }} />
             </div>
           )}
 
