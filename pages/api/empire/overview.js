@@ -35,6 +35,15 @@ export default async function handler(req, res) {
     settle(listStock(tenantId), "Stock"),
     settle(readOrders(tenantId), "Orders"),
   ]);
+  // eBay offers carry only a SKU: add the title and photo from the stock list so a screen can show them.
+  if (Array.isArray(products) && storefronts && storefronts.ebay && Array.isArray(storefronts.ebay.active)) {
+    const bySku = new Map(products.map((p) => [p.sku, p]));
+    const named = (o) => {
+      const p = bySku.get(o.sku);
+      return { ...o, title: o.title || (p && p.title) || o.sku, image: o.image || (p ? stockItem(p, "").image : null) };
+    };
+    storefronts.ebay = { ...storefronts.ebay, active: storefronts.ebay.active.map(named), drafts: (storefronts.ebay.drafts || []).map(named) };
+  }
   const stock = Array.isArray(products)
     ? { stages: STAGES, summary: summarize(products, { digitalSkus: DIGITAL_SKUS }), items: products.map((p) => stockItem(p, stockStage(p))) }
     : products;
