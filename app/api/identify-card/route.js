@@ -2,6 +2,7 @@ import { withSession } from "../../../lib/requireSessionApp.js";
 import { identifyCard } from "../../../lib/cardIdentification.js";
 import { getCardValuation } from "../../../lib/cardPricing.js";
 import { enforceCardScanRateLimit } from "../../../lib/cardScanRateLimit.js";
+import { runCardTeam } from "../../../lib/research/cardTeam.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -139,6 +140,24 @@ async function handler(request, _context, session) {
         ...valuation,
         explanation: "Identification is likely but not confirmed. Review the card details before requesting a price.",
       };
+    }
+
+    // Second source: when PriceCharting gave nothing, use matching eBay listings so the seller always sees a number.
+    if (valuation.status === "insufficient" && (identification.status === "confirmed" || identification.status === "likely")) {
+      try {
+        const f = identification.fields || {};
+        const team = await runCardTeam({ player: f.player || "", set: f.set || "", cardNumber: f.cardNumber || "", year: f.year || "", parallel: f.parallel || "" });
+        const raw = team.ok ? team.tiers.find((t) => t.found) : null;
+        if (raw) {
+          valuation = {
+            status: "estimated", low: raw.low, market: raw.median, high: raw.high, confidenceScore: Math.min(80, 40 + raw.listings * 5),
+            provider: `eBay asking prices (${raw.label}, ${raw.listings} listings)`, matchedProduct: null,
+            fetchedAt: new Date().toISOString(), explanation: "Current asking prices, not sold prices. See the Raw / PSA 10 / 9 / 8 check below.",
+          };
+        }
+      } catch (e) {
+        console.error("[identify-card] eBay backup price failed:", e.message);
+      }
     }
 
     return json({
