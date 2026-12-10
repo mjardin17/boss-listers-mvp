@@ -95,3 +95,16 @@ test("photos are only sent to providers that can see, and paid ones stay held", 
     /No AI is available/,
   );
 });
+
+test("a trading card in the pile gets Raw and PSA 10 / 9 / 8 prices", async () => {
+  const item = store.addItem("t9", photos);
+  const ai = async (request) => (request.images
+    ? { provider: "gemini", model: "m", text: JSON.stringify({ title: "Kyogre 036/159 Holo", category: "trading card", condition: "used", confidence: 0.9, flaws: [], card: { name: "Kyogre", set: "Crown Zenith", number: "036/159", year: "2023" } }) }
+    : { provider: "gemini", model: "m", text: JSON.stringify({ title: "Kyogre 036/159 Holo", description: "Kyogre card." }) });
+  let asked = null;
+  const cardGrades = async (card) => { asked = card; return [{ label: "Raw (ungraded)", median: 1.8, listings: 30, sold: "s" }, { label: "PSA 10", median: 130, listings: 4, sold: "s" }]; };
+  const [done] = await pipeline.runQueue("t9", [item.id], deps({ ai, cardGrades }), 10);
+  assert.equal(asked.number, "036/159");
+  assert.equal(done.price.grades.length, 2);
+  assert.match(done.log.find((l) => l.boss === "Price boss").text, /PSA 10 \$130/);
+});

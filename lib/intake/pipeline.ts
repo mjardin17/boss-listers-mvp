@@ -6,7 +6,7 @@
 
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
-import { getItem, updateItem, withLog, type IntakeItem, type IntakeStage } from "./store";
+import { getItem, updateItem, withLog, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
 
 export type IntakeDeps = {
   /** Fetches a photo and returns it ready for a vision model. */
@@ -15,6 +15,10 @@ export type IntakeDeps = {
   priceLookup: (title: string) => Promise<{ median: number; low: number; high: number; count: number } | null>;
   /** Saves an inactive draft product and returns its sku. */
   saveDraft: (tenantId: string, item: IntakeItem) => Promise<string>;
+  /** Raw / PSA 10 / 9 / 8 asking prices for a trading card, or null. */
+  cardGrades?: (card: { name: string; set: string; number: string; year: string }) => Promise<IntakeGrade[] | null>;
+  /** The dedicated card reader (more exact on set and number than the general buddy), or null if unsure. */
+  readCard?: (image: { mediaType: string; base64: string }) => Promise<{ name: string; set: string; number: string; year: string } | null>;
   ai?: (request: AiRequest, options?: ProviderOptions) => Promise<AiResult>;
   lessons?: Lesson[];
   /** Free models only unless Josh turned paid buddies on in Buddy Lounge. */
@@ -39,6 +43,12 @@ function flawsOf(p: any): string {
   return list(p?.flaws, 8).join("; ");
 }
 
+function cardOf(c: any): { name: string; set: string; number: string; year: string } | null {
+  if (!c || typeof c !== "object") return null;
+  const card = { name: text(c.name, 60), set: text(c.set, 60), number: text(c.number, 20), year: text(c.year, 8) };
+  return card.name && (card.set || card.number) ? card : null;
+}
+
 async function identify(item: IntakeItem, deps: IntakeDeps) {
   const ai = deps.ai || generateText;
   const images = await Promise.all(item.photos.slice(0, MAX_PHOTOS_SEEN).map((u) => deps.fetchPhoto(u)));
@@ -46,7 +56,7 @@ async function identify(item: IntakeItem, deps: IntakeDeps) {
     {
       system: "You identify one physical item for a reseller from its photos. Never guess a brand you cannot see. Answer with one JSON object.",
       prompt: `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nGo through the photos one at a time, in order, and note any flaw in each before you decide (the back and edges matter as much as the front). Flaws to look for: cracked, bent or torn boxes or windows, dents, scuffs, missing pieces, stains, yellowing. List each one you can actually see in "flaws" (empty list only if you see none). Packaging damage still counts, so a sealed item with a cracked box is not "like new" without saying so.
-Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell"} where confidence is 0 to 1.`,
+Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell","card":null} where confidence is 0 to 1. If the item is a trading card (Pokémon, sports, Magic...), set "card" to {"name":"Pokémon or player name","set":"set name","number":"like 036/159","year":"2023"} using only what is printed on it.`,
       images, temperature: 0.2, maxTokens: 500,
     },
     { hold: hold(Boolean(deps.allowPaid)) },
@@ -55,8 +65,12 @@ Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for
   const title = text(p?.title, 120);
   if (!title) throw new Error("The buddy could not tell what the item is.");
   const confidence = Math.min(Math.max(Number(p?.confidence) || 0, 0), 1);
+  let card = cardOf(p?.card);
+  if (card && deps.readCard) {
+    try { card = (await deps.readCard(images[0])) || card; } catch { /* keep the general buddy's read */ }
+  }
   return {
-    draft: { ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence },
+    draft: { ...item.draft, card, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence },
     note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
     provider: result.provider,
   };
@@ -84,6 +98,17 @@ Every flaw listed MUST be stated plainly in the description. Buyers must not be 
 }
 
 async function checkPrice(item: IntakeItem, deps: IntakeDeps) {
+  let grades: IntakeGrade[] | null = null;
+  if (item.draft.card && deps.cardGrades) {
+    try { grades = await deps.cardGrades(item.draft.card); } catch { grades = null; }
+  }
+  const base = await basePrice(item, deps);
+  if (!grades) return base;
+  const line = grades.map((g) => `${g.label} ${g.median != null ? `$${g.median}` : "none"}`).join(", ");
+  return { price: { ...base.price, grades }, note: `${base.note} Graded asking prices: ${line}.` };
+}
+
+async function basePrice(item: IntakeItem, deps: IntakeDeps) {
   const found = await deps.priceLookup(item.draft.title || "");
   if (!found) {
     return { price: { suggested: null, basis: "none" as const, note: "No real listed prices found. You set the price." }, note: "No real price data, so no price guessed." };

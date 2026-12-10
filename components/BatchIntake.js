@@ -137,6 +137,21 @@ export default function BatchIntake() {
                   </div>
                 </div>
                 {item.price && <p style={{ margin: "8px 0 0", fontSize: 13 }}>{item.price.suggested ? `Suggested $${item.price.suggested}` : "No price found"} <span style={{ color: MUTED }}>{item.price.note}</span></p>}
+                {item.price?.grades?.length > 0 && (
+                  <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 6 }}>
+                    {item.price.grades.map((g) => (
+                      <div key={g.label} style={{ background: "rgba(0,0,0,0.25)", borderRadius: 8, padding: "6px 8px", fontSize: 13 }}>
+                        <div style={{ color: MUTED, fontSize: 11 }}>{g.label}</div>
+                        <strong>{g.median != null ? `$${g.median}` : "No listings"}</strong>
+                        {g.median != null && <span style={{ color: g.listings < 3 ? RED : MUTED, fontSize: 11 }}> · {g.listings} listed{g.listings < 3 ? ", shaky: check sold" : ""}</span>}
+                        <div style={{ fontSize: 11 }}>
+                          <a href={g.sold} target="_blank" rel="noopener noreferrer" style={{ color: AMBER }}>eBay sold</a>
+                          {g.priceCharting && <> · <a href={g.priceCharting} target="_blank" rel="noopener noreferrer" style={{ color: AMBER }}>PriceCharting</a></>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {item.error && <p style={{ margin: "8px 0 0", fontSize: 12, color: RED }}>{item.error}</p>}
                 {last && <p style={{ margin: "8px 0 0", fontSize: 12, color: MUTED }}>{last.boss}: {last.text}</p>}
                 <div style={{ display: "flex", gap: 8, marginTop: 10 }}>

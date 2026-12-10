@@ -23,9 +23,12 @@ export type IntakeDraft = {
   features?: string[];
   tags?: string[];
   confidence?: number;
+  /** Set only when the item is a trading card: what the grade prices search for. */
+  card?: { name: string; set: string; number: string; year: string } | null;
 };
 
-export type IntakePrice = { suggested: number | null; basis: "real-data" | "none"; note: string };
+export type IntakeGrade = { label: string; median: number | null; listings: number; sold: string; priceCharting?: string };
+export type IntakePrice = { suggested: number | null; basis: "real-data" | "none"; note: string; grades?: IntakeGrade[] };
 
 export type IntakeItem = {
   id: string;
