@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { authedFetch, getSession } from "../lib/clientAuth";
+import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 
 const GROUND = "#0e1522";
 const PANEL = "#151e2d";
@@ -22,7 +23,7 @@ const STORE_KEY = "boss_buddy_chat";
 const LOUNGE_URL = "http://127.0.0.1:3300";
 const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy"];
 
-const hello = { role: "buddy", text: "Hi Josh. Ask me about your stock or sales, or tell me what to list or reprice. I will ask you before anything goes live." };
+const hello = { role: "buddy", text: "Hi Josh. Send me a photo of a card or item and I'll fill in the details and prices. Or ask about your stock or sales. I ask you before anything goes live." };
 
 export default function BuddyBubble() {
   const router = useRouter();
@@ -34,6 +35,8 @@ export default function BuddyBubble() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("buddy");
   const endRef = useRef(null);
+  const fileRef = useRef(null);
+  const photos = useRef({}); // photo id -> { base64, mime } (kept in memory, too big for sessionStorage)
 
   useEffect(() => {
     setSignedIn(Boolean(getSession()?.accessToken));
@@ -76,6 +79,73 @@ export default function BuddyBubble() {
       add({ role: "buddy", text: "I could not reach the app. Try again.", tone: "error" });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendPhoto(picked) {
+    if (!picked || busy) return;
+    setBusy(true);
+    add({ role: "user", text: "📷 Photo" });
+    try {
+      const file = await shrinkPhoto(picked);
+      const base64 = await fileToBase64(file);
+      const mime = file.type || "image/jpeg";
+      const res = await authedFetch("/api/buddy/photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageBase64: base64, mediaType: mime }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) { add({ role: "buddy", text: json.error || "I couldn't read that photo.", tone: "error" }); return; }
+      const id = `p-${Date.now()}`;
+      photos.current[id] = { base64, mime };
+      add({ role: "buddy", text: json.reply });
+      setCards((list) => [...list, { id, type: "photo", kind: json.kind, title: json.title, fields: json.fields, draft: json.draft, state: "ask" }]);
+    } catch {
+      add({ role: "buddy", text: "I couldn't send that photo. Try again.", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const setCard = (id, patch) => setCards((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+
+  async function photoToVault(card) {
+    const photo = photos.current[card.id];
+    if (!photo) { setCard(card.id, { state: "failed", result: "The photo is gone after a reload. Send it again." }); return; }
+    setCard(card.id, { state: "working" });
+    try {
+      const res = await authedFetch("/api/card-vault", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: { ...card.fields, identificationStatus: "confirmed" }, confirmed: true, location: "Unassigned", onHand: 1,
+          frontImageBase64: photo.base64, frontImageMediaType: photo.mime, frontImageFilename: "card-front.jpg" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.error || "Could not save to the vault.");
+      setCard(card.id, { state: "done", result: "Saved to your vault." });
+    } catch (e) {
+      setCard(card.id, { state: "failed", result: e.message });
+    }
+  }
+
+  async function photoToBossListers(card) {
+    const photo = photos.current[card.id];
+    if (!photo) { setCard(card.id, { state: "failed", result: "The photo is gone after a reload. Send it again." }); return; }
+    setCard(card.id, { state: "working" });
+    try {
+      const res = await authedFetch("/api/inventory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...card.draft, imageBase64: photo.base64, imageMediaType: photo.mime, imageFilename: "photo.jpg" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.error || "Could not save it to your stock.");
+      const sku = json.product?.sku || card.draft.sku;
+      setCard(card.id, { state: "done", result: "Saved to your stock. Opening the listing screen: pick sites and price there." });
+      router.push(`/channels/create-listing?sku=${encodeURIComponent(sku)}`);
+    } catch (e) {
+      setCard(card.id, { state: "failed", result: e.message });
     }
   }
 
@@ -128,9 +198,15 @@ export default function BuddyBubble() {
             ))}
             {cards.filter((c) => c.state !== "cancelled").map((card) => (
               <div key={card.id} style={{ background: GROUND, borderRadius: 14, padding: 14 }}>
-                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
-                <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.summary}</div>
-                {card.state === "ask" && (
+                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
+                <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>
+                {card.type === "photo" && card.state === "ask" && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+                    {card.kind === "card" && <button type="button" onClick={() => photoToVault(card)} style={button(RAISED, INK)}>Put in my vault</button>}
+                    <button type="button" onClick={() => photoToBossListers(card)} style={button(AMBER, GROUND)}>Post to BossListers</button>
+                  </div>
+                )}
+                {card.type !== "photo" && card.state === "ask" && (
                   <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                     <button type="button" onClick={() => confirm(card)} style={button(AMBER, GROUND)}>Confirm</button>
                     <button type="button" onClick={() => cancel(card)} style={button(RAISED, INK)}>Cancel</button>
@@ -145,6 +221,8 @@ export default function BuddyBubble() {
             <div ref={endRef} />
           </div>
           <form onSubmit={send} style={{ display: "flex", gap: 8, padding: 12, background: RAISED }}>
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { sendPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+            <button type="button" aria-label="Send a photo" disabled={busy} onClick={() => fileRef.current?.click()} style={{ ...button(GROUND, INK), padding: "9px 12px" }}>📷</button>
             <input
               value={draft}
               onChange={(e) => setDraft(e.target.value)}

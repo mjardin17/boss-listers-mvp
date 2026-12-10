@@ -4,6 +4,7 @@ import Link from "next/link";
 import { requireSession, authedFetch, clearSession } from "../lib/clientAuth";
 import { toInventoryCardDetails } from "../lib/cardFields";
 import BackgroundRemovalTool from "../components/BackgroundRemovalTool";
+import { shrinkPhoto } from "../lib/shrinkPhoto";
 
 const STATUS_LABEL = {
   confirmed: "Confirmed",
@@ -88,27 +89,6 @@ function ValuationPanel({ valuation }) {
   );
 }
 
-
-// Gallery photos from a phone are often 5-12 MB; the server takes up to 4 MB. Shrink to a sharp
-// 2000px JPEG in the browser (plenty for reading a card). Falls back to the original if it can't decode.
-async function shrinkPhoto(file, maxSide = 2000) {
-  if (!file || (file.size <= 2.5 * 1024 * 1024 && /jpe?g|png|webp/i.test(file.type))) return file;
-  try {
-    const url = URL.createObjectURL(file);
-    const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url; });
-    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(img.naturalWidth * scale);
-    canvas.height = Math.round(img.naturalHeight * scale);
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    URL.revokeObjectURL(url);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
-    if (!blob) return file;
-    return new File([blob], (file.name || "card").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
-  } catch {
-    return file;
-  }
-}
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
