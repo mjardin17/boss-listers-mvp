@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The phone opens the dev server through Tailscale; without this Next blocks its
+  // scripts there and the page shows but nothing can be tapped.
+  allowedDevOrigins: ["jardins.tailecd816.ts.net", "*.ts.net"],
   // Lets a check build write elsewhere so the running app keeps its .next folder.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // Empire OS module contract: the hub calls /empire/*, served by pages/api/empire/*.
