@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Head from "next/head";
 import { authedFetch, requireSession } from "../lib/clientAuth";
+import MarketTeam from "../components/MarketTeam";
 
 // Product finder screen. Reads Amazon Best Sellers, Google Trends and AliExpress (free public pages), then works out eBay profit.
 // "Make listing" saves an unlisted stock DRAFT. Nothing is posted, bought or listed from this page.
@@ -214,6 +215,8 @@ export default function ResearchPage() {
           </div>
           {check ? <Verdict check={check} /> : null}
         </div>
+
+        <MarketTeam />
 
         {error ? <p className="pf-err">{error}</p> : null}
         {note ? <p className="pf-note">{note}</p> : null}
