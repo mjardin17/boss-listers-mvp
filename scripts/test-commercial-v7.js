@@ -2,8 +2,8 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const v7 = require("../lib/commercialV7");
 
-test("local script writer supports all ten truthful styles and judge scores them", () => {
-  assert.equal(v7.STYLES.length, 10);
+test("local script writer supports all eleven truthful styles (incl. late-night host) and judge scores them", () => {
+  assert.equal(v7.STYLES.length, 11);
   for (const style of v7.STYLES) {
     const draft = v7.fallbackScript({ title: "Test fixture item", price: "", description: "Fixture-only description" }, style);
     const judged = v7.judgeScript(draft);

@@ -80,6 +80,8 @@ export type AiRequest = {
   prompt: string;
   temperature?: number;
   maxTokens?: number;
+  /** Photos for the model to look at. Only vision-capable providers (Gemini, a local vision model) take part. */
+  images?: { mediaType: string; base64: string }[];
 };
 
 export type AiResult = {
@@ -168,7 +170,13 @@ async function callGemini(request: AiRequest, options: ProviderOptions): Promise
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: buildPrompt(request) }] }],
+      contents: [{
+        role: "user",
+        parts: [
+          ...(request.images || []).map((img) => ({ inlineData: { mimeType: img.mediaType, data: img.base64 } })),
+          { text: buildPrompt(request) },
+        ],
+      }],
       generationConfig: {
         temperature: request.temperature ?? 0.4,
         maxOutputTokens: request.maxTokens ?? 1024,
@@ -212,7 +220,7 @@ async function callLocal(request: AiRequest, options: ProviderOptions): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
-      messages: [{ role: "user", content: buildPrompt(request) }],
+      messages: [{ role: "user", content: buildPrompt(request), ...(request.images?.length ? { images: request.images.map((img) => img.base64) } : {}) }],
       stream: false,
       format: "json",
       options: { temperature: request.temperature ?? 0.4 },
@@ -353,6 +361,9 @@ async function callFree(provider: FreeProviderId, request: AiRequest, options: P
 }
 
 function callProvider(provider: AiProviderId, request: AiRequest, options: ProviderOptions): Promise<AiResult> {
+  if (request.images?.length && provider !== "gemini" && provider !== "local") {
+    return Promise.reject(new Error(`${PROVIDER_LABELS[provider]} cannot look at photos.`));
+  }
   if (provider === "gemini") return callGemini(request, options);
   if (isFreeProvider(provider)) return callFree(provider, request, options);
   if (provider === "local") return callLocal(request, options);

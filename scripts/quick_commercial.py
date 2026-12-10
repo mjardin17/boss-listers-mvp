@@ -11,6 +11,7 @@ Usage:
   python scripts/quick_commercial.py --title "..." --price 19.99 --image-url https://i.ebayimg.com/.../s-l140.jpg \
       --condition "New" --out-dir out/commercials [--platform tiktok|instagram|facebook]
 """
+import json
 import argparse
 import io
 import os
@@ -32,6 +33,7 @@ FONT = os.environ.get("COMMERCIAL_FONT") or (os.path.join(os.environ.get("WINDIR
 GOLD = (255, 215, 90)
 BEAT_SECONDS = 3.75
 FPS = 24
+DEFAULT_MUSIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav")
 SIZES = {"tiktok": (1080, 1920, "Explore listing"),
          "instagram": (1080, 1920, "Explore listing"),
          "shorts": (1080, 1920, "Explore listing"),
@@ -140,8 +142,10 @@ def place_product(canvas, im, top, max_w, max_h):
     return y + pic.height
 
 
-def build_beats(im, product, platform):
+def build_beats(im, product, platform, script=None):
+    """script: optional list of 4 {headline, voice} beats written for this site."""
     w, h, cta = SIZES[platform]
+    sc = script if isinstance(script, list) and len(script) == 4 else None
     title = short_title(product["title"])
     price = product.get("price")
     price_txt = f"${float(price):,.2f}" if price not in (None, "") else None
@@ -152,26 +156,29 @@ def build_beats(im, product, platform):
     beats = []
 
     c = backdrop(im, w, h)
-    y = draw_text(c, title, int(150 * s), int(78 * s))
+    top = int(150 * s)
+    if sc:
+        top = draw_text(c, sc[0]["headline"], top, int(70 * s), GOLD) + int(20 * s)
+    y = draw_text(c, title, top, int(78 * s))
     place_product(c, im, int(max(y + 40 * s, 520 * s)), int(w * 0.9), pic_h)
-    beats.append((c, f"{title}."))
+    beats.append((c, sc[0]["voice"] if sc else f"{title}."))
 
     c = backdrop(im, w, h)
-    y = draw_text(c, "Condition: " + cond if cond else "Product details", int(170 * s), int(70 * s), GOLD)
+    y = draw_text(c, "Condition: " + cond if cond else (sc[1]["headline"] if sc else "Product details"), int(170 * s), int(70 * s), GOLD)
     end = place_product(c, im, int(max(y + 50 * s, 440 * s)), int(w * 0.9), pic_h)
-    draw_text(c, "See listing for details", end + int(70 * s), int(54 * s))
-    beats.append((c, ("Condition: " + cond + ". " if cond else "") + "See listing for details."))
+    draw_text(c, sc[1]["headline"] if sc and cond else "See listing for details", end + int(70 * s), int(54 * s))
+    beats.append((c, sc[1]["voice"] if sc else ("Condition: " + cond + ". " if cond else "") + "See listing for details."))
 
     c = backdrop(im, w, h)
     y = draw_text(c, price_txt or "Price not set", int(150 * s), int(120 * s), GOLD)
     place_product(c, im, int(max(y + 40 * s, 460 * s)), int(w * 0.9), pic_h)
-    beats.append((c, f"Seller-set price: {spoken_price(price)}." if price_txt else "Price not set."))
+    beats.append((c, f"Seller-set price: {spoken_price(price)}." if price_txt else "Price not set."))  # price voice is never AI-written
 
     c = backdrop(im, w, h)
     end = place_product(c, im, int(300 * s), int(w * 0.85), int(h * 0.42))
-    y = draw_text(c, "Explore the listing", end + int(90 * s), int(96 * s))
+    y = draw_text(c, sc[3]["headline"] if sc else "Explore the listing", end + int(90 * s), int(96 * s))
     draw_text(c, cta, y + int(20 * s), int(58 * s), GOLD)
-    beats.append((c, "Explore the listing for details."))
+    beats.append((c, sc[3]["voice"] if sc else "Explore the listing for details."))
     return beats
 
 
@@ -186,10 +193,17 @@ def make_voice(lines, pipeline_fn):
     return np.concatenate(parts), sr
 
 
-def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_path=None):
+def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_path=None, script=None, style=None):
     w, h, _ = SIZES[platform]
     im = load_image(product.get("image_url"), product.get("image_path"))
-    beats = build_beats(im, product, platform)
+    if style == "host":
+        from scripts.vice_city_live import host_beats
+        price = product.get("price")
+        price_txt = f"${float(price):,.2f}" if price not in (None, "") else None
+        beats = host_beats(im, {**product, "title": short_title(product["title"])}, w, h, script, price_txt)
+        music_path = music_path if music_path != DEFAULT_MUSIC else None  # the show is voice only, like the clip
+    else:
+        beats = build_beats(im, product, platform, script)
     work = tempfile.mkdtemp(prefix="qc_")
     try:
         segs = []
@@ -208,7 +222,7 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
                         os.path.join(work, "list.txt"), "-c", "copy", silent], check=True)
         os.makedirs(out_dir, exist_ok=True)
         name = tag or re.sub(r"[^a-z0-9]+", "-", product["title"].lower())[:40].strip("-")
-        out = os.path.join(out_dir, f"{name}_{platform}.mp4")
+        out = os.path.join(out_dir, f"{name}_{platform}{'_host' if style == 'host' else ''}.mp4")
         audio_inputs = ["-i", silent]
         filters = []
         audio_labels = []
@@ -219,7 +233,7 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
             audio_inputs += ["-i", wav]
             filters.append("[1:a]volume=1.0[voice]")
             audio_labels.append("[voice]")
-        chosen_music = music_path or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav")
+        chosen_music = music_path if style == "host" else (music_path or DEFAULT_MUSIC)
         if chosen_music and os.path.isfile(chosen_music):
             audio_inputs += ["-stream_loop", "-1", "-i", chosen_music]
             music_index = 2 if speech is not None else 1
@@ -236,6 +250,15 @@ def render(product, out_dir, platform="tiktok", speech=None, tag=None, music_pat
         shutil.rmtree(work, ignore_errors=True)
 
 
+def load_script(path):
+    if not path:
+        return None
+    with open(path, encoding="utf-8") as f:
+        beats = json.load(f).get("beats")
+    ok = isinstance(beats, list) and len(beats) == 4 and all(b.get("headline") and b.get("voice") for b in beats)
+    return beats if ok else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--title", required=True)
@@ -245,8 +268,10 @@ def main():
     ap.add_argument("--image-path")
     ap.add_argument("--platform", default="tiktok", choices=list(SIZES))
     ap.add_argument("--out-dir", default="out/commercials")
-    ap.add_argument("--music-path", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "music", "commercial_bed_15s.wav"))
+    ap.add_argument("--music-path", default=DEFAULT_MUSIC)
+    ap.add_argument("--style", choices=["quick", "host"], default="quick", help="host = Vice City Live late-night host segment")
     ap.add_argument("--no-voice", action="store_true")
+    ap.add_argument("--script-json", help="path to a JSON file with 4 {headline, voice} beats for this site")
     ap.add_argument("--beat-seconds", type=float, help="seconds per beat (4 beats); sets total length per site")
     a = ap.parse_args()
     if a.beat_seconds:
@@ -256,8 +281,12 @@ def main():
     if not a.no_voice:
         from scripts.voice_music_factory import generate_speech_array
         speech = generate_speech_array
+        if a.style == "host":
+            from scripts.vice_city_live import HOST_VOICE
+            speech = lambda text: generate_speech_array(text, voice=HOST_VOICE)  # noqa: E731
     print(render({"title": a.title, "price": a.price, "condition": a.condition,
-                  "image_url": a.image_url, "image_path": a.image_path}, a.out_dir, a.platform, speech, music_path=a.music_path))
+                  "image_url": a.image_url, "image_path": a.image_path}, a.out_dir, a.platform, speech, music_path=a.music_path,
+                 script=load_script(a.script_json), style=a.style))
 
 
 if __name__ == "__main__":

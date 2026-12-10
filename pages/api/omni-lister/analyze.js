@@ -48,6 +48,9 @@ Return ONLY a JSON object with these fields (use null for missing):
   "quantity_available": "number or null"
 }
 
+Rules:
+- Only write what you can actually read or see in the photo. Never guess numbers (race numbers, model numbers, years); if a number is unclear, leave it out.
+- If a barcode is visible, copy the digits printed under it into "upc" exactly; otherwise use null.
 IMPORTANT: Return ONLY valid JSON, no other text.`;
 
 function buildMessageContent(type, query, imageBase64, imageMediaType) {
