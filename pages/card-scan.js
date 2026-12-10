@@ -333,11 +333,19 @@ export default function CardScan() {
         throw new Error(data.error || "Failed to save card");
       }
       setSavedProduct(data.product || payload);
+      return data.product || payload;
     } catch (err) {
       setSaveError(err.message || "Failed to save card");
+      return null;
     } finally {
       setSaving(false);
     }
+  }
+
+  // "Post to BossListers": save the card to stock, then open the listing screen for it.
+  async function handlePostToBossListers() {
+    const product = await handleSaveToInventory();
+    if (product?.sku) window.location.href = `/channels/create-listing?sku=${encodeURIComponent(product.sku)}`;
   }
 
   return (
@@ -448,6 +456,20 @@ export default function CardScan() {
               Identification confidence: {result.identification.confidenceScore}%
             </span>
           </div>
+
+          {canSave && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem", marginBottom: "1rem" }}>
+              <button type="button" className="btn-secondary" disabled={vaultSaving || Boolean(vaultSavedCard)} onClick={handleSaveToCardVault}>
+                {vaultSavedCard ? "In your vault ✓" : vaultSaving ? "Saving…" : "Put in my vault"}
+              </button>
+              <button type="button" className="btn-primary" disabled={saving} onClick={handlePostToBossListers}>
+                {saving ? "Saving…" : "Post to BossListers"}
+              </button>
+              {(vaultError || saveError) && (
+                <p role="alert" style={{ gridColumn: "1 / -1", margin: 0, color: "var(--danger, #f87171)", fontSize: "0.8rem" }}>{vaultError || saveError}</p>
+              )}
+            </div>
+          )}
 
           {result.identification.status === "unknown" && (
             <div style={{ padding: "1rem", background: "var(--surface, #181b24)", borderRadius: "var(--radius, 10px)" }}>
