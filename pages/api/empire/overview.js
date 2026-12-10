@@ -1,0 +1,43 @@
+// GET /api/empire/overview: one read-only snapshot of every selling site, stock and recent orders,
+// for an outside screen (Shelfline). Needs X-Read-Key (READ_FEED_KEY). Reads only; changes nothing.
+const { createClient } = require("@supabase/supabase-js");
+const { readAllStorefronts, loadEnvLocal } = require("../../../lib/storefrontsAll");
+const { checkReadKey, stockItem, orderRow } = require("../../../lib/readOnlyFeed");
+const { listStock } = require("../../../lib/supabaseInventory");
+const { STAGES, stockStage, summarize } = require("../../../lib/stockList");
+const { digitalSkus: DIGITAL_SKUS = [] } = require("../../../config/inventory-sync.json");
+
+const ORDER_LIMIT = 25;
+
+async function readOrders(tenantId) {
+  const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const { data, error } = await supabase.from("orders").select("*, order_items(*)")
+    .eq("tenant_id", tenantId).order("created_at", { ascending: false }).range(0, ORDER_LIMIT - 1);
+  if (error) throw new Error(error.message);
+  return (data || []).map(orderRow);
+}
+
+const settle = (p, label) => p.catch((err) => { console.error(`[empire/overview] ${label}:`, err.message); return { error: `${label} could not be read right now` }; });
+
+export default async function handler(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+  loadEnvLocal();
+  const check = checkReadKey(req.headers || {});
+  if (!check.ok) return res.status(check.status).json({ ok: false, error: check.error });
+  const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
+  if (!tenantId) return res.status(503).json({ ok: false, error: "Owner tenant is not set in Boss Listers" });
+
+  const [storefronts, products, orders] = await Promise.all([
+    settle(readAllStorefronts(), "Storefronts"),
+    settle(listStock(tenantId), "Stock"),
+    settle(readOrders(tenantId), "Orders"),
+  ]);
+  const stock = Array.isArray(products)
+    ? { stages: STAGES, summary: summarize(products, { digitalSkus: DIGITAL_SKUS }), items: products.map((p) => stockItem(p, stockStage(p))) }
+    : products;
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders });
+}

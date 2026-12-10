@@ -44,7 +44,7 @@ const TOKEN_FORWARDING_ALLOWLIST = new Set([
   "social/disconnect.js",
 ]);
 
-const AUTH_MARKERS = /requireSession|requireOwnerSession|resolveSession|requireEmpireKey/;
+const AUTH_MARKERS = /requireSession|requireOwnerSession|resolveSession|requireEmpireKey|checkReadKey/;
 
 function listFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
