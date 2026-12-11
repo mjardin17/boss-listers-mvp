@@ -213,6 +213,40 @@ export default function CreateListingPage() {
   const [buying, setBuying] = useState({ multiPick: false, bundles: [], lotSwitch: true });
   const [drafts, setDrafts] = useState([]);
   const [activeDraft, setActiveDraft] = useState(""); // parent SKU currently open
+
+  // Opens a saved variation draft into the form (used by the "Reopen a draft" menu and by
+  // ?variation=<parent sku> links, e.g. from the Buddy).
+  async function openVariationDraft(parentSku) {
+    if (!parentSku) return;
+    setDraftState("");
+    try {
+      const res = await authedFetch(`/api/listings/variation-drafts?parent_sku=${encodeURIComponent(parentSku)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "Could not open that draft");
+      const d = data.draft;
+      setActiveDraft(d.parent.sku);
+      setListingKind("variation");
+      setFormData((prev) => ({
+        ...prev,
+        title: d.parent.title || "",
+        description: d.parent.description || "",
+        condition: d.parent.condition || "",
+        category: d.parent.category_id || prev.category,
+        imageUrls: (d.parent.image_urls || []).join("\n") || prev.imageUrls,
+      }));
+      setBuying(d.buying || { multiPick: false, bundles: [], lotSwitch: true });
+      setVariations((d.variations || []).map((v, i) => ({
+        key: `${v.sku}-${i}`,
+        sku: v.sku, name: v.name, price: v.price, quantity: String(v.quantity),
+        image_urls: v.image_urls || [], condition: v.condition || "", description: v.description || "",
+        attributes: v.attributes || {}, active: v.active !== false,
+      })));
+      setGroupPreview(null);
+      setDraftState(`Opened draft ${d.parent.sku}.`);
+    } catch (err) {
+      setDraftState(err.message);
+    }
+  }
   const [draftState, setDraftState] = useState("");   // "Saved …" / errors
   const [savingDraft, setSavingDraft] = useState(false);
 
@@ -286,8 +320,11 @@ export default function CreateListingPage() {
     let cancelled = false;
     (async () => {
       try {
-        const { sku: qs, prefill } = router.query;
-        if (qs && typeof qs === "string" && qs.startsWith("VAULT-")) {
+        const { sku: qs, prefill, variation } = router.query;
+        if (variation && typeof variation === "string") {
+          // A saved variation draft (e.g. built with the Buddy): open it straight into the form.
+          if (!cancelled) await openVariationDraft(variation);
+        } else if (qs && typeof qs === "string" && qs.startsWith("VAULT-")) {
           // A Card Vault card: the list-this endpoint copies its private photos to the
           // public bucket once and returns the product this listing will use.
           const res = await authedFetch(`/api/card-vault/${encodeURIComponent(qs.slice(6))}/list-this`, { method: "POST" });
@@ -1131,38 +1168,7 @@ export default function CreateListingPage() {
                   </button>
                   <select
                     value=""
-                    onChange={async (e) => {
-                      const parentSku = e.target.value;
-                      if (!parentSku) return;
-                      setDraftState("");
-                      try {
-                        const res = await authedFetch(`/api/listings/variation-drafts?parent_sku=${encodeURIComponent(parentSku)}`);
-                        const data = await res.json().catch(() => ({}));
-                        if (!res.ok || !data.ok) throw new Error(data.error || "Could not open that draft");
-                        const d = data.draft;
-                        setActiveDraft(d.parent.sku);
-                        setListingKind("variation");
-                        setFormData((prev) => ({
-                          ...prev,
-                          title: d.parent.title || "",
-                          description: d.parent.description || "",
-                          condition: d.parent.condition || "",
-                          category: d.parent.category_id || prev.category,
-                          imageUrls: (d.parent.image_urls || []).join("\n") || prev.imageUrls,
-                        }));
-                        setBuying(d.buying || { multiPick: false, bundles: [], lotSwitch: true });
-                        setVariations((d.variations || []).map((v, i) => ({
-                          key: `${v.sku}-${i}`,
-                          sku: v.sku, name: v.name, price: v.price, quantity: String(v.quantity),
-                          image_urls: v.image_urls || [], condition: v.condition || "", description: v.description || "",
-                          attributes: v.attributes || {}, active: v.active !== false,
-                        })));
-                        setGroupPreview(null);
-                        setDraftState(`Opened draft ${d.parent.sku}.`);
-                      } catch (err) {
-                        setDraftState(err.message);
-                      }
-                    }}
+                    onChange={(e) => openVariationDraft(e.target.value)}
                     style={{ padding: "8px 10px", border: "1px solid #d1d5db", borderRadius: 6, fontSize: 13, background: "#fff", maxWidth: 260 }}
                   >
                     <option value="">Reopen a draft…</option>

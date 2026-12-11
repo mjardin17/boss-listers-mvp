@@ -23,7 +23,7 @@ const STORE_KEY = "boss_buddy_chat";
 const LOUNGE_URL = "http://127.0.0.1:3300";
 const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy"];
 
-const hello = { role: "buddy", text: "Hi Josh. Send me a photo of a card or item and I'll fill in the details and prices. Or ask about your stock or sales. I ask you before anything goes live." };
+const hello = { role: "buddy", text: "Hi Josh. Send me a photo of a card or item and I'll fill in the details and prices. Send a stack of photos and I'll run them through the pile or build a variation listing with you. Or ask about your stock or sales. I ask you before anything goes live." };
 
 export default function BuddyBubble() {
   const router = useRouter();
@@ -61,6 +61,8 @@ export default function BuddyBubble() {
     const text = draft.trim();
     if (!text || busy) return;
     setDraft("");
+    const building = cards.find((c) => c.type === "variation" && c.state === "ask");
+    if (building) { await editByChat(building, text); return; }
     const next = [...messages, { role: "user", text }];
     setMessages(next);
     setBusy(true);
@@ -105,6 +107,140 @@ export default function BuddyBubble() {
       add({ role: "buddy", text: "I couldn't send that photo. Try again.", tone: "error" });
     } finally {
       setBusy(false);
+    }
+  }
+
+  // A stack of photos: keep them in memory and ask Josh which way to go.
+  async function sendStack(files) {
+    if (busy) return;
+    const list = files.slice(0, 12);
+    setBusy(true);
+    add({ role: "user", text: `📷 ${list.length} photos` });
+    try {
+      const shots = [];
+      for (const picked of list) {
+        const file = await shrinkPhoto(picked);
+        shots.push({ base64: await fileToBase64(file), mime: file.type || "image/jpeg", name: picked.name || "photo.jpg" });
+      }
+      const id = `s-${Date.now()}`;
+      photos.current[id] = shots;
+      add({ role: "buddy", text: `Got ${shots.length} photos${files.length > 12 ? " (I kept the first 12)" : ""}. Run them through the pile (each item identified, written up, priced and saved as a draft), or build one variation listing with one option per photo?` });
+      setCards((list2) => [...list2, { id, type: "stack", count: shots.length, perItem: 1, state: "ask" }]);
+    } catch {
+      add({ role: "buddy", text: "I couldn't read those photos. Try again.", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadShot(shot) {
+    const res = await authedFetch("/api/uploads/image", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageBase64: shot.base64, imageMediaType: shot.mime === "image/jpg" ? "image/jpeg" : shot.mime, imageFilename: shot.name }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ok) throw new Error(json.error || "Photo upload failed");
+    return json.url;
+  }
+
+  async function stackToPile(card) {
+    const shots = photos.current[card.id];
+    if (!shots) { setCard(card.id, { state: "failed", result: "The photos are gone after a reload. Send them again." }); return; }
+    const per = Math.max(1, Number(card.perItem) || 1);
+    setCard(card.id, { state: "working", result: "Uploading..." });
+    try {
+      let added = 0;
+      for (let i = 0; i < shots.length; i += per) {
+        const urls = [];
+        for (const shot of shots.slice(i, i + per)) urls.push(await uploadShot(shot));
+        const res = await authedFetch("/api/intake", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos: urls }) });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) throw new Error(json.error || "Could not add to the pile");
+        added += 1;
+      }
+      setCard(card.id, { state: "working", result: `${added} item${added === 1 ? "" : "s"} in the pile. The buddies are working...` });
+      const run = await authedFetch("/api/intake/run", { method: "POST" });
+      const out = await run.json().catch(() => ({}));
+      if (!run.ok || !out.ok) throw new Error(out.error || "The buddies could not run. The items wait in the pile.");
+      const recent = (out.items || []).slice(0, added);
+      const lines = recent.map((it) => {
+        const grades = (it.price?.grades || []).filter((g) => g.median != null).map((g) => `${g.label} $${g.median}`).join(", ");
+        const price = grades || (it.price?.suggested ? `$${it.price.suggested}` : "no price yet");
+        return `• ${it.draft?.title || "Still looking"}: ${price} (${it.status === "needs_ok" ? "needs your OK" : it.status})`;
+      });
+      setCard(card.id, { state: "done", result: `${added} item${added === 1 ? "" : "s"} in the pile as drafts. Nothing is live.\n${lines.join("\n")}\nApprove them in the Buddy Lounge on the Boss List page.` });
+    } catch (e) {
+      setCard(card.id, { state: "failed", result: e.message });
+    }
+  }
+
+  async function stackToVariation(card) {
+    const shots = photos.current[card.id];
+    if (!shots) { setCard(card.id, { state: "failed", result: "The photos are gone after a reload. Send them again." }); return; }
+    if (shots.length < 2) { setCard(card.id, { state: "failed", result: "A variation listing needs at least 2 photos." }); return; }
+    setCard(card.id, { state: "working", result: "Reading every photo..." });
+    try {
+      const res = await authedFetch("/api/buddy/variation", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "suggest", photos: shots.map((s) => ({ imageBase64: s.base64, mediaType: s.mime })) }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.error || "I couldn't read those photos.");
+      setCard(card.id, { state: "done", result: "Building a variation listing below." });
+      add({ role: "buddy", text: json.reply });
+      const vid = `v-${Date.now()}`;
+      photos.current[vid] = shots;
+      setCards((list) => [...list, { id: vid, type: "variation", draft: json.draft, editing: false, state: "ask" }]);
+    } catch (e) {
+      setCard(card.id, { state: "failed", result: e.message });
+    }
+  }
+
+  async function editByChat(card, text) {
+    setMessages((list) => [...list, { role: "user", text }]);
+    setBusy(true);
+    try {
+      const res = await authedFetch("/api/buddy/variation", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "edit", draft: card.draft, instruction: text }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) { add({ role: "buddy", text: json.error || "I couldn't change that.", tone: "error" }); return; }
+      setCard(card.id, { draft: json.draft });
+      add({ role: "buddy", text: json.reply });
+    } catch {
+      add({ role: "buddy", text: "I could not reach the app. Try again.", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const editDraft = (card, patch) => setCard(card.id, { draft: { ...card.draft, ...patch } });
+  const editOption = (card, i, patch) => editDraft(card, { options: card.draft.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
+
+  async function saveVariation(card) {
+    const shots = photos.current[card.id];
+    if (!shots) { setCard(card.id, { state: "failed", result: "The photos are gone after a reload. Send them again." }); return; }
+    setCard(card.id, { state: "working", result: "Uploading photos and saving the draft..." });
+    try {
+      const urls = [];
+      for (const shot of shots) urls.push(await uploadShot(shot));
+      const d = card.draft;
+      const body = {
+        parent: { title: d.title, description: d.description, condition: d.condition, category: d.category },
+        variations: d.options.map((o, i) => ({
+          name: o.name, price: o.price === "" ? null : o.price, quantity: o.quantity,
+          image_urls: urls[i] ? [urls[i]] : [], attributes: { size: o.size, color: o.color },
+        })),
+        buying: { multiPick: false, bundles: [], lotSwitch: true },
+      };
+      const res = await authedFetch("/api/listings/variation-drafts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.error || "Could not save the draft.");
+      setCard(card.id, { state: "done", result: `Saved as a draft (${json.parent_sku}). Nothing is live. Opening the listing screen.` });
+      router.push(`/channels/create-listing?variation=${encodeURIComponent(json.parent_sku)}`);
+    } catch (e) {
+      setCard(card.id, { state: "failed", result: e.message });
     }
   }
 
@@ -166,6 +302,7 @@ export default function BuddyBubble() {
 
   const cancel = (card) => setCards((list) => list.map((c) => (c.id === card.id ? { ...c, state: "cancelled" } : c)));
 
+  const field = { background: GROUND, color: INK, border: 0, borderRadius: 8, padding: "7px 9px", fontSize: 15, minWidth: 0 };
   const button = (bg, fg) => ({ background: bg, color: fg, border: 0, borderRadius: 999, padding: "9px 16px", fontSize: 14, fontWeight: 600, cursor: "pointer" });
 
   return (
@@ -198,22 +335,67 @@ export default function BuddyBubble() {
             ))}
             {cards.filter((c) => c.state !== "cancelled").map((card) => (
               <div key={card.id} style={{ background: GROUND, borderRadius: 14, padding: 14 }}>
-                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
-                <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>
+                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
+                {card.type !== "stack" && card.type !== "variation" && <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>}
+                {card.type === "stack" && card.state === "ask" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+                    <label style={{ fontSize: 13, color: MUTED }}>Photos per item in the pile{" "}
+                      <select value={card.perItem} onChange={(e) => setCard(card.id, { perItem: Number(e.target.value) })} style={{ background: RAISED, color: INK, border: 0, borderRadius: 6, padding: "4px 6px" }}>
+                        {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" onClick={() => stackToPile(card)} style={button(AMBER, GROUND)}>Run them through the pile</button>
+                    <button type="button" onClick={() => stackToVariation(card)} style={button(RAISED, INK)}>Build a variation listing</button>
+                    <button type="button" onClick={() => cancel(card)} style={button(GROUND, MUTED)}>Cancel</button>
+                  </div>
+                )}
+                {card.type === "variation" && (
+                  <div style={{ fontSize: 14, lineHeight: 1.45 }}>
+                    {card.editing && card.state === "ask" ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <input aria-label="Main title" value={card.draft.title} onChange={(e) => editDraft(card, { title: e.target.value })} style={field} />
+                        {card.draft.options.map((o, i) => (
+                          <div key={i} style={{ background: RAISED, borderRadius: 10, padding: 8, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                            <input aria-label={`Option ${i + 1} name`} value={o.name} onChange={(e) => editOption(card, i, { name: e.target.value })} style={{ ...field, gridColumn: "1 / 3" }} />
+                            <input aria-label={`Option ${i + 1} size`} placeholder="Size" value={o.size || ""} onChange={(e) => editOption(card, i, { size: e.target.value || null })} style={field} />
+                            <input aria-label={`Option ${i + 1} color`} placeholder="Color" value={o.color || ""} onChange={(e) => editOption(card, i, { color: e.target.value || null })} style={field} />
+                            <input aria-label={`Option ${i + 1} quantity`} type="number" min="0" step="1" value={o.quantity} onChange={(e) => editOption(card, i, { quantity: e.target.value === "" ? 0 : Math.max(0, Math.floor(Number(e.target.value))) })} style={field} />
+                            <input aria-label={`Option ${i + 1} price`} type="number" min="0" step="0.01" placeholder="Price $" value={o.price ?? ""} onChange={(e) => editOption(card, i, { price: e.target.value === "" ? null : Number(e.target.value) })} style={field} />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <strong>{card.draft.title}</strong>
+                        {card.draft.options.map((o, i) => (
+                          <div key={i} style={{ color: INK }}>{i + 1}. {o.name}{o.size ? `, size ${o.size}` : ""}{o.color ? `, ${o.color}` : ""}: {o.quantity} @ {o.price != null ? `$${Number(o.price).toFixed(2)}` : "no price"}</div>
+                        ))}
+                      </>
+                    )}
+                    {card.state === "ask" && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                        <button type="button" onClick={() => saveVariation(card)} style={button(AMBER, GROUND)}>Save draft and open it</button>
+                        <button type="button" onClick={() => setCard(card.id, { editing: !card.editing })} style={button(RAISED, INK)}>{card.editing ? "Done editing" : "Edit"}</button>
+                        <button type="button" onClick={() => cancel(card)} style={button(GROUND, MUTED)}>Cancel</button>
+                      </div>
+                    )}
+                    {card.state === "ask" && <div style={{ color: MUTED, fontSize: 12, marginTop: 6 }}>Or type a change below, like "option 2 is Red, 3 at $15".</div>}
+                  </div>
+                )}
                 {card.type === "photo" && card.state === "ask" && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
                     {card.kind === "card" && <button type="button" onClick={() => photoToVault(card)} style={button(RAISED, INK)}>Put in my vault</button>}
                     <button type="button" onClick={() => photoToBossListers(card)} style={button(AMBER, GROUND)}>Post to BossListers</button>
                   </div>
                 )}
-                {card.type !== "photo" && card.state === "ask" && (
+                {!["photo", "stack", "variation"].includes(card.type) && card.state === "ask" && (
                   <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                     <button type="button" onClick={() => confirm(card)} style={button(AMBER, GROUND)}>Confirm</button>
                     <button type="button" onClick={() => cancel(card)} style={button(RAISED, INK)}>Cancel</button>
                   </div>
                 )}
-                {card.state === "working" && <div style={{ marginTop: 10, color: MUTED, fontSize: 14 }}>Working on it...</div>}
-                {card.state === "done" && <div style={{ marginTop: 10, color: GREEN, fontSize: 14 }}>Done. {card.result}</div>}
+                {card.state === "working" && <div style={{ marginTop: 10, color: MUTED, fontSize: 14, whiteSpace: "pre-wrap" }}>{card.result || "Working on it..."}</div>}
+                {card.state === "done" && <div style={{ marginTop: 10, color: GREEN, fontSize: 14, whiteSpace: "pre-wrap" }}>Done. {card.result}</div>}
                 {card.state === "failed" && <div style={{ marginTop: 10, color: RED, fontSize: 14 }}>Not done. {card.result}</div>}
               </div>
             ))}
@@ -221,7 +403,7 @@ export default function BuddyBubble() {
             <div ref={endRef} />
           </div>
           <form onSubmit={send} style={{ display: "flex", gap: 8, padding: 12, background: RAISED }}>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { sendPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ""; if (files.length > 1) sendStack(files); else sendPhoto(files[0]); }} />
             <button type="button" aria-label="Send a photo" disabled={busy} onClick={() => fileRef.current?.click()} style={{ ...button(GROUND, INK), padding: "9px 12px" }}>📷</button>
             <input
               value={draft}
