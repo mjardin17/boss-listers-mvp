@@ -60,3 +60,8 @@ test("missing stock files produce a clear error and do not create stock", () => 
   assert.match(message, /data\/store\.json|store\.json/);
   assert.match(message, /intake-items\.json/);
 });
+
+test("episode starter clip: env path used when it exists, empty or missing path skips it, tags have no repeats", () => {
+  const code = `import importlib.util,json; s=importlib.util.spec_from_file_location('ep',${JSON.stringify(script)}); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(json.dumps([str(m.intro_clip(environ={'VCL_INTRO_CLIP':${JSON.stringify(script)}})) == ${JSON.stringify(script)}, m.intro_clip(environ={'VCL_INTRO_CLIP':''}), m.intro_clip('no/such/clip.mp4'), len(set(m.youtube_metadata('Vice City Live',[])['tags'])) == len(m.youtube_metadata('Vice City Live',[])['tags'])]))`;
+  assert.deepEqual(py(code), [true, null, null, true]);
+});

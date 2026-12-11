@@ -42,6 +42,25 @@ def _price_words(price):
     return f"{d} and {c}" if d and c else (d or c or "free")
 
 DATA_STORE = ROOT / "data" / "store.json"
+# Josh's own cold open (his host clip), played before every episode. Set VCL_INTRO_CLIP="" to skip it.
+DEFAULT_INTRO_CLIP = Path.home() / "Downloads" / "vice-city-live-episode-video-for-clone-v3.mp4"
+
+
+def intro_clip(cli_value=None, environ=None):
+    """The episode starter clip, or None when it is switched off or missing."""
+    env = os.environ if environ is None else environ
+    value = cli_value if cli_value is not None else env.get("VCL_INTRO_CLIP", str(DEFAULT_INTRO_CLIP))
+    return Path(value) if value and Path(value).is_file() else None
+
+
+def prepend_intro(ffmpeg, clip, body, output):
+    """Clip first, then the episode: both fitted to 1920x1080 at 24 fps with 24 kHz mono sound."""
+    fit = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+    snd = "aresample=24000,aformat=channel_layouts=mono"
+    filters = f"[0:v]{fit}[v0];[0:a]{snd}[a0];[1:v]{fit}[v1];[1:a]{snd}[a1];[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(clip), "-i", str(body),
+                    "-filter_complex", filters, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "20",
+                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output)], check=True)
 DATA_INTAKE = ROOT / "data" / "intake-items.json"
 
 
@@ -137,7 +156,7 @@ def item_script(item, show):
 def youtube_metadata(show, items):
     titles = [x["title"] for x in items]
     return {"title": f"{show} | Tonight's Finds", "description": f"A new episode of {show}, featuring: " + "; ".join(titles) + ".\n\nThis video uses AI-generated or synthetic voice and visuals. Remember to tick YouTube's altered or synthetic AI content box when uploading.",
-            "tags": [show, "late night", "product showcase", "Vice City Live"]}
+            "tags": list(dict.fromkeys([show, "Vice City Live", "late night", "product showcase", "reseller finds"]))}
 
 
 def _voice(text, voice):
@@ -208,7 +227,7 @@ def _render_video(items, show, output, portrait=False):
         subprocess.run(cmd, check=True)
 
 
-def render_episode(items, out_dir, show=None):
+def render_episode(items, out_dir, show=None, intro=None):
     show = show_name(show)
     if not items:
         raise ValueError("No stock items have a title, real photo and price.")
@@ -217,7 +236,14 @@ def render_episode(items, out_dir, show=None):
         raise FileNotFoundError(f"Vice City Live neon set is missing: {vcl.SET_IMAGE}")
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     episode = out_dir / "vice-city-live-episode.mp4"
-    _render_video(items, show, episode)
+    clip = intro_clip(intro)
+    if clip:
+        body = out_dir / "episode-body.mp4"
+        _render_video(items, show, body)
+        prepend_intro(_render_deps()[2].FFMPEG, clip, body, episode)
+        body.unlink()
+    else:
+        _render_video(items, show, episode)
     for i, item in enumerate(items, 1):
         _render_video([item], show, out_dir / f"short-{i:02d}.mp4", portrait=True)
     (out_dir / "youtube.json").write_text(json.dumps(youtube_metadata(show, items), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -229,12 +255,13 @@ def main(argv=None):
     parser.add_argument("--count", type=int, help="maximum number of eligible real stock items")
     parser.add_argument("--show-name", help="overrides VCL_SHOW_NAME")
     parser.add_argument("--out-dir", default="out/vice-city-live")
+    parser.add_argument("--intro-clip", help="episode starter clip; overrides VCL_INTRO_CLIP, empty string skips it")
     args = parser.parse_args(argv)
     try:
         items = load_stock(args.count)
         if args.count and len(items) < args.count:
             print(f"Note: only {len(items)} eligible real stock item(s) found.", file=sys.stderr)
-        print(render_episode(items, args.out_dir, show_name(args.show_name)))
+        print(render_episode(items, args.out_dir, show_name(args.show_name), args.intro_clip))
     except (FileNotFoundError, ValueError, json.JSONDecodeError, RuntimeError) as exc:
         parser.error(str(exc))
 
