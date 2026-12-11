@@ -24,7 +24,7 @@ PINK = (255, 64, 190)
 TEAL = (40, 235, 225)
 NIGHT = (14, 6, 30)
 LINE_PAUSE = 0.5  # seconds between host lines, as in the clip
-SHOW_NAME = "VICE CITY LIVE"
+SHOW_NAME = os.environ.get("VCL_SHOW_NAME", "Vice City Live").strip() or "Vice City Live"
 
 _FONT = os.environ.get("COMMERCIAL_FONT") or (os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "arialbd.ttf") if os.name == "nt" else "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 _SET = None
@@ -119,10 +119,10 @@ def lower_third(canvas, kicker, text, s=1.0):
         ty += 60 * s
 
 
-def show_bug(canvas, s=1.0):
-    """Corner bug like a broadcast: ON AIR dot + show name."""
+def show_bug(canvas, s=1.0, show_name=None):
+    """Corner bug like a broadcast: ON AIR dot + configurable show name."""
     w, _ = canvas.size
-    neon_text(canvas, SHOW_NAME, (w - int(40 * s), int(44 * s)), int(40 * s), PINK, anchor="ra")
+    neon_text(canvas, show_name or SHOW_NAME, (w - int(40 * s), int(44 * s)), int(40 * s), PINK, anchor="ra")
 
 
 def product_card(canvas, item, box):
