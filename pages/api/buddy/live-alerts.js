@@ -1,0 +1,28 @@
+const fs = require("fs");
+const path = require("path");
+const { requireSession } = require("../../lib/requireSession");
+const { readAllStorefronts } = require("../../lib/storefrontsAll");
+const { listItems } = require("../../lib/intake/store");
+
+export default async function handler(req, res) {
+  if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
+  const session = await requireSession(req, res); if (!session) return;
+  const alerts = [];
+  const logPath = path.join(process.cwd(), "logs", "inventory-sync.log");
+  try {
+    const lines = fs.readFileSync(logPath, "utf8").split(/\r?\n/).filter(Boolean).slice(-500);
+    for (const [i, line] of lines.entries()) if (/sold|stock|inventory|fail|error|warning/i.test(line)) alerts.push({ id: `log-${i}-${line.slice(0,48)}`, type: /fail|error/i.test(line) ? "failure" : /sold/i.test(line) ? "sold" : "stock", text: line.slice(0, 500), at: null });
+  } catch { /* Missing log is a valid empty feed, never fabricate activity. */ }
+  try {
+    const items = listItems(session.tenantId);
+    for (const item of items) {
+      if (item.status === "needs_ok") alerts.push({ id: `approval-${item.id}`, type: "approval", text: `Needs your OK: ${item.draft?.title || "Untitled item"}`, at: item.updatedAt || item.createdAt || null });
+      if (new Date(item.createdAt).getTime() > Date.now() - 60 * 60 * 1000) alerts.push({ id: `lounge-${item.id}`, type: "lounge", text: `New Lounge item: ${item.draft?.title || "Untitled item"}`, at: item.createdAt });
+    }
+  } catch { alerts.push({ id: "lounge-read-error", type: "failure", text: "Lounge alerts could not be loaded.", at: null }); }
+  try {
+    const stores = await readAllStorefronts();
+    for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: null });
+  } catch { alerts.push({ id: "inventory-read-error", type: "failure", text: "Storefront activity could not be checked.", at: null }); }
+  return res.status(200).json({ ok: true, alerts: alerts.slice(-200) });
+}

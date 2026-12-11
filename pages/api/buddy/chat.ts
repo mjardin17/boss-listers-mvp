@@ -8,6 +8,7 @@ import { buddyTurn, type ChatTurn } from "../../../lib/buddy/brain";
 import { depsForTenant } from "../../../lib/buddy/server";
 import { forwardLesson, loadLessons, loungeAllowsPaid, looksLikeCorrection, saveLesson } from "../../../lib/buddy/lessons";
 import { AiUnavailableError, listLocalModels } from "../../../lib/assistant/providerRouter";
+const { probeOllama } = require("../../../lib/localAi");
 
 const { requireSession } = require("../../../lib/requireSession");
 
@@ -34,8 +35,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (added) { savedLesson = added.text; void forwardLesson(added); }
   }
 
-  const requestedModel = typeof req.body?.localModel === "string" ? req.body.localModel.trim().slice(0, 120) : "";
+  let requestedModel = typeof req.body?.localModel === "string" ? req.body.localModel.trim().slice(0, 120) : "";
+  const preferLocal = req.body?.preferLocal === true;
   try {
+    if (preferLocal && !requestedModel) {
+      const local = await probeOllama();
+      requestedModel = local.reachable ? String(local.textModel || "") : "";
+    }
     if (requestedModel) {
       const installed = await listLocalModels();
       if (!installed.includes(requestedModel)) return res.status(400).json({ ok: false, error: "That Ollama model is not installed on this server." });

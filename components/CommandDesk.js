@@ -156,6 +156,7 @@ export default function CommandDesk() {
     <section aria-label="Phone command center" style={{ background: C.panel, border: "1px solid #263243", borderRadius: 18, padding: 14, margin: "0 0 18px", boxShadow: "0 8px 30px rgba(0,0,0,.22)" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
         <h2 style={{ fontSize: 20, margin: 0 }}>AI Command</h2>
+        <a href="/buddy-live" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Buddy Live</a>
         <button type="button" onClick={() => setMuted((v) => !v)} aria-pressed={muted} style={{ ...button, background: C.raised, color: C.ink }}>{muted ? "🔇 Muted" : "🔊 Read aloud"}</button>
       </div>
 
