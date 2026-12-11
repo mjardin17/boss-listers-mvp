@@ -39,12 +39,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const edits = { ...(cur.edits || {}), ...cleaned.edits };
       const quantity = edits.quantity || cur.quantity || 1;
       const unit = edits.price != null ? edits.price : cur.price?.suggested;
+      const mixed = cur.repeated === false && Array.isArray(cur.contents) && cur.contents.length > 1;
       return {
         edits,
         draft: overlayEdits(cur.draft, edits),
         quantity,
-        price: edits.price != null ? { suggested: edits.price, basis: "manual" as const, note: "Price you typed." } : cur.price,
-        groupPrice: groupPriceFromUnit(unit, quantity, edits.price != null ? "the price you typed" : "the single-item price"),
+        price: edits.price != null
+          ? { suggested: edits.price, basis: "manual" as const, note: mixed ? "Price you typed for the listing. It was not multiplied by the number of items." : "Price you typed." }
+          : cur.price,
+        groupPrice: mixed ? cur.groupPrice : groupPriceFromUnit(unit, quantity, edits.price != null ? "the price you typed" : "the single-item price"),
         log: withLog(cur, "Josh", "Edited the draft."),
       };
     });

@@ -112,6 +112,40 @@ test("items in one picture show one price and the price of the whole group", asy
   assert.match(done.groupPrice.note, /not a separate sold/);
 });
 
+test("different items in one picture are priced one by one and summed", async () => {
+  const item = store.addItem("mix", photos, new Date(), { batchId: "batch-mix01" });
+  const looked = [];
+  const ai = async (request) => {
+    if (request.images) {
+      return { provider: "gemini", model: "m", text: JSON.stringify({
+        title: "Household lot", brand: null, category: "household", condition: "used", confidence: 0.9, flaws: [],
+        itemCount: 3, samePicture: true,
+        pieces: [{ name: "Blue mug", count: 1 }, { name: "Red lamp", count: 1 }, { name: "Toy car", count: 1 }],
+        notes: "",
+      }) };
+    }
+    return { provider: "gemini", model: "m", text: JSON.stringify({ title: "Household lot", description: "A mug, a lamp, and a toy car.", features: [], tags: [] }) };
+  };
+  const priceLookup = async (title) => {
+    looked.push(title);
+    if (title === "Blue mug") return { median: 4, low: 3, high: 6, count: 5 };
+    if (title === "Red lamp") return { median: 10, low: 8, high: 14, count: 4 };
+    return null;
+  };
+  const [done] = await pipeline.runQueue("mix", [item.id], deps({ ai, priceLookup }), 10);
+  assert.equal(done.repeated, false);
+  assert.deepEqual(done.contents.map((piece) => piece.name), ["Blue mug", "Red lamp", "Toy car"]);
+  assert.equal(done.listingShape, "multi");
+  assert.equal(done.price.suggested, null);
+  assert.equal(done.groupPrice.basis, "partial");
+  assert.equal(done.groupPrice.suggested, 14);
+  assert.notEqual(done.groupPrice.suggested, 12);
+  assert.match(done.groupPrice.note, /Toy car/);
+  const car = done.groupPrice.pieces.find((piece) => piece.name === "Toy car");
+  assert.equal(car.amount, null);
+  assert.deepEqual(looked, ["Blue mug", "Red lamp", "Toy car"]);
+});
+
 test("separate picture groups are suggested as one variation listing", async () => {
   const batchId = "batch-jeans1";
   const first = store.addItem("jeans", photos, new Date(), { batchId });

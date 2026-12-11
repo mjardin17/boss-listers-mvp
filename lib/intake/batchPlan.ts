@@ -96,7 +96,27 @@ export function cleanItemCount(value: unknown): number {
   return Math.min(n, 100);
 }
 
-export type GroupPrice = { suggested: number | null; basis: "calculated" | "none"; note: string; count: number };
+export type GroupPrice = {
+  suggested: number | null;
+  basis: "calculated" | "partial" | "none";
+  note: string;
+  count: number;
+  partial?: boolean;
+  repeated?: boolean;
+  pieces?: PricedPiece[];
+};
+
+export type SeenPiece = { name: string; count: number };
+
+export type PricedPiece = {
+  name: string;
+  count: number;
+  /** Price of one copy. Null when no source had a price. */
+  amount: number | null;
+  /** amount × count, or null when amount is missing. */
+  line: number | null;
+  note: string;
+};
 
 /**
  * Price of the whole group. Only calculated when a real single-item price
@@ -118,7 +138,130 @@ export function groupPriceFromUnit(unit: unknown, count: unknown, sourceNote = "
     suggested: total,
     basis: "calculated",
     count: n,
+    partial: false,
+    repeated: true,
+    pieces: [],
     note: `$${each} each × ${n} = $${total}. Calculated from ${sourceNote}. This is not a separate sold or asking price for the group.`,
+  };
+}
+
+const pieceKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Names and copy counts the photo read actually returned. Same names are merged. */
+export function cleanPieces(input: unknown): SeenPiece[] {
+  if (!Array.isArray(input)) return [];
+  const merged = new Map<string, SeenPiece>();
+  for (const raw of input.slice(0, 24)) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as { name?: unknown; title?: unknown; count?: unknown; quantity?: unknown };
+    const name = String(row.name ?? row.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!name) continue;
+    let count = Number(row.count ?? row.quantity ?? 1);
+    if (!Number.isInteger(count) || count < 1) count = 1;
+    count = Math.min(count, 100);
+    const key = pieceKey(name);
+    const prev = merged.get(key);
+    if (prev) prev.count = Math.min(100, prev.count + count);
+    else merged.set(key, { name, count });
+  }
+  return [...merged.values()];
+}
+
+/** True only when every copy is the same item. Different names are not repeats. */
+export function piecesAreRepeats(pieces: SeenPiece[]): boolean {
+  return pieces.length === 1 && pieces[0].count > 1;
+}
+
+function usableAmount(amount: unknown): number | null {
+  if (amount == null || amount === "") return null;
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return round2(n);
+}
+
+/**
+ * Group total for what one picture shows.
+ * Identical copies: one price times the count.
+ * Different items: each price added up. A missing price is left out and the total is partial.
+ */
+export function groupPriceFromPieces(
+  input: Array<{ name: string; count: number; amount: number | null; note?: string }>,
+  options: { unidentified?: number; sourceNote?: string } = {},
+): GroupPrice {
+  const pieces = cleanPieces(input).map((piece) => {
+    const raw = input.find((row) => pieceKey(row.name) === pieceKey(piece.name));
+    return { ...piece, amount: raw ? raw.amount : null, note: raw?.note };
+  });
+  const unidentified = Math.max(0, Math.min(100, Math.floor(Number(options.unidentified) || 0)));
+  const count = pieces.reduce((sum, piece) => sum + piece.count, 0) + unidentified;
+  if (count < 2) {
+    return { suggested: null, basis: "none", count: Math.max(count, 1), partial: false, repeated: false, pieces: [], note: "One item, so there is no separate group price." };
+  }
+  if (piecesAreRepeats(pieces) && unidentified === 0) {
+    const unit = groupPriceFromUnit(pieces[0].amount, pieces[0].count, options.sourceNote || "the single-item price");
+    const amount = usableAmount(pieces[0].amount);
+    return {
+      ...unit,
+      repeated: true,
+      pieces: [{
+        name: pieces[0].name,
+        count: pieces[0].count,
+        amount,
+        line: unit.suggested,
+        note: pieces[0].note || unit.note,
+      }],
+    };
+  }
+  const priced: PricedPiece[] = pieces.map((piece) => {
+    const amount = usableAmount(piece.amount);
+    if (amount == null) {
+      const why = piece.note ? `${piece.note} ` : "";
+      return { name: piece.name, count: piece.count, amount: null, line: null, note: `${why}No price from any source. None was guessed.`.trim() };
+    }
+    const line = round2(amount * piece.count);
+    const copies = piece.count > 1 ? `$${amount} each × ${piece.count} copies of the same item = $${line}.` : `$${amount}.`;
+    return { name: piece.name, count: piece.count, amount, line, note: `${copies} ${piece.note || ""}`.trim() };
+  });
+  const missing = priced.filter((piece) => piece.line == null);
+  const known = priced.reduce((sum, piece) => sum + (piece.line || 0), 0);
+  const sum = priced.some((piece) => piece.line != null) ? round2(known) : null;
+  const unidentifiedNote = unidentified > 0
+    ? ` ${unidentified} other item${unidentified === 1 ? "" : "s"} in the picture ${unidentified === 1 ? "was" : "were"} not identified, so ${unidentified === 1 ? "it was" : "they were"} not priced.`
+    : "";
+  if (sum == null) {
+    return {
+      suggested: null,
+      basis: "none",
+      count,
+      partial: true,
+      repeated: false,
+      pieces: priced,
+      note: `No item in this picture had a price, so the group total was not calculated. Nothing was guessed.${unidentifiedNote}`,
+    };
+  }
+  const partial = missing.length > 0 || unidentified > 0;
+  if (partial) {
+    const names = missing.map((piece) => piece.name).join(", ");
+    const leftOut = names ? ` No price for ${names}, so ${missing.length === 1 ? "that item was" : "those items were"} left out and nothing was guessed.` : "";
+    return {
+      suggested: sum,
+      basis: "partial",
+      count,
+      partial: true,
+      repeated: false,
+      pieces: priced,
+      note: `Partial total $${sum} from the items that had their own price.${leftOut}${unidentifiedNote} This is not one price times ${count}.`,
+    };
+  }
+  const parts = priced.map((piece) => `$${piece.line}`).join(" + ");
+  return {
+    suggested: sum,
+    basis: "calculated",
+    count,
+    partial: false,
+    repeated: false,
+    pieces: priced,
+    note: `${parts} = $${sum}. Sum of each item's own price, not one price times the count.`,
   };
 }
 
@@ -202,11 +345,11 @@ export function listingQuantity(item: { quantity?: number; listingShape?: Listin
 export function listingPrice(item: {
   edits?: DraftEdits | null;
   listingShape?: ListingShape | null;
-  groupPrice?: { suggested?: number | null } | null;
+  groupPrice?: { suggested?: number | null; basis?: string | null } | null;
   price?: { suggested?: number | null } | null;
 }): number {
   if (item?.edits && item.edits.price != null && Number.isFinite(Number(item.edits.price))) return round2(Number(item.edits.price));
-  if (item?.listingShape === "multi" && item.groupPrice && item.groupPrice.suggested != null && Number.isFinite(Number(item.groupPrice.suggested))) {
+  if (item?.listingShape === "multi" && item.groupPrice && item.groupPrice.basis !== "partial" && item.groupPrice.suggested != null && Number.isFinite(Number(item.groupPrice.suggested))) {
     return round2(Number(item.groupPrice.suggested));
   }
   if (item?.price && item.price.suggested != null && Number.isFinite(Number(item.price.suggested))) return round2(Number(item.price.suggested));

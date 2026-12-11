@@ -28,7 +28,19 @@ export type IntakeDraft = {
 
 export type IntakePrice = { suggested: number | null; basis: "real-data" | "none" | "manual" | "calculated"; note: string };
 
-export type IntakeGroupPrice = { suggested: number | null; basis: "calculated" | "none"; note: string; count: number };
+export type IntakePiece = { name: string; count: number; amount: number | null; line: number | null; note: string };
+
+export type IntakeGroupPrice = {
+  suggested: number | null;
+  basis: "calculated" | "partial" | "none";
+  note: string;
+  count: number;
+  partial?: boolean;
+  repeated?: boolean;
+  pieces?: IntakePiece[];
+};
+
+export type IntakeContent = { name: string; count: number };
 
 export type IntakeItem = {
   id: string;
@@ -43,6 +55,12 @@ export type IntakeItem = {
   /** How many separate items the photos show. 1 unless they share one picture. */
   quantity: number;
   samePicture: boolean;
+  /** Distinct items seen in the photos. One row with count > 1 means copies of the same item. */
+  contents: IntakeContent[] | null;
+  /** True only when contents is copies of one item. Different names are not repeats. */
+  repeated: boolean;
+  /** Items in the picture that were counted but not named, so they cannot be priced. */
+  unidentified: number;
   mode: IntakeMode;
   disposition: IntakeDisposition;
   listingShape: ListingShape | null;
@@ -100,6 +118,7 @@ export function addItem(tenantId: string, photos: unknown, now = new Date(), opt
   const item: IntakeItem = {
     id: crypto.randomUUID(), tenantId, photos: urls, stage: "identify", status: "queued",
     draft: {}, price: null, groupPrice: null, quantity: 1, samePicture: false,
+    contents: null, repeated: false, unidentified: 0,
     mode, disposition: options.disposition || (mode === "inventory" ? "inventory" : "draft"),
     listingShape: null, listingShapeReason: null, listingShapeChosen: false, batchId: options.batchId || null,
     edits: null, card: null, cardFields: null, cardStatus: null, gradeLadder: null,

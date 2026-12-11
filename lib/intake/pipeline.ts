@@ -6,7 +6,7 @@
 
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
-import { cleanItemCount, groupPriceFromUnit, overlayEdits, suggestListingShape } from "./batchPlan";
+import { cleanItemCount, cleanPieces, groupPriceFromPieces, groupPriceFromUnit, overlayEdits, piecesAreRepeats, suggestListingShape, type SeenPiece } from "./batchPlan";
 import { getItem, listItems, updateItem, withLog, type IntakeItem, type IntakeStage } from "./store";
 
 export type GradeLadderInput = { fields: Record<string, unknown> | null; identityStatus: string | null };
@@ -46,8 +46,21 @@ function flawsOf(p: any): string {
   return list(p?.flaws, 8).join("; ");
 }
 
-const COUNT_FIELDS = `"itemCount":1,"samePicture":false`;
-const COUNT_RULE = `itemCount is how many separate physical items are in these photos (use 1 when it is one item). samePicture is true only when itemCount is more than 1 and those items appear together in the same photo.`;
+const COUNT_FIELDS = `"itemCount":1,"samePicture":false,"pieces":[{"name":"one distinct item","count":1}]`;
+const COUNT_RULE = `itemCount is how many separate physical items are in these photos (use 1 when it is one item). samePicture is true only when itemCount is more than 1 and those items appear together in the same photo. pieces lists each distinct item you can actually see. count is how many copies of THAT item. Use count greater than 1 only when they are the same item repeated. Different items must have different names. Do not invent a name you cannot see.`;
+
+function contentsFromRead(title: string, itemCount: number, samePicture: boolean, rawPieces: unknown): { contents: SeenPiece[] | null; repeated: boolean; quantity: number; unidentified: number } {
+  const named = cleanPieces(rawPieces);
+  if (named.length > 1 || piecesAreRepeats(named)) {
+    const quantity = named.reduce((sum, piece) => sum + piece.count, 0);
+    return { contents: named, repeated: piecesAreRepeats(named), quantity, unidentified: 0 };
+  }
+  if (samePicture && itemCount > 1) {
+    return { contents: [{ name: title, count: itemCount }], repeated: true, quantity: itemCount, unidentified: 0 };
+  }
+  if (named.length === 1) return { contents: named, repeated: false, quantity: named[0].count, unidentified: 0 };
+  return { contents: null, repeated: false, quantity: 1, unidentified: 0 };
+}
 
 function shapeFor(tenantId: string, item: IntakeItem, quantity: number, samePicture: boolean) {
   if (item.listingShapeChosen && item.listingShape) {
@@ -88,8 +101,19 @@ function fromCardResult(item: IntakeItem, result: { status?: string; confidenceS
     card,
     cardFields: fields,
     cardStatus: result.status || "needs_review",
-    quantity: item.edits?.quantity || (result.samePicture === true ? cleanItemCount(result.itemCount) : 1),
-    samePicture: result.samePicture === true && cleanItemCount(result.itemCount) > 1,
+    ...(() => {
+      const count = cleanItemCount(result.itemCount);
+      const together = result.samePicture === true && count > 1;
+      if (!together) return { quantity: item.edits?.quantity || 1, samePicture: false, contents: null, repeated: false, unidentified: 0 };
+      // One identified card plus other cards in the same photo. Do not price the others as copies of this one.
+      return {
+        quantity: item.edits?.quantity || count,
+        samePicture: true,
+        contents: [{ name: title || name || `Card #${number}`, count: 1 }],
+        repeated: false,
+        unidentified: count - 1,
+      };
+    })(),
     note: `Card "${title || name}" (${result.status || "unread"}, score ${result.confidenceScore || 0}).${card.rarity ? ` Rarity ${card.rarity}.` : ""}${card.holo === true ? " Holo." : card.holo === false ? " Not holo." : ""}`,
     provider: "card-identification",
   };
@@ -109,11 +133,11 @@ async function identify(item: IntakeItem, deps: IntakeDeps) {
     {
       system: pokemon
         ? "You identify one Pokémon card from its photos. Only report what you can read. Never guess a name, set, number, or rarity. Answer with one JSON object."
-        : "You identify one physical item for a reseller from its photos. Never guess a brand you cannot see. Answer with one JSON object.",
+        : "You identify physical items for a reseller from photos. Never guess a brand you cannot see. If one photo shows several different items, name each one. Answer with one JSON object.",
       prompt: pokemon
         ? `These ${images.length} photos show Pokémon cards.${lessonsBlock(deps)}
-Read only what is printed. Return {"title":"","brand":"Pokemon","category":"Pokemon cards","condition":"what you can see, or used","flaws":[],"confidence":0.0,"notes":"","itemCount":1,"samePicture":false,"card":{"name":null,"set":null,"cardNumber":null,"rarity":null,"holo":null,"condition":null}}. ${COUNT_RULE} holo is true, false, or null. Leave a card field null when you cannot see it.`
-        : `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nGo through the photos one at a time, in order, and note any flaw in each before you decide (the back and edges matter as much as the front). Flaws to look for: cracked, bent or torn boxes or windows, dents, scuffs, missing pieces, stains, yellowing. List each one you can actually see in "flaws" (empty list only if you see none). Packaging damage still counts, so a sealed item with a cracked box is not "like new" without saying so.
+Read only what is printed. Return {"title":"","brand":"Pokemon","category":"Pokemon cards","condition":"what you can see, or used","flaws":[],"confidence":0.0,"notes":"",${COUNT_FIELDS},"card":{"name":null,"set":null,"cardNumber":null,"rarity":null,"holo":null,"condition":null}}. ${COUNT_RULE} holo is true, false, or null. Leave a card field null when you cannot see it.`
+        : `These ${images.length} photos are one upload.${lessonsBlock(deps)}\nGo through the photos one at a time, in order, and note any flaw in each before you decide (the back and edges matter as much as the front). Flaws to look for: cracked, bent or torn boxes or windows, dents, scuffs, missing pieces, stains, yellowing. List each one you can actually see in "flaws" (empty list only if you see none). Packaging damage still counts, so a sealed item with a cracked box is not "like new" without saying so.
 Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell",${COUNT_FIELDS}} where confidence is 0 to 1. ${COUNT_RULE}`,
       images, temperature: 0.2, maxTokens: 700,
     },
@@ -125,6 +149,7 @@ Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for
   const confidence = Math.min(Math.max(Number(p?.confidence) || 0, 0), 1);
   const count = cleanItemCount(p?.itemCount);
   const samePicture = p?.samePicture === true && count > 1;
+  const seen = contentsFromRead(title, count, samePicture, p?.pieces);
   const cardRaw = p?.card && typeof p.card === "object" ? p.card : null;
   const card = pokemon && cardRaw ? {
     name: text(cardRaw.name, 80) || null,
@@ -143,9 +168,12 @@ Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for
   return {
     draft: overlayEdits({ ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 40) || null, flaws: list(p?.flaws, 8), confidence }, item.edits),
     card, cardFields, cardStatus,
-    quantity: item.edits?.quantity || (samePicture ? count : 1),
-    samePicture,
-    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${samePicture ? ` ${count} items in one picture.` : ""}${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
+    quantity: item.edits?.quantity || seen.quantity,
+    samePicture: samePicture || seen.quantity > 1,
+    contents: seen.contents,
+    repeated: seen.repeated,
+    unidentified: seen.unidentified,
+    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${seen.contents && seen.contents.length > 1 ? ` Different items: ${seen.contents.map((piece) => piece.count > 1 ? `${piece.name} × ${piece.count}` : piece.name).join(", ")}.` : samePicture ? ` ${count} copies of the same item.` : ""}${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
     provider: result.provider,
   };
 }
@@ -181,9 +209,21 @@ Every flaw listed MUST be stated plainly in the description. Buyers must not be 
   };
 }
 
+function mixedContents(item: IntakeItem): boolean {
+  return item.repeated !== true && Array.isArray(item.contents) && item.contents.length > 1;
+}
+
 async function checkPrice(item: IntakeItem, deps: IntakeDeps) {
   const count = item.quantity || 1;
   if (item.edits && item.edits.price != null) {
+    if (mixedContents(item)) {
+      return {
+        price: { suggested: item.edits.price, basis: "manual" as const, note: "Price you typed for the listing. It was not multiplied by the number of items." },
+        groupPrice: item.groupPrice,
+        gradeLadder: null,
+        note: "Using the price you typed. The group total stays the sum of each item.",
+      };
+    }
     const groupPrice = groupPriceFromUnit(item.edits.price, count, "the price you typed");
     return {
       price: { suggested: item.edits.price, basis: "manual" as const, note: "Price you typed." },
@@ -200,11 +240,43 @@ async function checkPrice(item: IntakeItem, deps: IntakeDeps) {
     const note = priced
       ? "Grade prices are listed by source. No single price was chosen."
       : "Card identity is not confirmed, so nothing was priced.";
+    const groupPrice = item.unidentified > 0
+      ? groupPriceFromPieces(
+        (item.contents || []).map((piece) => ({ ...piece, amount: null, note: "No single card price was chosen from the grade list." })),
+        { unidentified: item.unidentified },
+      )
+      : groupPriceFromUnit(null, count);
     return {
       price: { suggested: null, basis: "none" as const, note },
       gradeLadder,
-      groupPrice: groupPriceFromUnit(null, count),
+      groupPrice,
       note,
+    };
+  }
+  if (mixedContents(item) || item.unidentified > 0) {
+    const pieces = [];
+    for (const piece of item.contents || []) {
+      let found: { median: number; low: number; high: number; count: number } | null = null;
+      try {
+        found = await deps.priceLookup(piece.name);
+      } catch {
+        found = null;
+      }
+      pieces.push({
+        name: piece.name,
+        count: piece.count,
+        amount: found ? found.median : null,
+        note: found
+          ? `${found.count} live eBay listings, $${found.low} to $${found.high}, median $${found.median}. Asking prices, not sold prices.`
+          : "No real listed prices found. No price was guessed.",
+      });
+    }
+    const groupPrice = groupPriceFromPieces(pieces, { unidentified: item.unidentified });
+    return {
+      price: { suggested: null, basis: "none" as const, note: "These are different items, so there is no single price. Each one is priced on its own." },
+      groupPrice,
+      gradeLadder: null,
+      note: groupPrice.note,
     };
   }
   const found = await deps.priceLookup(item.draft.title || "");
@@ -245,6 +317,9 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
       const shaped = shapeFor(tenantId, item, r.quantity ?? item.quantity ?? 1, Boolean(r.samePicture));
       change = {
         draft: r.draft, ...shaped,
+        contents: r.contents ?? null,
+        repeated: r.repeated === true,
+        unidentified: r.unidentified ?? 0,
         ...(r.card !== undefined ? { card: r.card, cardFields: r.cardFields ?? null, cardStatus: r.cardStatus ?? null } : {}),
       };
       note = r.note; provider = r.provider; boss = "Identify boss";

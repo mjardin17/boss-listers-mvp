@@ -276,7 +276,13 @@ export default function BatchIntake() {
                     {[card.name, card.set, card.cardNumber ? `#${card.cardNumber}` : null, card.rarity, card.holo === true ? "Holo" : card.holo === false ? "Not holo" : null, card.condition].filter(Boolean).join(" · ")}
                   </p>
                 )}
-                {item.price && (
+                {item.groupPrice?.repeated === false && Array.isArray(item.groupPrice.pieces) && item.groupPrice.pieces.map((piece) => (
+                  <p key={`${piece.name}-${piece.count}`} style={{ margin: "8px 0 0", fontSize: 13 }}>
+                    {piece.name}{piece.count > 1 ? ` × ${piece.count}` : ""}: {piece.amount != null ? `$${piece.line}` : "No price"}{" "}
+                    <span style={{ color: MUTED }}>{piece.note}</span>
+                  </p>
+                ))}
+                {item.price && item.groupPrice?.repeated !== false && (
                   <p style={{ margin: "8px 0 0", fontSize: 13 }}>
                     {item.quantity > 1 ? "One item: " : ""}
                     {item.price.suggested != null ? `$${item.price.suggested}` : "No single price"}{" "}
@@ -285,7 +291,7 @@ export default function BatchIntake() {
                 )}
                 {item.groupPrice && item.quantity > 1 && (
                   <p style={{ margin: "4px 0 0", fontSize: 13 }}>
-                    All {item.groupPrice.count}: {item.groupPrice.suggested != null ? `$${item.groupPrice.suggested}` : "not calculated"}{" "}
+                    {item.groupPrice.basis === "partial" ? "Partial total" : `All ${item.groupPrice.count}`}: {item.groupPrice.suggested != null ? `$${item.groupPrice.suggested}` : "not calculated"}{" "}
                     <span style={{ color: MUTED }}>{item.groupPrice.note}</span>
                   </p>
                 )}
