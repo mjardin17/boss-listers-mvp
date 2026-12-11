@@ -6,7 +6,10 @@
 
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
-import { getItem, updateItem, withLog, type IntakeItem, type IntakeStage } from "./store";
+import { cleanItemCount, groupPriceFromUnit, overlayEdits, suggestListingShape } from "./batchPlan";
+import { getItem, listItems, updateItem, withLog, type IntakeItem, type IntakeStage } from "./store";
+
+export type GradeLadderInput = { fields: Record<string, unknown> | null; identityStatus: string | null };
 
 export type IntakeDeps = {
   /** Fetches a photo and returns it ready for a vision model. */
@@ -15,6 +18,10 @@ export type IntakeDeps = {
   priceLookup: (title: string) => Promise<{ median: number; low: number; high: number; count: number } | null>;
   /** Saves an inactive draft product and returns its sku. */
   saveDraft: (tenantId: string, item: IntakeItem) => Promise<string>;
+  /** Evidence-scored card identification. Optional; the photo prompt is the fallback. */
+  identifyCard?: (images: { mediaType: string; base64: string }[]) => Promise<{ status?: string; confidenceScore?: number; fields?: Record<string, unknown>; error?: string; itemCount?: number; samePicture?: boolean }>;
+  /** PSA 10 / 9 / 8 / raw quotes. Must not invent a number. */
+  gradeLadder?: (input: GradeLadderInput) => Promise<Record<string, unknown> | null>;
   ai?: (request: AiRequest, options?: ProviderOptions) => Promise<AiResult>;
   lessons?: Lesson[];
   /** Free models only unless Josh turned paid buddies on in Buddy Lounge. */
@@ -22,7 +29,7 @@ export type IntakeDeps = {
 };
 
 const MIN_CONFIDENCE = 0.55;
-const MAX_PHOTOS_SEEN = 4;
+const MAX_PHOTOS_SEEN = 8;
 const PAID_HELD: AiProviderId[] = ["openai", "anthropic"];
 const NEXT: Record<IntakeStage, IntakeStage> = { identify: "listing", listing: "price", price: "draft", draft: "review", review: "review" };
 
@@ -39,30 +46,121 @@ function flawsOf(p: any): string {
   return list(p?.flaws, 8).join("; ");
 }
 
+const COUNT_FIELDS = `"itemCount":1,"samePicture":false`;
+const COUNT_RULE = `itemCount is how many separate physical items are in these photos (use 1 when it is one item). samePicture is true only when itemCount is more than 1 and those items appear together in the same photo.`;
+
+function shapeFor(tenantId: string, item: IntakeItem, quantity: number, samePicture: boolean) {
+  if (item.listingShapeChosen && item.listingShape) {
+    return { listingShape: item.listingShape, listingShapeReason: item.listingShapeReason, quantity: item.edits?.quantity || quantity, samePicture };
+  }
+  const batchGroups = item.batchId ? listItems(tenantId).filter((row) => row.batchId === item.batchId).length : 1;
+  const suggestion = suggestListingShape({ quantityInPhotos: quantity, samePicture, batchGroups });
+  return { listingShape: suggestion.shape, listingShapeReason: suggestion.reason, quantity, samePicture };
+}
+
+function fromCardResult(item: IntakeItem, result: { status?: string; confidenceScore?: number; fields?: Record<string, unknown>; error?: string; itemCount?: number; samePicture?: boolean }) {
+  const fields = result.fields || {};
+  const name = text(fields.player, 120);
+  const number = text(fields.cardNumber, 20);
+  if (!name && !number) throw new Error(result.error || "The buddy could not read the card.");
+  const title = text([fields.year, fields.set, name, number ? `#${number}` : "", fields.rarity, fields.holo === true ? "Holo" : fields.reverseHolo === true ? "Reverse holo" : ""].filter(Boolean).join(" "), 120);
+  const confidence = Math.min(Math.max((Number(result.confidenceScore) || 0) / 100, 0), 1);
+  const condition = text(fields.conditionNotes, 40) || (fields.graded ? text(`${fields.gradingCompany || ""} ${fields.grade || ""}`, 40) : "used");
+  const card = {
+    name: name || null,
+    set: text(fields.set, 80) || null,
+    cardNumber: number || null,
+    rarity: text(fields.rarity, 40) || null,
+    holo: fields.holo === true ? true : fields.holo === false ? false : null,
+    reverseHolo: fields.reverseHolo === true ? true : fields.reverseHolo === false ? false : null,
+    condition: condition || null,
+  };
+  return {
+    draft: overlayEdits({
+      ...item.draft,
+      title: title || name || `Card #${number}`,
+      brand: text(fields.manufacturer, 60) || "Pokemon",
+      category: "Pokemon cards",
+      condition,
+      flaws: fields.conditionNotes ? [text(fields.conditionNotes, 80)] : [],
+      confidence,
+    }, item.edits),
+    card,
+    cardFields: fields,
+    cardStatus: result.status || "needs_review",
+    quantity: item.edits?.quantity || (result.samePicture === true ? cleanItemCount(result.itemCount) : 1),
+    samePicture: result.samePicture === true && cleanItemCount(result.itemCount) > 1,
+    note: `Card "${title || name}" (${result.status || "unread"}, score ${result.confidenceScore || 0}).${card.rarity ? ` Rarity ${card.rarity}.` : ""}${card.holo === true ? " Holo." : card.holo === false ? " Not holo." : ""}`,
+    provider: "card-identification",
+  };
+}
+
 async function identify(item: IntakeItem, deps: IntakeDeps) {
   const ai = deps.ai || generateText;
   const images = await Promise.all(item.photos.slice(0, MAX_PHOTOS_SEEN).map((u) => deps.fetchPhoto(u)));
+  if ((item.mode || "listing") === "pokemon" && deps.identifyCard) {
+    const result = await deps.identifyCard(images);
+    const missingKey = /not configured|No card AI/i.test(String(result?.error || ""));
+    if (result && result.status && result.status !== "unknown") return fromCardResult(item, result);
+    if (result?.error && !missingKey) throw new Error(result.error);
+  }
+  const pokemon = (item.mode || "listing") === "pokemon";
   const result = await ai(
     {
-      system: "You identify one physical item for a reseller from its photos. Never guess a brand you cannot see. Answer with one JSON object.",
-      prompt: `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nGo through the photos one at a time, in order, and note any flaw in each before you decide (the back and edges matter as much as the front). Flaws to look for: cracked, bent or torn boxes or windows, dents, scuffs, missing pieces, stains, yellowing. List each one you can actually see in "flaws" (empty list only if you see none). Packaging damage still counts, so a sealed item with a cracked box is not "like new" without saying so.
-Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell"} where confidence is 0 to 1.`,
-      images, temperature: 0.2, maxTokens: 500,
+      system: pokemon
+        ? "You identify one Pokémon card from its photos. Only report what you can read. Never guess a name, set, number, or rarity. Answer with one JSON object."
+        : "You identify one physical item for a reseller from its photos. Never guess a brand you cannot see. Answer with one JSON object.",
+      prompt: pokemon
+        ? `These ${images.length} photos show Pokémon cards.${lessonsBlock(deps)}
+Read only what is printed. Return {"title":"","brand":"Pokemon","category":"Pokemon cards","condition":"what you can see, or used","flaws":[],"confidence":0.0,"notes":"","itemCount":1,"samePicture":false,"card":{"name":null,"set":null,"cardNumber":null,"rarity":null,"holo":null,"condition":null}}. ${COUNT_RULE} holo is true, false, or null. Leave a card field null when you cannot see it.`
+        : `These ${images.length} photos show ONE item.${lessonsBlock(deps)}\nGo through the photos one at a time, in order, and note any flaw in each before you decide (the back and edges matter as much as the front). Flaws to look for: cracked, bent or torn boxes or windows, dents, scuffs, missing pieces, stains, yellowing. List each one you can actually see in "flaws" (empty list only if you see none). Packaging damage still counts, so a sealed item with a cracked box is not "like new" without saying so.
+Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell",${COUNT_FIELDS}} where confidence is 0 to 1. ${COUNT_RULE}`,
+      images, temperature: 0.2, maxTokens: 700,
     },
     { hold: hold(Boolean(deps.allowPaid)) },
   );
   const p: any = extractJson(result.text);
   const title = text(p?.title, 120);
-  if (!title) throw new Error("The buddy could not tell what the item is.");
+  if (!title) throw new Error(pokemon ? "The buddy could not read the card." : "The buddy could not tell what the item is.");
   const confidence = Math.min(Math.max(Number(p?.confidence) || 0, 0), 1);
+  const count = cleanItemCount(p?.itemCount);
+  const samePicture = p?.samePicture === true && count > 1;
+  const cardRaw = p?.card && typeof p.card === "object" ? p.card : null;
+  const card = pokemon && cardRaw ? {
+    name: text(cardRaw.name, 80) || null,
+    set: text(cardRaw.set, 80) || null,
+    cardNumber: text(cardRaw.cardNumber, 20) || null,
+    rarity: text(cardRaw.rarity, 40) || null,
+    holo: cardRaw.holo === true ? true : cardRaw.holo === false ? false : null,
+    reverseHolo: null,
+    condition: text(cardRaw.condition, 40) || null,
+  } : null;
+  const cardFields = card ? {
+    player: card.name, set: card.set, cardNumber: card.cardNumber, rarity: card.rarity, holo: card.holo, reverseHolo: null, graded: false,
+  } : null;
+  // A loose photo read is never treated as a confirmed identity, so it is not priced until Josh says the card is right.
+  const cardStatus = card && (card.name || card.cardNumber) ? "needs_review" : pokemon ? "unknown" : null;
   return {
-    draft: { ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence },
-    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
+    draft: overlayEdits({ ...item.draft, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 40) || null, flaws: list(p?.flaws, 8), confidence }, item.edits),
+    card, cardFields, cardStatus,
+    quantity: item.edits?.quantity || (samePicture ? count : 1),
+    samePicture,
+    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${samePicture ? ` ${count} items in one picture.` : ""}${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
     provider: result.provider,
   };
 }
 
 async function writeListing(item: IntakeItem, deps: IntakeDeps) {
+  if (item.mode === "pokemon" && item.card) {
+    const card = item.card;
+    const bits = [card.name, card.set, card.cardNumber ? `#${card.cardNumber}` : null, card.rarity, card.holo === true ? "Holo" : card.holo === false ? "Not holo" : null, card.condition].filter(Boolean);
+    const description = `${bits.join(". ")}. Read from the photos. Check the name, set, and number before you list it.`;
+    return {
+      draft: overlayEdits({ ...item.draft, description: description.slice(0, 1500) }, item.edits),
+      note: "Wrote the card description from the fields read off the photos.",
+      provider: undefined,
+    };
+  }
   const ai = deps.ai || generateText;
   const result = await ai(
     {
@@ -77,21 +175,59 @@ Every flaw listed MUST be stated plainly in the description. Buyers must not be 
   const description = text(p?.description, 1500);
   if (!description) throw new Error("The buddy wrote an empty listing.");
   return {
-    draft: { ...item.draft, title: text(p?.title, 80) || item.draft.title, description, features: list(p?.features), tags: list(p?.tags) },
+    draft: overlayEdits({ ...item.draft, title: text(p?.title, 80) || item.draft.title, description, features: list(p?.features), tags: list(p?.tags) }, item.edits),
     note: "Wrote the title and description.",
     provider: result.provider,
   };
 }
 
 async function checkPrice(item: IntakeItem, deps: IntakeDeps) {
+  const count = item.quantity || 1;
+  if (item.edits && item.edits.price != null) {
+    const groupPrice = groupPriceFromUnit(item.edits.price, count, "the price you typed");
+    return {
+      price: { suggested: item.edits.price, basis: "manual" as const, note: "Price you typed." },
+      groupPrice,
+      gradeLadder: null,
+      note: "Using the price you typed.",
+    };
+  }
+  if ((item.mode || "listing") === "pokemon") {
+    const priced = item.cardStatus === "confirmed" || item.cardStatus === "likely";
+    const gradeLadder = priced && deps.gradeLadder
+      ? await deps.gradeLadder({ fields: item.cardFields, identityStatus: item.cardStatus })
+      : null;
+    const note = priced
+      ? "Grade prices are listed by source. No single price was chosen."
+      : "Card identity is not confirmed, so nothing was priced.";
+    return {
+      price: { suggested: null, basis: "none" as const, note },
+      gradeLadder,
+      groupPrice: groupPriceFromUnit(null, count),
+      note,
+    };
+  }
   const found = await deps.priceLookup(item.draft.title || "");
   if (!found) {
-    return { price: { suggested: null, basis: "none" as const, note: "No real listed prices found. You set the price." }, note: "No real price data, so no price guessed." };
+    return {
+      price: { suggested: null, basis: "none" as const, note: "No real listed prices found. You set the price." },
+      groupPrice: groupPriceFromUnit(null, count),
+      gradeLadder: null,
+      note: "No real price data, so no price guessed.",
+    };
   }
+  const one = count > 1 ? ` One item is $${found.median}.` : "";
   return {
-    price: { suggested: found.median, basis: "real-data" as const, note: `${found.count} live eBay listings, $${found.low} to $${found.high}, median $${found.median}.` },
-    note: `Median asking price $${found.median} from ${found.count} live listings.`,
+    price: { suggested: found.median, basis: "real-data" as const, note: `${found.count} live eBay listings, $${found.low} to $${found.high}, median $${found.median}.${one} Asking prices, not sold prices.` },
+    groupPrice: groupPriceFromUnit(found.median, count, `${found.count} live eBay asking prices`),
+    gradeLadder: null,
+    note: `Median asking price $${found.median} from ${found.count} live listings.${one}`,
   };
+}
+
+function nextStage(item: IntakeItem): IntakeStage {
+  if ((item.mode || "listing") === "inventory" && item.stage === "identify") return "draft";
+  return NEXT[item.stage];
 }
 
 /** Moves one item forward by exactly one stage. Failures park it as "stuck" with the reason. */
@@ -106,22 +242,34 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
     let provider: string | undefined;
     if (item.stage === "identify") {
       const r = await identify(item, deps);
-      change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Identify boss";
+      const shaped = shapeFor(tenantId, item, r.quantity ?? item.quantity ?? 1, Boolean(r.samePicture));
+      change = {
+        draft: r.draft, ...shaped,
+        ...(r.card !== undefined ? { card: r.card, cardFields: r.cardFields ?? null, cardStatus: r.cardStatus ?? null } : {}),
+      };
+      note = r.note; provider = r.provider; boss = "Identify boss";
     } else if (item.stage === "listing") {
       const r = await writeListing(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Listing boss";
     } else if (item.stage === "price") {
       const r = await checkPrice(item, deps);
-      change = { price: r.price }; note = r.note; boss = "Price boss";
+      change = { price: r.price, groupPrice: r.groupPrice ?? null, ...(r.gradeLadder ? { gradeLadder: r.gradeLadder } : {}) };
+      note = r.note; boss = "Price boss";
     } else if (item.stage === "draft") {
-      const sku = await deps.saveDraft(tenantId, { ...item, price: item.price });
-      change = { sku }; note = `Saved as a draft (${sku}). Not live.`; boss = "Draft boss";
+      const sku = await deps.saveDraft(tenantId, item);
+      const filed = item.mode === "inventory" || item.disposition === "inventory";
+      change = { sku };
+      note = filed ? `Saved to inventory (${sku}). Not listed.` : `Saved as a draft (${sku}). Not live.`;
+      boss = "Draft boss";
     }
-    const stage = NEXT[item.stage];
-    const lowConfidence = item.stage === "identify" && (change.draft?.confidence ?? 1) < MIN_CONFIDENCE;
+    const stage = nextStage(item);
+    const cardUnconfirmed = item.stage === "identify" && (item.mode === "pokemon" || change.cardStatus) && change.cardStatus && !["confirmed", "likely"].includes(String(change.cardStatus));
+    const lowConfidence = item.stage === "identify" && ((change.draft?.confidence ?? 1) < MIN_CONFIDENCE || Boolean(cardUnconfirmed));
     const done = stage === "review";
-    const status = lowConfidence ? "needs_ok" : done ? "needs_ok" : "queued";
-    const extra = lowConfidence ? " Not sure enough. Please check the title." : done ? " Ready for your OK." : "";
+    const filed = (item.mode === "inventory" || item.disposition === "inventory") && item.stage === "draft";
+    const status = lowConfidence ? "needs_ok" : filed ? "approved" : done ? "needs_ok" : "queued";
+    const liveNote = done && item.disposition === "live" ? " Going live still needs your OK on the listing page." : "";
+    const extra = lowConfidence ? " Not sure enough. Please check it." : filed ? " In inventory, not listed." : done ? ` Ready for your OK.${liveNote}` : "";
     return updateItem(tenantId, id, (cur) => ({ ...change, stage, status, error: null, log: withLog(cur, boss, note + extra, provider) }));
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : "Unknown problem";

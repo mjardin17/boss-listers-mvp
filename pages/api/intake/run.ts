@@ -16,6 +16,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!session) return;
   if (!enforceTenantRateLimit(session, res, "intake-run", { max: 30 })) return;
   const waiting = listItems(session.tenantId).filter((i) => i.status === "queued").map((i) => i.id);
-  await runQueue(session.tenantId, waiting, await depsForIntake());
+  await runQueue(session.tenantId, waiting, await depsForIntake(session.tenantId));
   return res.status(200).json({ ok: true, items: listItems(session.tenantId) });
 }

@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { EBAY_PHOTO_LIMIT, type DraftEdits, type IntakeDisposition, type IntakeMode, type ListingShape } from "./batchPlan";
 
 export type IntakeStage = "identify" | "listing" | "price" | "draft" | "review";
 export type IntakeStatus = "queued" | "working" | "needs_ok" | "stuck" | "approved" | "rejected";
@@ -25,7 +26,9 @@ export type IntakeDraft = {
   confidence?: number;
 };
 
-export type IntakePrice = { suggested: number | null; basis: "real-data" | "none"; note: string };
+export type IntakePrice = { suggested: number | null; basis: "real-data" | "none" | "manual" | "calculated"; note: string };
+
+export type IntakeGroupPrice = { suggested: number | null; basis: "calculated" | "none"; note: string; count: number };
 
 export type IntakeItem = {
   id: string;
@@ -35,6 +38,25 @@ export type IntakeItem = {
   status: IntakeStatus;
   draft: IntakeDraft;
   price: IntakePrice | null;
+  /** Price of every item in the photo together. Null when there is only one. */
+  groupPrice: IntakeGroupPrice | null;
+  /** How many separate items the photos show. 1 unless they share one picture. */
+  quantity: number;
+  samePicture: boolean;
+  mode: IntakeMode;
+  disposition: IntakeDisposition;
+  listingShape: ListingShape | null;
+  listingShapeReason: string | null;
+  /** True once Josh picks a shape himself, so a later run does not overwrite it. */
+  listingShapeChosen: boolean;
+  batchId: string | null;
+  /** Fields Josh typed. These win over the buddies. */
+  edits: DraftEdits | null;
+  /** Pokémon card read from the photos. Display only; prices live on gradeLadder. */
+  card: { name: string | null; set: string | null; cardNumber: string | null; rarity: string | null; holo: boolean | null; reverseHolo: boolean | null; condition: string | null } | null;
+  cardFields: Record<string, unknown> | null;
+  cardStatus: string | null;
+  gradeLadder: Record<string, unknown> | null;
   sku: string | null;
   log: IntakeLog[];
   error: string | null;
@@ -42,7 +64,8 @@ export type IntakeItem = {
   updatedAt: string;
 };
 
-export const MAX_PHOTOS_PER_ITEM = 8;
+/** eBay allows 24 photos on a listing. The pile page uses the same cap. */
+export const MAX_PHOTOS_PER_ITEM = EBAY_PHOTO_LIMIT;
 const MAX_ITEMS = 500;
 const MAX_LOG = 40;
 
@@ -69,13 +92,18 @@ export function cleanPhotoUrls(input: unknown): string[] {
   return [...new Set(urls)].slice(0, MAX_PHOTOS_PER_ITEM);
 }
 
-export function addItem(tenantId: string, photos: unknown, now = new Date()): IntakeItem | null {
+export function addItem(tenantId: string, photos: unknown, now = new Date(), options: { mode?: IntakeMode; disposition?: IntakeDisposition; batchId?: string | null } = {}): IntakeItem | null {
   const urls = cleanPhotoUrls(photos);
   if (!tenantId || !urls.length) return null;
   const stamp = now.toISOString();
+  const mode = options.mode || "listing";
   const item: IntakeItem = {
     id: crypto.randomUUID(), tenantId, photos: urls, stage: "identify", status: "queued",
-    draft: {}, price: null, sku: null, log: [], error: null, createdAt: stamp, updatedAt: stamp,
+    draft: {}, price: null, groupPrice: null, quantity: 1, samePicture: false,
+    mode, disposition: options.disposition || (mode === "inventory" ? "inventory" : "draft"),
+    listingShape: null, listingShapeReason: null, listingShapeChosen: false, batchId: options.batchId || null,
+    edits: null, card: null, cardFields: null, cardStatus: null, gradeLadder: null,
+    sku: null, log: [], error: null, createdAt: stamp, updatedAt: stamp,
   };
   writeAll([...readAll(), item]);
   return item;

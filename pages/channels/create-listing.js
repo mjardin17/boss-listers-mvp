@@ -286,7 +286,7 @@ export default function CreateListingPage() {
     let cancelled = false;
     (async () => {
       try {
-        const { sku: qs, prefill } = router.query;
+        const { sku: qs, prefill, parent_sku: parentSkuQuery } = router.query;
         if (qs && typeof qs === "string" && qs.startsWith("VAULT-")) {
           // A Card Vault card: the list-this endpoint copies its private photos to the
           // public bucket once and returns the product this listing will use.
@@ -327,6 +327,31 @@ export default function CreateListingPage() {
           }));
           if (p.sku) await runSuggest({ sku: p.sku });
           else await runSuggest({ title: p.title, category: p.category, set: p.set });
+        } else if (parentSkuQuery && typeof parentSkuQuery === "string") {
+          // A pile of items opened as one variation draft. Same reopen the builder already uses.
+          const res = await authedFetch(`/api/listings/variation-drafts?parent_sku=${encodeURIComponent(parentSkuQuery)}`);
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || "Could not open that variation draft");
+          if (cancelled) return;
+          const d = data.draft;
+          setActiveDraft(d.parent.sku);
+          setListingKind("variation");
+          setFormData((prev) => ({
+            ...prev,
+            title: d.parent.title || "",
+            description: d.parent.description || "",
+            condition: d.parent.condition || "",
+            category: d.parent.category_id || prev.category,
+            imageUrls: (d.parent.image_urls || []).join("\n") || prev.imageUrls,
+          }));
+          setBuying(d.buying || { multiPick: false, bundles: [], lotSwitch: true });
+          setVariations((d.variations || []).map((v, i) => ({
+            key: `${v.sku}-${i}`,
+            sku: v.sku, name: v.name, price: v.price, quantity: String(v.quantity),
+            image_urls: v.image_urls || [], condition: v.condition || "", description: v.description || "",
+            attributes: v.attributes || {}, active: v.active !== false,
+          })));
+          setDraftState(`Opened variation draft ${d.parent.sku}. Nothing is live until you press OK.`);
         }
         // Drafts list for the variation builder's "reopen".
         const draftsRes = await authedFetch("/api/listings/variation-drafts");
