@@ -142,6 +142,7 @@ def youtube_metadata(show, items):
 
 def _voice(text, voice):
     from scripts.voice_music_factory import generate_speech_array
+    import numpy as np
     return np.asarray(generate_speech_array(text, voice=voice), dtype=np.float32)
 
 
@@ -163,11 +164,11 @@ def _frame(item, show, w, h, label):
 
 
 def _render_video(items, show, output, portrait=False):
+    np, sf, qc, vcl = _render_deps()
     ffmpeg = qc.FFMPEG
     if not shutil.which(ffmpeg) and not Path(ffmpeg).is_file():
         raise RuntimeError("ffmpeg not found; set FFMPEG_PATH or install ffmpeg")
     w, h = (1080, 1920) if portrait else (1920, 1080)
-    np, sf, qc, vcl = _render_deps()
     voice = vcl.HOST_VOICE
     clips = []
     # Intro, four short spoken lines per item, outro; each speech line has a deliberate pause.
@@ -198,8 +199,8 @@ def _render_video(items, show, output, portrait=False):
         wav = os.path.join(temp, "voice.wav")
         sf.write(wav, np.concatenate(audio_parts), sr)
         inputs = []
-        for path in stills:
-            inputs.extend(["-loop", "1", "-t", "%.3f" % durations[len(inputs)//4], "-i", path])
+        for path, seconds in zip(stills, durations):
+            inputs.extend(["-loop", "1", "-t", "%.3f" % seconds, "-i", path])
         filters = "".join(f"[{i}:v]scale={w}:{h},setsar=1,format=yuv420p[v{i}];" for i in range(len(stills)))
         filters += "".join(f"[v{i}]" for i in range(len(stills))) + f"concat=n={len(stills)}:v=1:a=0[vout]"
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs, "-i", wav, "-filter_complex", filters,
