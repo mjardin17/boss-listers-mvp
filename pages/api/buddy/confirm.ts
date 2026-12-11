@@ -6,6 +6,7 @@
 
 import type { NextApiRequest, NextApiResponse } from "next";
 import { normalizePlatforms } from "../../../lib/buddy/tools";
+import { isPhoneCommandAction } from "../../../lib/assistant/phoneCommand";
 import { applyLoungeAction, type LoungeProposal } from "../../../lib/buddy/lounge";
 import { getItem, updateItem } from "../../../lib/intake/store";
 import { runQueue } from "../../../lib/intake/pipeline";
@@ -29,6 +30,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await requireSession(req, res);
   if (!session) return;
   const action = req.body?.action;
+  if (req.body?.commandMode === true && !isPhoneCommandAction(action?.type)) {
+    return res.status(403).json({ ok: false, error: "Command can only confirm private Lounge or price changes. Selling-site posts are disabled." });
+  }
   if (action?.type === "lounge_action") {
     const id = String(action.intakeId || "");
     const allowed = ["approve", "reject", "move", "price"];

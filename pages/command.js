@@ -9,8 +9,10 @@
 import { useEffect, useState } from "react";
 import Head from "next/head";
 import Link from "next/link";
-import { authedFetch } from "../lib/clientAuth";
+import { useRouter } from "next/router";
+import { authedFetch, getSession } from "../lib/clientAuth";
 import BatchIntake from "../components/BatchIntake";
+import CommandDesk from "../components/CommandDesk";
 
 const SITES = [
   ["ebay", "eBay"], ["whatnot", "Whatnot"], ["facebook", "Facebook"], ["instagram", "Instagram"],
@@ -75,7 +77,7 @@ function firstNumber(obj, keys) {
   return null;
 }
 
-export default function CommandPage() {
+function CommandDashboard() {
   const drafts = useSection(getDrafts);
   const fronts = useSection(getStorefronts);
   const orders = useSection(getOrders);
@@ -90,6 +92,7 @@ export default function CommandPage() {
       <main style={{ minHeight: "100vh", background: "#0c121c", color: "#eef2f7", padding: "22px 14px", fontFamily: "system-ui, sans-serif" }}>
         <div style={{ maxWidth: 1100, margin: "0 auto" }}>
           <h1 style={{ fontSize: 24, margin: "0 0 14px" }}>BossListers Command</h1>
+          <CommandDesk />
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 16 }}>
             {[
@@ -165,4 +168,20 @@ export default function CommandPage() {
       </main>
     </>
   );
+}
+
+export default function CommandPage() {
+  const router = useRouter();
+  const [authReady, setAuthReady] = useState(false);
+
+  useEffect(() => {
+    if (!getSession()?.accessToken) {
+      router.replace("/login?next=%2Fcommand");
+      return;
+    }
+    setAuthReady(true);
+  }, [router]);
+
+  if (!authReady) return <main aria-live="polite" style={{ minHeight: "100vh", background: "#0c121c", color: "#eef2f7", padding: 24 }}>Checking your login…</main>;
+  return <CommandDashboard />;
 }

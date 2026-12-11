@@ -194,10 +194,25 @@ async function callGemini(request: AiRequest, options: ProviderOptions): Promise
   return { provider: "gemini", model, text };
 }
 
+/** Lists installed Ollama models server-side; callers must keep this behind app authentication. */
+export async function listLocalModels(options: ProviderOptions = {}): Promise<string[]> {
+  const env = envOf(options);
+  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  let baseUrl = trimmed(env.OLLAMA_BASE_URL) || "http://127.0.0.1:11434";
+  while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
+  const res = await fetchImpl(`${baseUrl}/api/tags`, { method: "GET", signal: AbortSignal.timeout(4000) }).catch(() => null);
+  if (!res || !res.ok) throw new Error("Ollama is not reachable from this server.");
+  const json = await res.json().catch(() => null);
+  if (!Array.isArray(json?.models)) return [];
+  const names: string[] = json.models.map((entry: any) => trimmed(entry?.name || entry?.model)).filter((name: string) => Boolean(name));
+  return [...new Set<string>(names)].slice(0, 100);
+}
+
 async function callLocal(request: AiRequest, options: ProviderOptions): Promise<AiResult> {
   const env = envOf(options);
   const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
-  const baseUrl = (trimmed(env.OLLAMA_BASE_URL) || "http://127.0.0.1:11434").replace(/\/+$/, "");
+  let baseUrl = trimmed(env.OLLAMA_BASE_URL) || "http://127.0.0.1:11434";
+  while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
   const probe = await fetchImpl(`${baseUrl}/api/tags`, { method: "GET" }).catch(() => null);
   if (!probe || !probe.ok) throw new Error("No local model is running (Ollama did not answer).");
   const tags = await probe.json().catch(() => null);
@@ -380,7 +395,10 @@ function callProvider(provider: AiProviderId, request: AiRequest, options: Provi
 export async function generateText(request: AiRequest, options: ProviderOptions = {}): Promise<AiResult> {
   if (!request.prompt || !request.prompt.trim()) throw new Error("There is nothing to ask the AI.");
   const skipped: { provider: AiProviderId; reason: string }[] = [];
-  for (const provider of PROVIDER_ORDER) {
+  const providerOrder = options.localModel
+    ? ["local" as AiProviderId, ...PROVIDER_ORDER.filter((provider) => provider !== "local")]
+    : PROVIDER_ORDER;
+  for (const provider of providerOrder) {
     const held = options.hold ? options.hold(provider) : null;
     if (held) {
       skipped.push({ provider, reason: held });

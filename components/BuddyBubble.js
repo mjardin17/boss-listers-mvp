@@ -20,7 +20,7 @@ const AMBER = "#e0a84a";
 const GREEN = "#6fbf8e";
 const RED = "#e8917f";
 const STORE_KEY = "boss_buddy_chat";
-const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy"];
+const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy", "/command"];
 
 const hello = { role: "buddy", text: "Hi Josh. Ask what's in the Buddy Lounge, look up an item by name, or ask me to approve, reject, move, or price one. I'll show the exact change and wait for your confirmation. I can also help with stock, sales, and your item photos." };
 

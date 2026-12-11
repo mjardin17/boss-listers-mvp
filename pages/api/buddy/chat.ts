@@ -7,7 +7,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { buddyTurn, type ChatTurn } from "../../../lib/buddy/brain";
 import { depsForTenant } from "../../../lib/buddy/server";
 import { forwardLesson, loadLessons, loungeAllowsPaid, looksLikeCorrection, saveLesson } from "../../../lib/buddy/lessons";
-import { AiUnavailableError } from "../../../lib/assistant/providerRouter";
+import { AiUnavailableError, listLocalModels } from "../../../lib/assistant/providerRouter";
 
 const { requireSession } = require("../../../lib/requireSession");
 
@@ -34,17 +34,24 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (added) { savedLesson = added.text; void forwardLesson(added); }
   }
 
+  const requestedModel = typeof req.body?.localModel === "string" ? req.body.localModel.trim().slice(0, 120) : "";
   try {
+    if (requestedModel) {
+      const installed = await listLocalModels();
+      if (!installed.includes(requestedModel)) return res.status(400).json({ ok: false, error: "That Ollama model is not installed on this server." });
+    }
     const answer = await buddyTurn(
       history,
       { page: String(req.body?.page || "").slice(0, 120), lessons: loadLessons(), allowPaid: await loungeAllowsPaid() },
       depsForTenant(session.tenantId),
+      requestedModel ? { localModel: requestedModel } : {},
     );
     return res.status(200).json({ ok: true, ...answer, savedLesson });
   } catch (error: unknown) {
     if (error instanceof AiUnavailableError) {
       return res.status(503).json({ ok: false, error: "No free model answered just now. Try again in a moment." });
     }
+    if (requestedModel) return res.status(503).json({ ok: false, error: "The selected local model could not be reached. Check Ollama on the BossListers PC or choose Auto." });
     return res.status(500).json({ ok: false, error: "The buddy hit a problem. Try again." });
   }
 }
