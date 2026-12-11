@@ -8,15 +8,20 @@ export type Product = {
   cost?: number | string | null; approved_at?: string | null; updated_at?: string;
 };
 
+import type { IntakeItem } from "../intake/store";
+import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
+
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
   listOrders: (sinceIso: string) => Promise<any[]>;
+  listLoungeItems?: () => Promise<IntakeItem[]>;
   now?: () => number;
 };
 
 export type ProposedAction =
   | { type: "set_price"; sku: string; title: string; from: number; to: number; summary: string }
-  | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string };
+  | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string }
+  | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = { result: unknown; action?: ProposedAction; navigate?: string };
 
@@ -32,6 +37,9 @@ export const POST_PLATFORMS = ["ebay", "etsy", "tiktok-shop", "whatnot", "depop"
 const ALIASES: Record<string, string> = { tiktok: "tiktok-shop", "tiktok shop": "tiktok-shop", fb: "facebook", "facebook marketplace": "facebook", ig: "instagram" };
 
 export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to use one):
+- lounge_summary {} : counts of Buddy Lounge items by stage and status, including items waiting on Josh.
+- lounge_search {"query":"item title or name","limit":10} : find a Lounge item by name; returns its exact id, stage, status and price.
+- propose_lounge_action {"id":"exact Lounge item id","operation":"approve|reject|move|price","stage":"identify|listing|price|draft","price":12.50} : propose one change to a named Lounge item. Josh must press Confirm; nothing changes before then. Never use this to post a listing.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - sales_recent {"days":7} : orders and money in the last N days.
@@ -57,6 +65,15 @@ function orderTotal(o: any): number {
 
 export async function runTool(name: string, args: any, deps: BuddyDeps): Promise<ToolOutcome> {
   const a = args && typeof args === "object" ? args : {};
+  if (["lounge_summary", "lounge_search", "propose_lounge_action"].includes(name)) {
+    if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
+    const items = await deps.listLoungeItems();
+    if (name === "lounge_summary") return { result: loungeSummary(items) };
+    if (name === "lounge_search") return { result: { items: searchLoungeItems(items, a.query, a.limit) } };
+    const item = items.find((entry) => entry.id === String(a.id || "")) || null;
+    const proposed = proposeLoungeAction(item, a.operation, { stage: a.stage, price: a.price });
+    return proposed.action ? { result: { ok: true, note: "Waiting for Josh to confirm; no Lounge item changed." }, action: proposed.action } : { result: { error: proposed.error } };
+  }
   if (name === "inventory_summary") {
     const items = await deps.listProducts();
     const byStatus: Record<string, number> = {};

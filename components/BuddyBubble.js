@@ -20,10 +20,9 @@ const AMBER = "#e0a84a";
 const GREEN = "#6fbf8e";
 const RED = "#e8917f";
 const STORE_KEY = "boss_buddy_chat";
-const LOUNGE_URL = "http://127.0.0.1:3300";
 const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy"];
 
-const hello = { role: "buddy", text: "Hi Josh. Send me a photo of a card or item and I'll fill in the details and prices. Send a stack of photos and I'll run them through the pile or build a variation listing with you. Or ask about your stock or sales. I ask you before anything goes live." };
+const hello = { role: "buddy", text: "Hi Josh. Ask what's in the Buddy Lounge, look up an item by name, or ask me to approve, reject, move, or price one. I'll show the exact change and wait for your confirmation. I can also help with stock, sales, and your item photos." };
 
 export default function BuddyBubble() {
   const router = useRouter();
@@ -51,6 +50,42 @@ export default function BuddyBubble() {
     try { sessionStorage.setItem(STORE_KEY, JSON.stringify({ messages: messages.slice(-30), cards })); } catch {}
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, cards, open]);
+
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    let alive = true;
+    let busyPoll = false;
+    let cursor = Date.now();
+    try { cursor = Number(sessionStorage.getItem("buddy_lounge_cursor")) || cursor; } catch {}
+    const poll = async () => {
+      if (busyPoll) return;
+      busyPoll = true;
+      try {
+        const res = await authedFetch(`/api/buddy/lounge-updates?since=${encodeURIComponent(cursor)}`);
+        const json = await res.json().catch(() => ({}));
+        if (!alive || !json.ok) return;
+        cursor = Number(json.now) || Date.now();
+        try { sessionStorage.setItem("buddy_lounge_cursor", String(cursor)); } catch {}
+        if (json.updates?.length) {
+          let seen = {};
+          try { seen = JSON.parse(sessionStorage.getItem("buddy_lounge_seen") || "{}"); } catch {}
+          const fresh = json.updates.filter((item) => seen[item.id] !== item.updatedAt);
+          for (const item of json.updates) seen[item.id] = item.updatedAt;
+          try { sessionStorage.setItem("buddy_lounge_seen", JSON.stringify(seen)); } catch {}
+          if (fresh.length) setMessages((list) => [...list, ...fresh.map((item) => ({
+            role: "buddy",
+            text: item.kind === "finished"
+              ? `Buddy Lounge update: ${item.title} ${item.status === "approved" ? "was approved and remains a private draft" : "finished the queue and is ready for your review"}. Nothing was posted.`
+              : `Buddy Lounge update: ${item.title} ${item.status === "stuck" ? "is stuck and needs your attention" : "needs your OK"} (${item.stage} step). Nothing was posted.`,
+          }))]);
+        }
+      } catch { /* Lounge notifications are best-effort; chat itself remains available. */ }
+      finally { busyPoll = false; }
+    };
+    poll();
+    const timer = setInterval(poll, 12000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [signedIn]);
 
   if (!signedIn || HIDDEN_PATHS.includes(router.pathname)) return null;
 
@@ -315,17 +350,10 @@ export default function BuddyBubble() {
           <header style={{ background: RAISED, padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <strong style={{ fontSize: 16 }}>Boss Buddy</strong>
             <span style={{ display: "flex", gap: 6 }}>
-              {[["buddy", "BossListers"], ["lounge", "Lounge"]].map(([id, label]) => (
-                <button key={id} type="button" onClick={() => setTab(id)} aria-pressed={tab === id} style={{ ...button(tab === id ? AMBER : GROUND, tab === id ? GROUND : INK), padding: "5px 12px", fontSize: 13 }}>{label}</button>
-              ))}
+              <button type="button" onClick={() => setTab("buddy")} aria-pressed={tab === "buddy"} style={{ ...button(AMBER, GROUND), padding: "5px 12px", fontSize: 13 }}>BossListers</button>
+              <button type="button" onClick={() => { setTab("buddy"); setDraft("What's in the Buddy Lounge?"); }} style={{ ...button(GROUND, INK), padding: "5px 12px", fontSize: 13 }}>Ask about Lounge</button>
             </span>
           </header>
-          {tab === "lounge" ? (
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-              <iframe title="Buddy Lounge" src={LOUNGE_URL} style={{ flex: 1, border: 0, background: GROUND }} />
-              <a href={LOUNGE_URL} target="_blank" rel="noreferrer" style={{ padding: 10, textAlign: "center", color: AMBER, background: RAISED, fontSize: 14 }}>Open Buddy Lounge in its own tab (it runs on this PC)</a>
-            </div>
-          ) : (<>
           <div style={{ flex: 1, overflowY: "auto", padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
             {messages.map((m, i) => (
               <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
@@ -335,7 +363,7 @@ export default function BuddyBubble() {
             ))}
             {cards.filter((c) => c.state !== "cancelled").map((card) => (
               <div key={card.id} style={{ background: GROUND, borderRadius: 14, padding: 14 }}>
-                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
+                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "lounge_action" ? `Needs your OK: ${card.operation} Lounge item` : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
                 {card.type !== "stack" && card.type !== "variation" && <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>}
                 {card.type === "stack" && card.state === "ask" && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
@@ -414,7 +442,6 @@ export default function BuddyBubble() {
             />
             <button type="submit" disabled={busy || !draft.trim()} style={{ ...button(AMBER, GROUND), opacity: busy || !draft.trim() ? 0.5 : 1 }}>Send</button>
           </form>
-          </>)}
         </section>
       )}
       <div style={{ display: "flex", justifyContent: "flex-end" }}>

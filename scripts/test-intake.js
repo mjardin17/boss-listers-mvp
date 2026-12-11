@@ -108,3 +108,15 @@ test("a trading card in the pile gets Raw and PSA 10 / 9 / 8 prices", async () =
   assert.equal(done.price.grades.length, 2);
   assert.match(done.log.find((l) => l.boss === "Price boss").text, /PSA 10 \$130/);
 });
+
+test("a price Josh confirmed in Buddy chat survives the Lounge price stage without another lookup", async () => {
+  const row = store.addItem("tenant-manual-price", photos);
+  store.updateItem("tenant-manual-price", row.id, () => ({ stage: "price", status: "queued", draft: { title: "Real Item" }, manualPrice: 17.25 }));
+  const done = await pipeline.advanceItem("tenant-manual-price", row.id, {
+    fetchPhoto: async () => ({ mediaType: "image/jpeg", base64: "AAAA" }),
+    priceLookup: async () => { throw new Error("manual price must bypass lookup"); },
+    saveDraft: async () => "IN-MANUAL",
+  });
+  assert.equal(done.price.suggested, 17.25);
+  assert.match(done.price.note, /Set by Josh/);
+});

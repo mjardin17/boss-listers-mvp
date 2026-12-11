@@ -6,6 +6,10 @@
 
 import type { NextApiRequest, NextApiResponse } from "next";
 import { normalizePlatforms } from "../../../lib/buddy/tools";
+import { applyLoungeAction, type LoungeProposal } from "../../../lib/buddy/lounge";
+import { getItem, updateItem } from "../../../lib/intake/store";
+import { runQueue } from "../../../lib/intake/pipeline";
+import { depsForIntake } from "../../../lib/intake/server";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { getStockItem, updateStockItem } = require("../../../lib/supabaseInventory");
@@ -25,6 +29,32 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await requireSession(req, res);
   if (!session) return;
   const action = req.body?.action;
+  if (action?.type === "lounge_action") {
+    const id = String(action.intakeId || "");
+    const allowed = ["approve", "reject", "move", "price"];
+    if (!id || !allowed.includes(action.operation)) return res.status(400).json({ ok: false, error: "Nothing to confirm." });
+    try {
+      const item = getItem(session.tenantId, id);
+      const result = applyLoungeAction(item, action as LoungeProposal, (change) => updateItem(session.tenantId, id, () => change));
+      let message = result.message;
+      if (result.ok && action.operation === "approve" && item && item.stage !== "review") {
+        const intakeDeps = await depsForIntake();
+        intakeDeps.allowPaid = false;
+        await runQueue(session.tenantId, [id], intakeDeps, 6);
+      }
+      if (result.ok && action.operation === "price" && item?.sku) {
+        try {
+          const updatedItem = getItem(session.tenantId, id);
+          if (updatedItem) await (await depsForIntake()).saveDraft(session.tenantId, updatedItem);
+        } catch {
+          message += " The Lounge price was saved, but the linked private draft could not be refreshed.";
+        }
+      }
+      return res.status(result.ok ? 200 : 409).json({ ok: result.ok, message, error: result.ok ? undefined : message });
+    } catch {
+      return res.status(500).json({ ok: false, error: "That Lounge change did not go through. Nothing was posted." });
+    }
+  }
   const sku = String(action?.sku || "");
   if (!action || !SKU_RULE.test(sku)) return res.status(400).json({ ok: false, error: "Nothing to confirm." });
 

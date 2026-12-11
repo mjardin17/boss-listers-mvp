@@ -27,7 +27,7 @@ export type IntakeDeps = {
 
 const MIN_CONFIDENCE = 0.55;
 const MAX_PHOTOS_SEEN = 4;
-const PAID_HELD: AiProviderId[] = ["openai", "anthropic"];
+const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
 const NEXT: Record<IntakeStage, IntakeStage> = { identify: "listing", listing: "price", price: "draft", draft: "review", review: "review" };
 
 const hold = (allowPaid: boolean): ProviderOptions["hold"] => (p) => (PAID_HELD.includes(p) && !allowPaid ? "paid buddy held" : null);
@@ -109,6 +109,10 @@ async function checkPrice(item: IntakeItem, deps: IntakeDeps) {
 }
 
 async function basePrice(item: IntakeItem, deps: IntakeDeps) {
+  if (item.manualPrice != null && Number.isFinite(Number(item.manualPrice))) {
+    const price = Number(item.manualPrice);
+    return { price: { suggested: price, basis: item.price?.basis || "none" as const, note: "Set by Josh in Buddy chat." }, note: `Kept Josh's price of $${price.toFixed(2)}.` };
+  }
   const found = await deps.priceLookup(item.draft.title || "");
   if (!found) {
     return { price: { suggested: null, basis: "none" as const, note: "No real listed prices found. You set the price." }, note: "No real price data, so no price guessed." };

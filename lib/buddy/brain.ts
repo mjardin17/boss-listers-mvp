@@ -13,7 +13,7 @@ export type BuddyContext = { page?: string; lessons: Lesson[]; allowPaid: boolea
 export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; provider?: AiProviderId; model?: string };
 
 const MAX_STEPS = 4;
-const PAID_HELD: AiProviderId[] = ["openai", "anthropic"];
+const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
 
 export function buildSystem(ctx: BuddyContext): string {
   const lessons = lessonsForPrompt(ctx.lessons);
@@ -21,7 +21,9 @@ export function buildSystem(ctx: BuddyContext): string {
     "You are the Boss Buddy, a helper inside Josh's reseller app BossListers. Talk like a friendly person, short and plain.",
     `Josh is on this page right now: ${ctx.page || "unknown"}.`,
     "Use tools to read real inventory and sales. Never invent items, prices or sales. If a tool shows nothing, say so.",
-    "You can never post or change a price yourself. Use propose_post or propose_price; Josh sees a confirm card and presses Confirm.",
+    "You can never post or change a price yourself. Use propose_post or propose_price for existing stock; Josh sees a confirm card and presses Confirm.",
+    "For Buddy Lounge questions, use lounge_summary for counts and waiting items, lounge_search for a named item, and propose_lounge_action for approve/reject/move/price. Never guess a Lounge item ID: search by name first. Lounge actions always require Josh to press the confirm card. Lounge actions only modify the private intake queue/draft and must NEVER post, publish, list, or send anything to a selling site.",
+    "If Josh asks for a Lounge action, restate the exact item and planned change in the confirmation card. Do not claim it is done until confirmation runs.",
     "If Josh corrects you, say what you will do differently. The app saves the lesson for you.",
     lessons ? `Lessons Josh already taught you (follow them):\n${lessons}` : "",
     TOOL_HELP,
@@ -29,8 +31,9 @@ export function buildSystem(ctx: BuddyContext): string {
   ].filter(Boolean).join("\n\n");
 }
 
-export function providerHold(allowPaid: boolean): ProviderOptions["hold"] {
-  return (p) => (PAID_HELD.includes(p) && !allowPaid ? "paid buddy held (Buddy Lounge: Allow paid buddies is off)" : null);
+export function providerHold(_allowPaid: boolean): ProviderOptions["hold"] {
+  // Buddy Lounge requests run on the free chain only, even if another app feature permits paid models.
+  return (p) => (PAID_HELD.includes(p) ? "paid AI disabled for Buddy chat" : null);
 }
 
 export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: BuddyDeps, options: ProviderOptions = {}): Promise<BuddyAnswer> {

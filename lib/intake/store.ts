@@ -38,6 +38,8 @@ export type IntakeItem = {
   status: IntakeStatus;
   draft: IntakeDraft;
   price: IntakePrice | null;
+  /** Explicit owner-entered Lounge price, preserved over automated price lookup. */
+  manualPrice?: number | null;
   sku: string | null;
   log: IntakeLog[];
   error: string | null;

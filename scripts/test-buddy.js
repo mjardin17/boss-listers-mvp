@@ -41,13 +41,13 @@ test("price and post are proposals only, never executed", async () => {
   assert.ok(!none.action);
 });
 
-test("paid buddies are held unless the Lounge allows them; deepseek stays in the chain", async () => {
+test("Buddy chat is free-only and holds every paid provider", async () => {
   assert.ok(router.PROVIDER_ORDER.includes("deepseek"));
   const held = brain.providerHold(false);
   assert.ok(held("openai") && held("anthropic"));
-  assert.equal(held("deepseek"), null);
+  assert.ok(held("deepseek"));
   assert.equal(held("groq"), null);
-  assert.equal(brain.providerHold(true)("openai"), null);
+  assert.ok(brain.providerHold(true)("openai"));
 });
 
 test("a buddy turn runs a tool then answers, and a proposal makes a card", async () => {
