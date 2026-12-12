@@ -56,7 +56,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - price_check {"sku":"..."} : look up current real eBay sold comps before listing; reports no data honestly if unavailable.
 - bundle_suggestions {"limit":10} : suggest bundles from real slow stock; suggestions only, no listing is created.
 - shipping_status {"orderId":"..."} : inspect real orders; this app has no label purchase integration, so never claim a label or shipment was made.
-- propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo posting is not wired here.
+- propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
 - make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
@@ -133,7 +133,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const nl=String.fromCharCode(10);const draft=`${item.title||item.sku}${Number(item.price)>0?` — $${Number(item.price).toFixed(2)}`:""}${facts?`${nl}${facts}`:""}${nl}More details: ${url}`;
     return{result:{target,draft,sourceSku:item.sku,note:"Draft only. Review community rules and post it yourself; no platform API was called."}};
   }
-  if(name==="promotion_capabilities") return {result:{storeFeed:"https://jardinsoutpost.pages.dev/feed.csv",googleMerchantCenterApi:false,metaFeedBuilder:true,metaCatalogAutomaticRefresh:false,facebookInstagramPhotoPosting:true,pinterestPhotoPosting:false,tiktokInboxUpload:true,dailyScheduler:false,saleAttributionCapture:false,tiktokDraftCsv:"/my-store",note:"No autopilot scheduler, Merchant Center integration, Pinterest photo poster, or store checkout attribution receiver is installed in this repo. Feed/catalog setup and scheduled daily execution require the missing external integrations."}};
+  if(name==="promotion_capabilities") return {result:{storeFeed:"https://jardinsoutpost.pages.dev/feed.csv",googleMerchantCenterApi:false,metaFeedBuilder:true,metaCatalogAutomaticRefresh:false,facebookInstagramPhotoPosting:true,pinterestPhotoPosting:Boolean(process.env.PINTEREST_ACCESS_TOKEN&&process.env.PINTEREST_BOARD_ID),tiktokInboxUpload:true,dailyScheduler:false,saleAttributionCapture:false,bookEngine:true,tiktokDraftCsv:"/my-store",note:"No autopilot scheduler, Merchant Center integration, Pinterest photo poster, or store checkout attribution receiver is installed in this repo. Feed/catalog setup and scheduled daily execution require the missing external integrations."}};
   if(name==="propose_daily_photo"||name==="propose_daily_short"){
     const items=(await deps.listProducts()).filter(p=>p.status==="active"&&p.published===true&&Number(p.quantity)>0&&p.image_url);
     const item=items.sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured))||new Date(a.updated_at||0).getTime()-new Date(b.updated_at||0).getTime())[0];

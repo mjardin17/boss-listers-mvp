@@ -26,6 +26,7 @@ const { resolveVideoAddress } = require("../../../lib/commercialFiles");
 const { uploadPublicImage } = require("../../../lib/supabaseStorage");
 const { getTikTokAccessToken } = require("../../../lib/tiktokAccount");
 const { getProductForCommercial } = require("../../../lib/supabaseInventory");
+const { PinterestShopConnector } = require("../../../lib/channels/PinterestShopConnector");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const poster = new MultiPlatformPoster();
@@ -51,7 +52,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try{const item=await getStockItem(owner.tenantId,sku);if(!item||item.status!=="active"||item.published!==true||Number(item.quantity)<=0||!item.image_url)return res.status(409).json({ok:false,error:"This product is no longer active, published, in stock, and photo-ready."});
       const claim=await claimDailyPromotion(owner.tenantId,"daily_social",sku);if(!claim.ok)return res.status(409).json({ok:false,error:`A daily social post was already attempted for ${claim.date}.`});
       const results:Record<string,any>={};for(const platform of ["facebook","instagram"]){const caption=itemPostCaption(item,"https://jardinsoutpost.pages.dev",{source:platform,campaign:`daily-${claim.date}`});results[platform]=await postPhotoByUrl(platform,{imageUrl:item.image_url,caption},{live:true,confirm:PUBLISH_CONFIRM});}
-      const successes=Object.values(results).filter((r:any)=>r?.success).length;await finishPromotion(owner.tenantId,claim.id,successes===2?"success":successes?"partial":"failed",results);
+      if(process.env.PINTEREST_ACCESS_TOKEN&&process.env.PINTEREST_BOARD_ID){try{const caption=itemPostCaption(item,"https://jardinsoutpost.pages.dev",{source:"pinterest",campaign:`daily-${claim.date}`});const connector=new PinterestShopConnector();results.pinterest=await connector.createListing({title:item.title,description:caption,image_url:item.image_url,url:`https://jardinsoutpost.pages.dev/product/${item.slug||encodeURIComponent(item.sku)}`});}catch(error:any){results.pinterest={success:false,error:error.message||"Pinterest pin failed"};}}else results.pinterest={success:false,error:"Pinterest requires PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID."};
+      const successes=Object.values(results).filter((r:any)=>r?.success||r?.id).length;await finishPromotion(owner.tenantId,claim.id,successes===2?"success":successes?"partial":"failed",results);
       const summary=Object.entries(results).map(([p,r]:[string,any])=>`${p}: ${r.success?"posted":r.error||"not posted"}`).join("; ");return res.status(200).json({ok:successes>0,results,message:`${summary}. Pinterest photo posting is not wired in this app. Links include UTM campaign tags, but website checkout attribution is not connected.`});
     }catch(error:any){return res.status(502).json({ok:false,error:error.message||"Daily social post failed. No other platform was changed."});}
   }
