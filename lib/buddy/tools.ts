@@ -35,7 +35,7 @@ export type ToolOutcome = { result: unknown; action?: ProposedAction; actions?: 
 
 // Pages the buddy may open for Josh. Only these paths, never a free-typed URL.
 export const PAGES: Record<string, string> = {
-  storefronts: "/storefronts", stores: "/storefronts", home: "/home", stock: "/stock", inventory: "/inventory",
+  storefronts: "/storefronts", stores: "/storefronts", home: "/home", stock: "/stock", inventory: "/inventory", sourcing: "/sourcing",
   orders: "/orders", channels: "/channels", accounts: "/connected-accounts", cards: "/cards", "card-vault": "/card-vault",
   "card-scan": "/card-scan", post: "/post", social: "/social", inbox: "/inbox", research: "/research",
   dropship: "/dropship", history: "/history", capture: "/capture", drafts: "/channels/create-listing", variation: "/channels/create-listing", "create-listing": "/channels/create-listing",
@@ -53,6 +53,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
+- open_page {"page":"sourcing"} : open the Sourcing Finder for rising items, source comparisons and the saved buy list. Nothing is purchased.
 - sales_recent {"days":7} : orders and money in the last N days.
 - propose_store_request {"text":"..."} : propose saving a larger website change request for Lovable's manual queue; user must confirm, and the request is never sent to Lovable.
 - propose_store_edit {"query":"ornaments","field":"on_sale|featured|published|price|description","value":true} : find matching real products and propose store changes; each needs a confirmation card before the shared Supabase row changes.
