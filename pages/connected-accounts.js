@@ -211,6 +211,17 @@ export default function ConnectedAccountsPage() {
   useEffect(() => {
     if (!requireSession()) return;
     checkAll();
+    // Buddy Live reconnect alerts use a single link into the existing OAuth
+    // kickoff; the provider consent screen is the only place secrets/scopes
+    // are exchanged. sessionStorage prevents duplicate redirects in StrictMode.
+    const target = new URLSearchParams(window.location.search).get("connect");
+    const allowed = [...MARKETPLACE_IDS, "pinterest"];
+    const guard = `boss_reconnect_started_${target}`;
+    const startedAt = Number(sessionStorage.getItem(guard) || 0);
+    if (allowed.includes(target) && Date.now() - startedAt > 30_000) {
+      sessionStorage.setItem(guard, String(Date.now()));
+      handleConnect(target);
+    }
   }, [checkAll]);
 
   async function handleConnect(id) {
