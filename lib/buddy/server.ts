@@ -21,7 +21,8 @@ export function depsForTenant(tenantId: string): BuddyDeps {
       const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
       const { data, error } = await supabase
         .from("orders").select("*, order_items(*)").eq("tenant_id", tenantId)
-        .gte("created_at", sinceIso).order("created_at", { ascending: false }).limit(200);
+        .or(`sold_at.gte.${sinceIso},and(sold_at.is.null,created_at.gte.${sinceIso})`)
+        .order("sold_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(200);
       if (error) throw new Error(error.message);
       return data || [];
     },

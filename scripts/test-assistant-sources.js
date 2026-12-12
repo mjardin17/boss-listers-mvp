@@ -73,11 +73,13 @@ test("an eBay fulfillment order becomes a record too", () => {
     orderId: "o3",
     fulfillmentStatus: "AWAITING_SHIPMENT",
     buyerUsername: "jbuyer",
+    creationDate: "2026-11-23T10:00:00Z",
     lastUpdatedDate: "2026-11-24T10:00:00Z",
     lineItems: [{ title: "Toy car", quantity: 1 }],
   });
   assert.equal(order.id, "ebay:o3");
   assert.equal(order.needsShipping, true);
+  assert.equal(order.placedAt, "2026-11-23T10:00:00Z");
   assert.equal(order.itemTitle, "Toy car");
 });
 
