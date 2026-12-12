@@ -4,6 +4,7 @@ const { requireSession } = require("../../../lib/requireSession");
 const { readAllStorefronts } = require("../../../lib/storefrontsAll");
 const { listItems } = require("../../../lib/intake/store");
 const { getConnectionHealth } = require("../../../lib/connectionKeeper");
+const { createClient } = require("@supabase/supabase-js");
 
 export default async function handler(req, res) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
@@ -42,5 +43,13 @@ export default async function handler(req, res) {
     const stores = await readAllStorefronts();
     for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", orderId: String(order.orderId), text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: order.createdAt || order.soldAt || null });
   } catch { alerts.push({ id: "inventory-read-error", type: "failure", text: "Storefront activity could not be checked.", at: null }); }
-  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe });
+  let morningRun = null;
+  try {
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const { data } = await db.from("morning_run_reports").select("run_date,status,report,created_at").eq("tenant_id", session.tenantId).order("run_date", { ascending: false }).limit(1).maybeSingle();
+      morningRun = data || null;
+    }
+  } catch { /* Morning Run summary is additive; retain the rest of Buddy Live. */ }
+  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe, morningRun });
 }

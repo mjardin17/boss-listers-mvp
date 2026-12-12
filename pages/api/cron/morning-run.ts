@@ -1,0 +1,131 @@
+import type { NextApiRequest, NextApiResponse } from "next";
+import { runTool } from "../../../lib/buddy/tools";
+import { depsForTenant } from "../../../lib/buddy/server";
+import { forwardLesson, saveLesson } from "../../../lib/buddy/lessons";
+import { getConnectionHealth } from "../../../lib/connectionKeeper";
+import { loadInboxContext } from "../../../lib/assistant/inboxContext";
+import { composeDraft } from "../../../lib/assistant/draftComposer";
+import { loadDrafts, loadVoiceProfile, makeId, saveDraft } from "../../../lib/assistant/store";
+import { recipientForConversation } from "../../../lib/assistant/sources/recipients";
+import { scanTrending, searchCheapestSources } from "../../../lib/sourcingService";
+import { fetchSoldComps } from "../../../lib/compsIntelligence";
+
+const { createClient } = require("@supabase/supabase-js");
+const { runMorningRun } = require("../../../lib/morningRun");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const execFileAsync = promisify(execFile);
+export const config = { maxDuration: 600 };
+
+function constantTimeEqual(a: string, b: string) {
+  const crypto = require("node:crypto");
+  const left = Buffer.from(a || "");
+  const right = Buffer.from(b || "");
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
+  const secret = process.env.CRON_SECRET || process.env.MORNING_RUN_SECRET;
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (!secret || !constantTimeEqual(supplied, secret)) return res.status(401).json({ ok: false, error: "Unauthorized" });
+  const timezone = process.env.MORNING_RUN_TIMEZONE || "America/New_York";
+  const localParts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+  const local = Object.fromEntries(localParts.map((part) => [part.type, part.value]));
+  if (local.hour !== "06") return res.status(200).json({ ok: true, skipped: true, reason: "Outside the configured local 6 a.m. run window." });
+  const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
+  if (!tenantId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({ ok: false, error: "Morning Run storage or owner tenant is not configured." });
+
+  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const runDate = `${local.year}-${local.month}-${local.day}`;
+  const { data: claim, error: claimError } = await db.from("morning_run_reports").insert({ tenant_id: tenantId, run_date: runDate, status: "running", report: {} }).select("id").single();
+  if (claimError) {
+    if (claimError.code === "23505") {
+      const { data } = await db.from("morning_run_reports").select("report,status,run_date").eq("tenant_id", tenantId).eq("run_date", runDate).maybeSingle();
+      return res.status(200).json({ ok: true, duplicate: true, report: data?.report || null, status: data?.status || "running" });
+    }
+    return res.status(503).json({ ok: false, error: "Could not claim the daily Morning Run." });
+  }
+
+  const deps = depsForTenant(tenantId);
+  const steps: Record<string, (ctx: any) => Promise<any>> = {
+    inventory_sync: async () => {
+      // The existing unattended script is the sole write path; it requires its explicit safety flag.
+      try {
+        await execFileAsync(process.execPath, ["scripts/inventory-count-sync.js", "--auto", "--confirm", "SYNC_ALL_SAFE"], { cwd: process.cwd(), timeout: 240000, maxBuffer: 2 * 1024 * 1024 });
+      } catch {
+        // Do not copy raw connector output into a user-visible summary or lesson; it can contain sensitive upstream details.
+        throw new Error("Existing inventory sync failed; check its run log for details.");
+      }
+      return { detail: "Existing inventory sync completed in its confirmed safe-auto mode." };
+    },
+    relist_price_drop: async () => {
+      const { result, actions = [] } = await runTool("stale_inventory", { days: 30 }, deps) as any;
+      return { detail: `${Number(result?.found) || 0} stale items checked. True relisting is not supported by the existing channel connector.`, approvals: (actions as any[]).map((action: any) => ({ type: action.type, sku: action.sku, title: action.title, summary: action.summary, action })) };
+    },
+    cross_post: async () => {
+      const products = (await deps.listProducts()).filter((item: any) => item.status === "active" && Number(item.quantity) > 0).slice(0, 8);
+      const approvals: any[] = [];
+      for (const product of products) {
+        const draft: any = await runTool("crosspost_draft", { sku: product.sku }, deps);
+        if (draft.action) approvals.push({ type: draft.action.type, sku: draft.action.sku, title: draft.action.title, summary: draft.action.summary, action: draft.action });
+      }
+      return { detail: `Prepared ${approvals.length} cross-post approval${approvals.length === 1 ? "" : "s"}; nothing was published.`, approvals };
+    },
+    buyer_replies: async () => {
+      const inbox = await loadInboxContext();
+      const conversations = inbox?.inbox?.conversations || [];
+      const voice = await loadVoiceProfile();
+      const drafts = await loadDrafts();
+      const waiting = conversations.filter((conversation: any) => (conversation.messages || []).some((message: any) => message.direction !== "out"));
+      let created = 0;
+      for (const conversation of waiting) {
+        if (drafts.some((draft: any) => draft.conversationId === conversation.id && ["draft", "approved"].includes(draft.status))) continue;
+        const inbound = (conversation.messages || []).filter((message: any) => message.direction !== "out");
+        const message = inbound[inbound.length - 1];
+        if (!message) continue;
+        const composed = await composeDraft({ message, order: null, voice, extraFacts: [conversation.itemTitle ? `Item: ${conversation.itemTitle}` : "", `Store: ${conversation.store}`].filter(Boolean).join("\n") });
+        const recipient = recipientForConversation(conversation);
+        const now = new Date().toISOString();
+        await saveDraft({ id: makeId("draft"), messageId: message.id, source: conversation.store, conversationId: conversation.id, buyer: conversation.buyer, recipientId: recipient.id || null, to: conversation.store === "email" ? message.from : conversation.buyer, subject: composed.reply.subject || conversation.subject, body: composed.reply.body, provider: composed.provider, model: composed.model, status: "draft", editedByUser: false, createdAt: now, updatedAt: now, approvedBody: null, approvedAt: null, sentAt: null, sendError: null });
+        created++;
+      }
+      return { detail: `${waiting.length} buyer conversation${waiting.length === 1 ? "" : "s"} checked; ${created} reply draft${created === 1 ? "" : "s"} prepared. Nothing was sent.`, ...(waiting.length ? { approvals: [{ type: "buyer_replies", title: "Review buyer replies", summary: `${created} new draft${created === 1 ? "" : "s"}; ${waiting.length} buyer conversation${waiting.length === 1 ? "" : "s"} checked`, href: "/inbox" }] } : {}) };
+    },
+    sourcing_finder: async () => {
+      const orders = await deps.listOrders(new Date(Date.now() - 90 * 86400000).toISOString());
+      const candidates = await (scanTrending as any)({ orders, limit: 8 });
+      const researched = await Promise.all(candidates.slice(0, 3).map(async (candidate: any) => {
+        const result = await (searchCheapestSources as any)(candidate.title, { fetchComps: (query: string) => fetchSoldComps({ query, source: "morning_run_sourcing", stage: "sourcing_finder" }) });
+        return { title: candidate.title, soldComps: result.soldComps, offers: (result.offers || []).slice(0, 3).map((offer: any) => ({ source: offer.source, title: offer.title, url: offer.url, price: offer.price, shippingCost: offer.shippingCost, estimatedProfit: offer.estimatedProfit })) };
+      }));
+      const offerCount = researched.reduce((count: number, row: any) => count + row.offers.length, 0);
+      return { detail: `Sourcing Finder refreshed ${candidates.length} recent-sales candidates and checked ${researched.length} against configured sources (${offerCount} offers). No purchases were made.`, sourcingResults: researched, ...(candidates.length ? { approvals: [{ type: "sourcing_review", title: "Review sourcing candidates", summary: `${candidates.length} candidates; ${offerCount} source offers. Prices are included only when returned by the source.`, href: "/sourcing" }] } : {}) };
+    },
+    connection_keeper: async () => {
+      const snapshot = await fetch(`${process.env.SUPABASE_URL}/functions/v1/connection-keeper`, { method: "POST", headers: { Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`, "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(15000) });
+      if (!snapshot.ok) throw new Error(`Connection Keeper snapshot failed (HTTP ${snapshot.status}).`);
+      const health = await getConnectionHealth(tenantId, process.env, undefined as any);
+      const needsYou = health?.whatNeedsMe || [];
+      return { detail: `${needsYou.length ? `${needsYou.length} connection issue${needsYou.length === 1 ? "" : "s"} need attention.` : "Connection Keeper refreshed account health."}`, ...(needsYou.length ? { approvals: needsYou.map((item: any) => ({ type: "connection", title: item.label || "Reconnect an account", summary: item.text || "Review connection health", href: item.reconnectUrl || "/connected-accounts" })) } : {}) };
+    },
+    morning_message: async () => {
+      const { result } = await runTool("morning_money", {}, deps) as any;
+      return { detail: result?.message || result?.summary || JSON.stringify(result).slice(0, 1200), morningMessage: result };
+    },
+  };
+
+  try {
+    const report = await runMorningRun({ steps, saveLesson: async (lesson: any) => {
+      const saved = saveLesson(lesson);
+      if (saved.added) await forwardLesson(saved.added);
+      return saved;
+    } });
+    const { error } = await db.from("morning_run_reports").update({ status: report.steps.some((step: any) => step.status === "failed") ? "completed_with_failures" : "completed", report }).eq("id", claim.id).eq("tenant_id", tenantId);
+    if (error) throw new Error("Morning Run finished but its summary could not be saved.");
+    return res.status(200).json({ ok: true, report });
+  } catch (error: any) {
+    await db.from("morning_run_reports").update({ status: "failed", report: { error: String(error?.message || error).slice(0, 200) } }).eq("id", claim.id).eq("tenant_id", tenantId);
+    return res.status(500).json({ ok: false, error: "Morning Run report could not be saved." });
+  }
+}
