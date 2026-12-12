@@ -43,13 +43,17 @@ export default async function handler(req, res) {
     const stores = await readAllStorefronts();
     for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", orderId: String(order.orderId), text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: order.createdAt || order.soldAt || null });
   } catch { alerts.push({ id: "inventory-read-error", type: "failure", text: "Storefront activity could not be checked.", at: null }); }
-  let morningRun = null;
+  let morningRun = null, listingDrafts = [];
   try {
     if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
       const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
       const { data } = await db.from("morning_run_reports").select("run_date,status,report,created_at").eq("tenant_id", session.tenantId).order("run_date", { ascending: false }).limit(1).maybeSingle();
       morningRun = data || null;
+      if (session.tenantId === process.env.PLATFORM_OWNER_TENANT_ID) {
+        const drafts = await db.from("morning_listing_posts").select("product_id,marketplace,run_date,draft").eq("tenant_id",session.tenantId).eq("state","draft").order("created_at",{ascending:false});
+        listingDrafts = drafts.data || [];
+      }
     }
   } catch { /* Morning Run summary is additive; retain the rest of Buddy Live. */ }
-  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe, morningRun });
+  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe, morningRun, listingDrafts });
 }

@@ -1,3 +1,4 @@
+import { buildCrossListDrafts } from "../../../lib/crossListEngine/adaptListing";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { runTool } from "../../../lib/buddy/tools";
 import { depsForTenant } from "../../../lib/buddy/server";
@@ -27,7 +28,8 @@ function constantTimeEqual(a: string, b: string) {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
+  // Vercel cron sends GET; the existing command-line scheduler sends POST.
+  if (req.method !== "POST" && req.method !== "GET") { res.setHeader("Allow", "GET, POST"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
   const secret = process.env.CRON_SECRET || process.env.MORNING_RUN_SECRET;
   const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!secret || !constantTimeEqual(supplied, secret)) return res.status(401).json({ ok: false, error: "Unauthorized" });
@@ -66,6 +68,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (saved.added) await forwardLesson(saved.added);
     return saved;
   };
+  const { review, proposeGaps } = require("../../../lib/buddy/listingReview");
+  let scanned: Awaited<ReturnType<typeof review>>;
+  async function listingScan() {
+    if (!scanned) scanned = await review(db, tenantId);
+    return scanned;
+  }
   const steps: Record<string, (ctx: any) => Promise<any>> = {
     inventory_sync: async () => {
       // The existing unattended script is the sole write path; it requires its explicit safety flag.
@@ -77,18 +85,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return { detail: "Existing inventory sync completed in its confirmed safe-auto mode." };
     },
+    profit_leaks: async () => {
+      const { detail, approvals } = await listingScan();
+      return { detail, approvals };
+    },
     relist_price_drop: async () => {
       const { result, actions = [] } = await runTool("stale_inventory", { days: 30 }, deps) as any;
-      return { detail: `${Number(result?.found) || 0} stale items checked. True relisting is not supported by the existing channel connector.`, approvals: (actions as any[]).map((action: any) => ({ type: action.type, sku: action.sku, title: action.title, summary: action.summary, action })) };
+      const scan = await listingScan();
+      const safe = actions.filter((action:any) => !scan.holdPrices.has(action.sku) && action.to >= scan.floors.get(action.sku));
+      return { detail: `${Number(result?.found) || 0} stale items checked. ${actions.length-safe.length} cuts withheld for review or missing margin data. No automatic relisting.`, approvals: safe.map((action: any) => ({ type: action.type, sku: action.sku, title: action.title, summary: action.summary, action })) };
     },
     cross_post: async () => {
-      const products = (await deps.listProducts()).filter((item: any) => item.status === "active" && Number(item.quantity) > 0).slice(0, 8);
-      const approvals: any[] = [];
-      for (const product of products) {
-        const draft: any = await runTool("crosspost_draft", { sku: product.sku }, deps);
-        if (draft.action) approvals.push({ type: draft.action.type, sku: draft.action.sku, title: draft.action.title, summary: draft.action.summary, action: draft.action });
-      }
-      return { detail: `Prepared ${approvals.length} cross-post approval${approvals.length === 1 ? "" : "s"}; nothing was published.`, approvals };
+      const scan = await listingScan();
+      const orders = await deps.listOrders(new Date(Date.now() - 90 * 86400000).toISOString());
+      return proposeGaps(scan, orders, runDate, buildCrossListDrafts, async (product:any, platform:string) => {
+        const draft = await runTool("propose_post", { sku: product.sku, platforms:[platform] }, {
+          ...deps, listProducts: async () => [product],
+        });
+        return draft.action;
+      });
     },
     new_listing_content: async () => {
       const { data: previousRuns, error: previousError } = await db.from("morning_run_reports").select("report,created_at").eq("tenant_id", tenantId).lt("run_date", runDate).order("run_date", { ascending: false }).limit(30);

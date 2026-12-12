@@ -1,3 +1,4 @@
+import { buildCrossListDrafts } from "../../../lib/crossListEngine/adaptListing";
 // pages/api/buddy/confirm.ts
 // POST { action } -> runs ONE confirmed action the buddy proposed.
 // Everything is re-checked against the real item here; nothing the browser
@@ -47,6 +48,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const action = req.body?.action;
   if (req.body?.commandMode === true && !isPhoneCommandAction(action?.type) && !["store_edit","store_request"].includes(action?.type)) {
     return res.status(403).json({ ok: false, error: "Command can only confirm private Lounge or price changes. Selling-site posts are disabled." });
+  }
+  if (action?.source === "cross_gap" && action.type === "post_listing") {
+    const owner = await requireOwnerSession(req,res);
+    if (!owner) return;
+    const { confirmGap } = require("../../../lib/buddy/listingReview");
+    const { localDateKey } = require("../../../lib/readOnlyFeed");
+    const today = localDateKey(new Date(),process.env.MORNING_RUN_TIMEZONE || "America/New_York");
+    try {
+      const result = await confirmGap(promotionDb(), owner.tenantId, action, buildCrossListDrafts,
+        async (item:any, platform:string) => {
+          const {json}:any = await postSavedProduct({ tenantId:owner.tenantId, poster, loadProduct:async()=>item,
+            body:{productSKU:item.sku,platforms:[platform],confirmLive:LIVE_CONFIRM} });
+          return json.results?.[platform];
+        },today);
+      if (!result) return res.status(409).json({ok:false,error:"Draft expired, changed, or already attempted. Check the listing before posting."});
+      return res.json({ok:true,message:result.savedDraft ? "Saved to approved drafts. Nothing was posted." : `Posted to ${action.platforms[0]}.`});
+    } catch {
+      return res.status(502).json({ok:false,error:"Publication not confirmed. Check the channel before trying again."});
+    }
   }
   if (action?.type === "ads_decision") {
     const owner = await requireOwnerSession(req, res);
@@ -144,6 +164,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (action.type === "set_price") {
+      if (action.from != null && Number(action.from) !== Number(item.price)) return res.status(409).json({ok:false,error:"The saved price changed. Review it again."});
       const edit = editableFields(item, { price: action.to });
       if (!edit.ok) return res.status(400).json({ ok: false, error: edit.error });
       const updated = await updateStockItem(session.tenantId, sku, edit.changes, item.updated_at);

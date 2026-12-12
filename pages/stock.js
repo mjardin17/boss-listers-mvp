@@ -334,6 +334,9 @@ export default function StockPage() {
   useEffect(() => {
     if (!data || pickedStage.current) return;
     pickedStage.current = true;
+    const requested = new URLSearchParams(window.location.search).get("sku");
+    const selected = requested && data.items.find(item => item.sku === requested);
+    if (selected) { setStage(selected.stage); openEdit(selected); return; }
     const first = ["needs_review", "intake", "ready", "listed"].find((s) => data.summary[s].items > 0);
     if (first) setStage(first);
   }, [data]);
