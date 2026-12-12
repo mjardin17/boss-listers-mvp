@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
+import { processPhotoChunks } from "../lib/buddy/photoBatch";
 
 const C = { bg: "#0c121c", panel: "#141a24", raised: "#1b2330", ink: "#eef2f7", muted: "#98a6b8", amber: "#f2b632", green: "#6fbf8e", red: "#e8917f" };
 const button = { minHeight: 52, border: 0, borderRadius: 12, padding: "12px 16px", fontSize: 16, fontWeight: 700, touchAction: "manipulation", cursor: "pointer" };
@@ -78,35 +79,39 @@ export default function CommandDesk() {
   }
 
   async function pickVariationPhotos(files) {
-    const picked = Array.from(files || []).slice(0, 50);
+    const picked = Array.from(files || []);
     if (picked.length < 2) { setMessages((list) => [...list, { role: "buddy", text: "Choose at least two photos for a variation listing." }]); return; }
+    if (picked.length > 1000) { setMessages((list) => [...list, { role: "buddy", text: "That exceeds the 1,000-photo practical batch limit. Please split it into smaller batches." }]); return; }
     const id = `variation-${Date.now()}`;
     const shots = [];
+    setCards((list) => [...list, { id, type: "variation_setup", summary: `Preparing ${picked.length} photos`, progress: { completed: 0, total: picked.length, percent: 0 }, phase: "preparing", state: "working" }]);
     try {
-      for (const file of picked) { const small = await shrinkPhoto(file); shots.push({ base64: await fileToBase64(small), mime: small.type || "image/jpeg" }); }
+      for (let i=0;i<picked.length;i++) { const small = await shrinkPhoto(picked[i]); shots.push({ base64: await fileToBase64(small), mime: small.type || "image/jpeg" }); setCards(list=>list.map(c=>c.id===id?{...c,progress:{completed:i+1,total:picked.length,percent:Math.round((i+1)/picked.length*100)},summary:`Preparing ${i+1} of ${picked.length} photos`}:c)); }
       photosRef.current[id] = shots;
-      setMessages((list) => [...list, { role: "user", text: `Attached ${shots.length} photos in this order.` }, { role: "buddy", text: "Choose how many consecutive photos belong to each option. I will keep all photos grouped on that option." }]);
-      setCards((list) => [...list, { id, type: "variation_setup", summary: `${shots.length} ordered photos`, photosPerOption: 1, state: "ask" }]);
-    } catch { setMessages((list) => [...list, { role: "buddy", text: "I could not prepare those photos. Try smaller or fewer images." }]); }
+      setMessages((list) => [...list, { role: "user", text: `Attached ${shots.length} photos.` }, { role: "buddy", text: "I will compare all photos, group the same physical items regardless of order, tag each shot, and flag blur or duplicates. You can correct any group in chat." }]);
+      setCards((list) => list.map(c=>c.id===id?{...c,summary:`${shots.length} photos ready for automatic grouping`,progress:null,phase:null,state:"ask"}:c));
+    } catch { setCards(list=>list.map(c=>c.id===id?{...c,state:"failed",phase:"preparing",summary:"Photo preparation failed. Reattach the batch.",result:"No photos analyzed."}:c)); setMessages((list) => [...list, { role: "buddy", text: "I could not prepare those photos. Try smaller or fewer images." }]); }
   }
 
   async function readVariationPhotos(card) {
     const shots = photosRef.current[card.id]; if (!shots) return;
-    const per = Math.max(1, Number(card.photosPerOption) || 1), count = Math.ceil(shots.length / per);
-    if (count < 2 || count > 50) { setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "failed", result: "Choose a group size that creates 2 to 50 options." } : c)); return; }
-    setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "working" } : c));
-    try { const data = await apiJson("/api/buddy/variation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "suggest", photosPerOption: per, photos: shots.map((p) => ({ imageBase64: p.base64, mediaType: p.mime })) }) });
-      setCards((list) => list.map((c) => c.id === card.id ? { ...c, type: "variation_review", draft: data.draft, photosPerOption: per, summary: data.reply, state: "ask" } : c));
-      setMessages((list) => [...list, { role: "buddy", text: data.reply }]);
-    } catch (e) { setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "failed", result: e.message } : c)); }
+    let completedChunkResults=card.chunkResults||[];
+    try {
+      const processed=await processPhotoChunks({photos:shots,initialResults:card.chunkResults||[],analyzeChunk:async(chunk)=>apiJson("/api/buddy/variation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"analyze_chunk",photos:chunk.map(p=>({index:p.index,imageBase64:p.base64,mediaType:p.mime}))})}),onProgress:p=>setCards(list=>list.map(c=>c.id===card.id?{...c,state:"working",phase:"analyzing",chunkResults:card.chunkResults,progress:{...p,percent:Math.round(p.completed/Math.max(1,p.total)*100)},summary:`Analyzed ${p.completed} of ${p.total} photos`}:c))});
+      completedChunkResults=processed.chunkResults;
+      setCards(list=>list.map(c=>c.id===card.id?{...c,state:"working",phase:"grouping",chunkResults:processed.chunkResults,progress:{completed:shots.length,total:shots.length,percent:100},summary:`Matching physical items across ${shots.length} photos...`}:c));
+      const data=await apiJson("/api/buddy/variation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"group",analyses:processed.analyses})});
+      setCards(list=>list.map(c=>c.id===card.id?{...c,type:"variation_review",draft:data.draft,analyses:data.analyses,chunkResults:processed.chunkResults,progress:null,phase:null,summary:data.reply,state:"ask"}:c));
+      setMessages(list=>[...list,{role:"buddy",text:data.reply}]);
+    } catch(e) { setCards(list=>list.map(c=>c.id===card.id?{...c,state:"failed",phase:e.failedChunk!=null?"analyzing":"grouping",chunkResults:e.chunkResults||completedChunkResults,progress:{completed:e.completed||0,total:e.total||shots.length,percent:Math.round((e.completed||0)/Math.max(1,shots.length)*100)},result:`${e.message} Tap Resume; finished chunks will be skipped.`}:c)); }
   }
 
   async function saveVariationDraft(card) {
     const shots = photosRef.current[card.id]; if (!shots) return;
     setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "working" } : c));
-    try { const groups=[]; const per=Math.max(1,Number(card.photosPerOption)||1);
-      for(let i=0;i<shots.length;i+=per){const urls=[];for(const photo of shots.slice(i,i+per)){const r=await authedFetch("/api/uploads/image",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({imageBase64:photo.base64,imageMediaType:photo.mime,imageFilename:"variation-photo.jpg"})});const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||"Photo upload failed");urls.push(j.url)}groups.push(urls)}
-      const d=card.draft;const payload={parent:{title:d.title,description:d.description,condition:d.condition,category:d.category,image_urls:groups.flat()},variations:d.options.map((o,i)=>({name:o.name,price:o.price,quantity:o.quantity,condition:o.condition||d.condition,image_urls:groups[i]||[],attributes:{size:o.size,color:o.color}})),buying:{multiPick:false,bundles:[],lotSwitch:true}};
+    try { const groups=[];const d=card.draft;
+      for(const option of d.options){const indexes=Array.isArray(option.photoIndexes)?option.photoIndexes:[];const ordered=[...indexes].sort((a,b)=>a===option.mainPhotoIndex?-1:b===option.mainPhotoIndex?1:a-b);const urls=[];for(const index of ordered){const photo=shots[index];if(!photo)throw new Error(`Photo ${index+1} is missing; attach the batch again.`);const r=await authedFetch("/api/uploads/image",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({imageBase64:photo.base64,imageMediaType:photo.mime,imageFilename:"variation-photo.jpg"})});const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||"Photo upload failed");urls.push(j.url)}groups.push(urls)}
+      const payload={parent:{title:d.title,description:d.description,condition:d.condition,category:d.category,image_urls:groups.flat()},variations:d.options.map((o,i)=>({name:o.name,price:o.price,quantity:o.quantity,condition:o.condition||d.condition,image_urls:groups[i]||[],attributes:{size:o.size,color:o.color}})),buying:{multiPick:false,bundles:[],lotSwitch:true}};
       const result=await apiJson("/api/listings/variation-drafts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       setCards((list)=>list.map((c)=>c.id===card.id?{...c,state:"done",result:`Saved private multi-variation draft ${result.parent_sku}. Nothing is live.`}:c));
     }catch(e){setCards((list)=>list.map((c)=>c.id===card.id?{...c,state:"failed",result:e.message}:c))}
@@ -119,6 +124,11 @@ export default function CommandDesk() {
     const next = [...messages, { role: "user", text }];
     setMessages(next);
     setBusy(true);
+    const reviewCard=cards.find(card=>card.type==="variation_review"&&card.state==="ask");
+    if(reviewCard){
+      try{const grouping=/\b(move|group|combine|merge|split|separate|photo\s*\d+.*option|option\s*\d+.*photo)\b/i.test(text);const data=await apiJson("/api/buddy/variation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(grouping&&reviewCard.analyses?{action:"group",analyses:reviewCard.analyses,correction:text}:{action:"edit",draft:reviewCard.draft,instruction:text})});setCards(list=>list.map(c=>c.id===reviewCard.id?{...c,draft:data.draft,analyses:data.analyses||c.analyses,summary:data.reply||"Updated the variation draft. Review it before saving."}:c));setMessages(list=>[...list,{role:"buddy",text:data.reply||"Updated the variation draft."}]);}
+      catch(error){setMessages(list=>[...list,{role:"buddy",text:error.message||"I couldn't update that variation draft."}]);}finally{setBusy(false)}return;
+    }
     try {
       const data = await apiJson("/api/buddy/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -230,8 +240,9 @@ export default function CommandDesk() {
         </div>)}
         {cards.filter((card) => card.state !== "cancelled").map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
           <b>{card.type?.startsWith("variation") ? "Variation photos · private draft" : "Check this change"}</b><p style={{ margin: "6px 0 10px", lineHeight: 1.4 }}>{card.summary}</p>
-          {card.type === "variation_setup" && card.state === "ask" && <div style={{ display: "grid", gap: 8 }}><label>Photos per option, in the order attached <select value={card.photosPerOption} onChange={(e) => setCards((list) => list.map((x) => x.id === card.id ? { ...x, photosPerOption: Number(e.target.value) } : x))} style={{ display: "block", minHeight: 48, padding: 8, marginTop: 6 }}>{Array.from({length:10},(_,i)=>i+1).map(n=><option key={n} value={n}>{n} photo{n===1?'':'s'} per option</option>)}</select></label><button type="button" onClick={() => readVariationPhotos(card)} style={{ ...button, background: C.amber, color: C.bg }}>Read photos and prepare draft</button></div>}
-          {card.type === "variation_review" && card.state === "ask" && <div><ul>{card.draft.options.map((o,i)=><li key={i}>{i+1}. {o.name} · size {o.size||"unknown"} · color {o.color||"unknown"} · condition {o.condition||card.draft.condition}</li>)}</ul><button type="button" onClick={() => saveVariationDraft(card)} style={{ ...button, background: C.amber, color: C.bg }}>Yes, save private draft</button><button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink, marginLeft: 8 }}>Cancel</button></div>}
+          {card.progress && <div style={{ margin: "8px 0" }}><progress value={card.progress.percent||0} max="100" style={{width:"100%",height:16}}/><small style={{display:"block",color:C.muted}}>{card.progress.completed}/{card.progress.total} photos · {card.phase==="grouping"?"matching same physical items":`${card.progress.percent}%`}</small></div>}
+          {card.type === "variation_setup" && (card.state === "ask" || (card.state === "failed" && card.phase !== "preparing")) && <div style={{ display: "grid", gap: 8 }}><p>Buddy will match the same physical item across the whole batch, independent of order.</p><button type="button" onClick={() => readVariationPhotos(card)} style={{ ...button, background: C.amber, color: C.bg }}>{card.state === "failed" ? "Resume failed chunk" : "Analyze and group photos"}</button></div>}
+          {card.type === "variation_review" && card.state === "ask" && <div><ul>{card.draft.options.map((o,i)=><li key={i}>{i+1}. {o.name} · size {o.size||"unknown"} · color {o.color||"unknown"} · condition {o.condition||card.draft.condition}<small style={{display:"block",color:C.muted}}>{(o.photoDetails||[]).map(p=>`#${p.index+1} ${p.role}${p.blurry?" · blurry":""}${p.duplicateOf!=null?` · duplicate of #${p.duplicateOf+1}`:""}${p.index===o.mainPhotoIndex?" · main":""}`).join(" · ")}</small></li>)}</ul><button type="button" onClick={() => saveVariationDraft(card)} style={{ ...button, background: C.amber, color: C.bg }}>Yes, save private draft</button><button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink, marginLeft: 8 }}>Cancel</button></div>}
           {!card.type?.startsWith("variation") && card.state === "ask" && <div style={{ display: "flex", gap: 8 }}>
             <button type="button" onClick={() => confirmCard(card)} style={{ ...button, background: C.amber, color: C.bg, flex: 1 }}>Yes, confirm</button>
             <button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink }}>Cancel</button>

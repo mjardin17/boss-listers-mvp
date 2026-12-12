@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { authedFetch, getSession } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
+import { processPhotoChunks } from "../lib/buddy/photoBatch";
 
 const GROUND = "#0e1522";
 const PANEL = "#151e2d";
@@ -148,21 +149,25 @@ export default function BuddyBubble() {
   // A stack of photos: keep them in memory and ask Josh which way to go.
   async function sendStack(files) {
     if (busy) return;
-    const list = files.slice(0, 50);
+    const list = files;
+    if (list.length > 1000) { add({ role: "buddy", text: "That is over 1,000 photos. Please split the batch so the review stays manageable." }); return; }
     setBusy(true);
     add({ role: "user", text: `📷 ${list.length} photos` });
+    const id = `s-${Date.now()}`;
+    setCards((old) => [...old, { id, type: "stack", count: list.length, perItem: 1, state: "working", phase: "preparing", progress: { completed: 0, total: list.length, percent: 0 }, result: "Preparing photos..." }]);
     try {
       const shots = [];
-      for (const picked of list) {
-        const file = await shrinkPhoto(picked);
-        shots.push({ base64: await fileToBase64(file), mime: file.type || "image/jpeg", name: picked.name || "photo.jpg" });
+      for (let i=0;i<list.length;i++) {
+        const file = await shrinkPhoto(list[i]);
+        shots.push({ base64: await fileToBase64(file), mime: file.type || "image/jpeg", name: list[i].name || "photo.jpg" });
+        setCard(id, { state: "working", phase: "preparing", progress: { completed: i+1, total: list.length, percent: Math.round((i+1)/list.length*100) }, result: `Preparing ${i+1} of ${list.length} photos...` });
       }
-      const id = `s-${Date.now()}`;
       photos.current[id] = shots;
-      add({ role: "buddy", text: `Got ${shots.length} photos${files.length > 50 ? " (I kept the first 50)" : ""}. Run them through the pile, or build one variation listing with photos grouped by option?` });
-      setCards((list2) => [...list2, { id, type: "stack", count: shots.length, perItem: 1, variationPerItem: 1, state: "ask" }]);
+      add({ role: "buddy", text: `Got ${shots.length} photos. Run them through the pile, or let me identify and group the same items for a variation listing?` });
+      setCard(id, { state: "ask", phase: null, progress: null, result: "" });
     } catch {
-      add({ role: "buddy", text: "I couldn't read those photos. Try again.", tone: "error" });
+      setCard(id, { state: "failed", phase: "preparing", result: "I couldn't prepare that batch. Please reattach the photos." });
+      add({ role: "buddy", text: "I couldn't prepare those photos. Try again.", tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -213,24 +218,23 @@ export default function BuddyBubble() {
     const shots = photos.current[card.id];
     if (!shots) { setCard(card.id, { state: "failed", result: "The photos are gone after a reload. Send them again." }); return; }
     if (shots.length < 2) { setCard(card.id, { state: "failed", result: "A variation listing needs at least 2 photos." }); return; }
-    const photosPerOption = Math.max(1, Number(card.variationPerItem) || 1);
-    const optionCount = Math.ceil(shots.length / photosPerOption);
-    if (optionCount < 2 || optionCount > 50) { setCard(card.id, { state: "failed", result: "Choose a group size that makes 2 to 50 options." }); return; }
-    setCard(card.id, { state: "working", result: `Reading ${shots.length} photos as ${optionCount} options...` });
     try {
-      const res = await authedFetch("/api/buddy/variation", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "suggest", photosPerOption, photos: shots.map((s) => ({ imageBase64: s.base64, mediaType: s.mime })) }),
+      const processed = await processPhotoChunks({ photos: shots, initialResults: card.chunkResults || [],
+        analyzeChunk: async (chunk) => {
+          const res = await authedFetch("/api/buddy/variation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyze_chunk", photos: chunk.map((p) => ({ index: p.index, imageBase64: p.base64, mediaType: p.mime })) }) });
+          return res.json().catch(() => ({ ok: false, error: "Photo chunk returned an invalid response." }));
+        },
+        onProgress: (progress) => setCard(card.id, { state: "working", phase: "analyzing", chunkResults: card.chunkResults, progress: { ...progress, percent: Math.round(progress.completed / Math.max(1, progress.total) * 100) }, result: `Analyzed ${progress.completed} of ${progress.total} photos (chunk ${progress.chunkCount}).` }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.ok) throw new Error(json.error || "I couldn't read those photos.");
-      setCard(card.id, { state: "done", result: "Building a variation listing below." });
+      setCard(card.id, { state: "working", phase: "grouping", chunkResults: processed.chunkResults, progress: { completed: shots.length, total: shots.length, chunkCount: processed.chunkCount, percent: 100 }, result: `Matching physical items across all ${shots.length} photos...` });
+      const response = await authedFetch("/api/buddy/variation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "group", analyses: processed.analyses }) });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok || !json.ok) { const error = new Error(json.error || "Grouping did not finish. Resume to retry grouping."); error.phase = "grouping"; error.chunkResults = processed.chunkResults; error.completed = shots.length; error.total = shots.length; error.chunkCount = processed.chunkCount; throw error; }
+      photos.current[card.id] = shots;
+      setCard(card.id, { type: "variation", draft: json.draft, analyses: json.analyses, chunkResults: processed.chunkResults, progress: null, phase: null, editing: false, state: "ask", result: "" });
       add({ role: "buddy", text: json.reply });
-      const vid = `v-${Date.now()}`;
-      photos.current[vid] = shots;
-      setCards((list) => [...list, { id: vid, type: "variation", draft: json.draft, photosPerOption, editing: false, state: "ask" }]);
     } catch (e) {
-      setCard(card.id, { state: "failed", result: e.message });
+      setCard(card.id, { state: "failed", phase: e.phase || "analyzing", chunkResults: e.chunkResults || card.chunkResults || [], progress: { completed: e.completed || 0, total: e.total || shots.length, chunkCount: e.chunkCount || Math.ceil(shots.length / 8), percent: Math.round((e.completed || 0) / shots.length * 100) }, result: `${e.message} Your completed chunks are saved here; tap Resume to continue.` });
     }
   }
 
@@ -238,13 +242,14 @@ export default function BuddyBubble() {
     setMessages((list) => [...list, { role: "user", text }]);
     setBusy(true);
     try {
+      const groupingCorrection = /\b(move|group|combine|merge|split|separate|photo\s*\d+.*option|option\s*\d+.*photo)\b/i.test(text);
       const res = await authedFetch("/api/buddy/variation", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "edit", draft: card.draft, instruction: text }),
+        body: JSON.stringify(groupingCorrection && card.analyses ? { action: "group", analyses: card.analyses, correction: text } : { action: "edit", draft: card.draft, instruction: text }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) { add({ role: "buddy", text: json.error || "I couldn't change that.", tone: "error" }); return; }
-      setCard(card.id, { draft: json.draft });
+      setCard(card.id, { draft: json.draft, ...(json.analyses ? { analyses: json.analyses } : {}) });
       add({ role: "buddy", text: json.reply });
     } catch {
       add({ role: "buddy", text: "I could not reach the app. Try again.", tone: "error" });
@@ -262,10 +267,13 @@ export default function BuddyBubble() {
     setCard(card.id, { state: "working", result: "Uploading photos and saving the draft..." });
     try {
       const imageGroups = [];
-      const per = Math.max(1, Number(card.photosPerOption) || 1);
-      for (let i = 0; i < shots.length; i += per) {
+      const autoGrouped = card.draft.options.some((option) => Array.isArray(option.photoIndexes) && option.photoIndexes.length);
+      const legacyPer = Math.max(1, Number(card.photosPerOption) || 1);
+      for (const [optionIndex, option] of card.draft.options.entries()) {
+        const indexes = autoGrouped ? (Array.isArray(option.photoIndexes) ? option.photoIndexes : []) : shots.slice(optionIndex * legacyPer, (optionIndex + 1) * legacyPer).map((_, j) => optionIndex * legacyPer + j);
+        const ordered = [...indexes].sort((a, b) => (a === option.mainPhotoIndex ? -1 : b === option.mainPhotoIndex ? 1 : a - b));
         const groupUrls = [];
-        for (const shot of shots.slice(i, i + per)) groupUrls.push(await uploadShot(shot));
+        for (const index of ordered) { if (!shots[index]) throw new Error(`Photo ${index + 1} is missing. Reattach the photo batch.`); groupUrls.push(await uploadShot(shots[index])); }
         imageGroups.push(groupUrls);
       }
       const d = card.draft;
@@ -373,20 +381,17 @@ export default function BuddyBubble() {
               <div key={card.id} style={{ background: GROUND, borderRadius: 14, padding: 14 }}>
                 <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "lounge_action" ? `Needs your OK: ${card.operation} Lounge item` : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
                 {card.type !== "stack" && card.type !== "variation" && <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>}
-                {card.type === "stack" && card.state === "ask" && (
+                {card.progress && <div style={{ margin: "8px 0" }}><progress value={card.progress.percent || 0} max="100" style={{ width: "100%", height: 16 }} /><div style={{ color: MUTED, fontSize: 12 }}>{card.progress.completed}/{card.progress.total} photos · {card.phase === "grouping" ? "matching same physical items" : `${card.progress.percent}%`}</div></div>}
+                {card.type === "stack" && (card.state === "ask" || (card.state === "failed" && card.phase !== "preparing")) && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
                     <label style={{ fontSize: 13, color: MUTED }}>Photos per item in the pile{" "}
                       <select value={card.perItem} onChange={(e) => setCard(card.id, { perItem: Number(e.target.value) })} style={{ background: RAISED, color: INK, border: 0, borderRadius: 6, padding: "4px 6px" }}>
                         {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
                       </select>
                     </label>
-                    <label style={{ fontSize: 13, color: MUTED }}>Variation: photos per option in sent order (example: 5 photos × 10 options){" "}
-                      <select value={card.variationPerItem || 1} onChange={(e) => setCard(card.id, { variationPerItem: Number(e.target.value) })} style={{ background: RAISED, color: INK, border: 0, borderRadius: 6, padding: "4px 6px" }}>
-                        {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
-                      </select>
-                    </label>
+                    <div style={{ color: MUTED, fontSize: 13 }}>Buddy compares every photo and groups matching physical items, regardless of order.</div>
                     <button type="button" onClick={() => stackToPile(card)} style={button(AMBER, GROUND)}>Run them through the pile</button>
-                    <button type="button" onClick={() => stackToVariation(card)} style={button(RAISED, INK)}>Build a variation listing</button>
+                    <button type="button" onClick={() => stackToVariation(card)} style={button(RAISED, INK)}>{card.state === "failed" ? "Resume photo grouping" : "Let Buddy group into a variation draft"}</button>
                     <button type="button" onClick={() => cancel(card)} style={button(GROUND, MUTED)}>Cancel</button>
                   </div>
                 )}
@@ -410,7 +415,7 @@ export default function BuddyBubble() {
                       <>
                         <strong>{card.draft.title}</strong>
                         {card.draft.options.map((o, i) => (
-                          <div key={i} style={{ color: INK }}>{i + 1}. {o.name}{o.size ? `, size ${o.size}` : ""}{o.color ? `, ${o.color}` : ""}: {o.quantity} @ {o.price != null ? `$${Number(o.price).toFixed(2)}` : "no price"}</div>
+                          <div key={i} style={{ color: INK }}>{i + 1}. {o.name}{o.size ? `, size ${o.size}` : ""}{o.color ? `, ${o.color}` : ""}{o.condition ? `, ${o.condition}` : ""}: {o.quantity} @ {o.price != null ? `$${Number(o.price).toFixed(2)}` : "no price"}<small style={{ display: "block", color: MUTED }}>{(o.photoDetails||[]).map(p => `#${p.index+1} ${p.role}${p.blurry ? " · blurry" : ""}${p.duplicateOf!=null ? ` · duplicate of #${p.duplicateOf+1}` : ""}${p.index===o.mainPhotoIndex ? " · main photo" : ""}`).join(" · ")}</small></div>
                         ))}
                       </>
                     )}
