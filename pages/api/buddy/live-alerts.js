@@ -1,8 +1,8 @@
 const fs = require("fs");
 const path = require("path");
-const { requireSession } = require("../../lib/requireSession");
-const { readAllStorefronts } = require("../../lib/storefrontsAll");
-const { listItems } = require("../../lib/intake/store");
+const { requireSession } = require("../../../lib/requireSession");
+const { readAllStorefronts } = require("../../../lib/storefrontsAll");
+const { listItems } = require("../../../lib/intake/store");
 
 export default async function handler(req, res) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
