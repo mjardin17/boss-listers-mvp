@@ -103,6 +103,9 @@ async function handlePaid(supabase, tenantId, body) {
       buyer_email: body.email || null,
       order_status: "paid",
       total_price: totalPrice,
+      utm_source: body.utm_source || body.custom_fields?.utm_source || null,
+      utm_medium: body.utm_medium || body.custom_fields?.utm_medium || null,
+      utm_campaign: body.utm_campaign || body.custom_fields?.utm_campaign || null,
     })
     .select()
     .single();
