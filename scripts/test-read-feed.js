@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { checkReadKey, stockItem, orderRow } = require("../lib/readOnlyFeed");
+const { checkReadKey, stockItem, orderRow, mergeFeedOrders } = require("../lib/readOnlyFeed");
 
 const KEY = "k".repeat(40);
 
@@ -20,6 +20,29 @@ test("orders in the feed carry no buyer details", () => {
   assert.equal(row.soldAt, "2026-12-09T14:00:00Z");
   assert.equal(row.createdAt, "2026-12-09T14:00:00Z");
   assert.ok(!/Pat|example\.com|Main St/.test(text));
+});
+
+test("Shelfline sales merge live eBay orders with stored orders and expose platform date as createdAt", () => {
+  const rows = mergeFeedOrders([
+    { id: "db1", marketplace: "payhip", marketplace_order_id: "P1", total_price: "4.50", created_at: "2026-12-12T10:00:00Z", sold_at: null },
+    { id: "db2", marketplace: "ebay", marketplace_order_id: "E1", total_price: "10.00", sold_at: "2026-12-01T15:30:00Z" },
+  ], { ebay: { sold: { orders: [
+    { orderId: "E1", createdAt: "2026-12-01T15:30:00Z", total: "10.00", items: ["Already imported"] },
+    { orderId: "E2", createdAt: "2026-12-02T16:00:00Z", total: "12.25", lineItems: [{ sku: "S2", title: "Real book", quantity: 1 }] },
+    { orderId: "E3", createdAt: null, total: "99.00", items: ["No verified date"] },
+  ] } } }, [
+    { event_key: "shopify:order:SH-1", marketplace: "shopify", event_type: "sale", sku: "S3", quantity: 1, created_at: "2026-12-12T18:00:00Z", payload: { id: "SH-1", processed_at: "2026-12-04T12:00:00Z", total_price: "8.50" } },
+    { event_key: "shopify:order:SH-2", marketplace: "shopify", event_type: "sale", sku: "S4", quantity: 1, created_at: "2026-12-12T18:00:00Z", payload: { id: "SH-2" } },
+  ]);
+  assert.equal(rows.length, 5);
+  const live = rows.find((row) => row.siteOrderId === "E2");
+  assert.equal(live.createdAt, "2026-12-02T16:00:00.000Z");
+  assert.equal(live.soldAt, live.createdAt);
+  assert.equal(live.items[0].sku, "S2");
+  assert.equal(rows.find((row) => row.siteOrderId === "P1").createdAt, null);
+  assert.equal(rows.find((row) => row.siteOrderId === "E3").createdAt, null);
+  assert.equal(rows.find((row) => row.siteOrderId === "SH-1").createdAt, "2026-12-04T12:00:00.000Z");
+  assert.equal(rows.some((row) => row.siteOrderId === "SH-2"), false);
 });
 
 test("stock items keep only safe fields and https photos", () => {

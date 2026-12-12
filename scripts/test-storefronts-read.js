@@ -98,11 +98,11 @@ test("readSold: any other failure does not claim a permission problem", async ()
 });
 
 test("readSold: returns orders when the read works", async () => {
-  const body = { orders: [{ orderId: "O1", creationDate: "2026-12-01T15:30:00Z", pricingSummary: { total: { value: "9.99" } }, orderFulfillmentStatus: "FULFILLED", lineItems: [{ title: "Book" }] }] };
+  const body = { orders: [{ orderId: "O1", creationDate: "2026-12-01T15:30:00Z", pricingSummary: { total: { value: "9.99", currency: "USD" } }, orderFulfillmentStatus: "FULFILLED", lineItems: [{ title: "Book", sku: "BK-1", quantity: 2, legacyItemId: "L1" }] }] };
   const { fetchImpl } = fakeEbay({ orderBody: body });
   const r = await readSold(BASE, {}, fetchImpl);
   assert.strictEqual(r.available, true);
-  assert.deepStrictEqual(r.orders, [{ orderId: "O1", soldAt: "2026-12-01T15:30:00Z", total: "9.99", status: "FULFILLED", items: ["Book"] }]);
+  assert.deepStrictEqual(r.orders, [{ orderId: "O1", soldAt: "2026-12-01T15:30:00Z", createdAt: "2026-12-01T15:30:00Z", total: "9.99", currency: "USD", status: "FULFILLED", items: ["Book"], lineItems: [{ itemId: "L1", sku: "BK-1", title: "Book", quantity: 2, total: null }] }]);
 });
 
 test("readFacebook: token goes in headers and never in the URL", async () => {
