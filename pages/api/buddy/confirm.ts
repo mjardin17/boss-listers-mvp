@@ -22,13 +22,12 @@ const { postSavedProduct } = require("../../../lib/postSavedProduct");
 const { LIVE_CONFIRM } = require("../../../lib/liveConfirm");
 const { createClient } = require("@supabase/supabase-js");
 const { requireOwnerSession } = require("../../../lib/requireSession");
-const { postPhotoByUrl, postVideoByUrl, itemPostCaption, itemProductUrl, PUBLISH_CONFIRM } = require("../../../lib/socialMediaPosters");
+const { postVideoByUrl, itemPostCaption, PUBLISH_CONFIRM } = require("../../../lib/socialMediaPosters");
 const { makeCommercial } = require("../../../lib/commercialMaker");
 const { resolveVideoAddress } = require("../../../lib/commercialFiles");
 const { uploadPublicImage } = require("../../../lib/supabaseStorage");
 const { getTikTokAccessToken } = require("../../../lib/tiktokAccount");
 const { getProductForCommercial } = require("../../../lib/supabaseInventory");
-const { PinterestShopConnector } = require("../../../lib/channels/PinterestShopConnector");
 const { buildLowContentBook } = require("../../../lib/kdp/bookEngine");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -49,17 +48,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.body?.commandMode === true && !isPhoneCommandAction(action?.type) && !["store_edit","store_request"].includes(action?.type)) {
     return res.status(403).json({ ok: false, error: "Command can only confirm private Lounge or price changes. Selling-site posts are disabled." });
   }
+  if (action?.type === "ads_decision") {
+    const owner = await requireOwnerSession(req, res);
+    if (!owner) return;
+    try {
+      const result = await require("../../../lib/ads/service").service(owner.tenantId).decide(action.id, action.decision);
+      return res.json({ ok: true, ...result });
+    } catch {
+      return res.status(409).json({ok:false,error:"Check the current proposal, budget, live configuration and platform status before retrying."});
+    }
+  }
   if(action?.type==="kdp_book_draft") { const owner=await requireOwnerSession(req,res);if(!owner)return;const kinds=["ornament_checklist","diecast_checklist","reseller_logbook","inventory_tracker"];if(!kinds.includes(action.kind))return res.status(400).json({ok:false,error:"Choose a supported low-content book type."});try{const inventory=await listStock(owner.tenantId);const source=inventory.filter((p:any)=>p.status==="active"&&p.published===true).map((p:any)=>({title:p.title,sku:p.sku,category:p.category,condition:p.condition,quantity:p.quantity}));const draft=buildLowContentBook(action.kind,source);const trimSize: "6x9" | "8.5x11"=action.trimSize==="8.5x11"?"8.5x11":"6x9";const input={author:{penName:"Jardins Outpost"},book:{title:draft.title,subtitle:draft.subtitle,language:"en",genre:"Nonfiction",audience:"Collectors and resellers",manuscript:draft.manuscript,trimSize}};const pkg=buildKdpPackage(input);pkg.metadata.keywords=draft.keywords;pkg.metadata.descriptionPlain=draft.description;pkg.metadata.descriptionHtml=`<p>${draft.description}</p>`;const persisted=await persistKdpPackage(owner.userId,pkg,{reviewDraft:true});return res.status(persisted?200:503).json({ok:Boolean(persisted),draftStatus:"review_draft",uploadToKdp:false,persisted,metadata:pkg.metadata,input:pkg.input,error:persisted?undefined:"KDP draft storage is unavailable; configure Supabase KDP tables and service credentials."});}catch(error:any){return res.status(500).json({ok:false,error:error.message||"Could not save the KDP draft."});}}
   if(action?.type==="daily_social_post"){
     const owner=await requireOwnerSession(req,res);if(!owner)return;
     const sku=String(action.sku||"");if(!SKU_RULE.test(sku))return res.status(400).json({ok:false,error:"Choose a real store SKU."});
     try{const item=await getStockItem(owner.tenantId,sku);const imageUrl=[item?.image_url,...(Array.isArray(item?.image_urls)?item.image_urls:[])].find((value:any)=>/^https:\/\//i.test(String(value||"")));if(!item||item.status!=="active"||item.published!==true||Number(item.quantity)<=0||!imageUrl)return res.status(409).json({ok:false,error:"This product is no longer active, published, in stock, and photo-ready."});
       const expected=action.expected||{};if((expected.title&&expected.title!==item.title)||(expected.price!=null&&Number(expected.price)!==Number(item.price))||(expected.imageUrl&&expected.imageUrl!==imageUrl)||(expected.slug&&expected.slug!==(item.slug||""))||(expected.shipping_cost!==undefined&&Number(expected.shipping_cost??0)!==Number(item.shipping_cost??0)))return res.status(409).json({ok:false,error:"This listing changed after the draft. Refresh Morning Run and review the updated content."});
-      const claim=await claimDailyPromotion(owner.tenantId,"daily_social",sku);if(!claim.ok)return res.status(409).json({ok:false,error:`A daily social post was already attempted for ${claim.date}.`});
-      const postItem={...item,image_url:imageUrl};const results:Record<string,any>={};for(const platform of ["facebook","instagram"]){const caption=itemPostCaption(postItem,"https://jardinsoutpost.pages.dev",{source:platform,campaign:`daily-${claim.date}`});results[platform]=await postPhotoByUrl(platform,{imageUrl,caption},{live:true,confirm:PUBLISH_CONFIRM});}
-      if(process.env.PINTEREST_ACCESS_TOKEN&&process.env.PINTEREST_BOARD_ID){try{const caption=itemPostCaption(postItem,"https://jardinsoutpost.pages.dev",{source:"pinterest",campaign:`daily-${claim.date}`});const connector=new PinterestShopConnector();results.pinterest=await connector.createListing({title:item.title,description:caption,image_url:imageUrl,url:itemProductUrl(postItem,"https://jardinsoutpost.pages.dev",{source:"pinterest",campaign:`daily-${claim.date}`})});}catch(error:any){results.pinterest={success:false,error:error.message||"Pinterest pin failed"};}}else results.pinterest={success:false,error:"Pinterest requires PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID."};
-      const successes=Object.values(results).filter((r:any)=>r?.success||r?.id).length;await finishPromotion(owner.tenantId,claim.id,successes===Object.keys(results).length?"success":successes?"partial":"failed",results);
-      const summary=Object.entries(results).map(([p,r]:[string,any])=>`${p}: ${r.success||r.id?"posted":r.error||"not posted"}`).join("; ");return res.status(200).json({ok:successes>0,results,message:`${summary}. Every destination link includes UTM campaign tags; checkout attribution is not connected.`});
+      const ads = require("../../../lib/ads/service").service(owner.tenantId);
+      const { status, results } = await ads.postDaily({ ...item, image_url: imageUrl });
+      if (status === "duplicate") return res.status(409).json({ok:false,error:"A daily social post was already attempted today."});
+      const message = Object.entries(results).map(([platform, value]: [string, any]) => `${platform}: ${value.success ? "posted" : "not posted"}`).join("; ");
+      return res.status(200).json({ok:status!=="failed",results,message});
     }catch(error:any){return res.status(502).json({ok:false,error:error.message||"Daily social post failed. No other platform was changed."});}
   }
   if(action?.type==="tiktok_inbox_short"){

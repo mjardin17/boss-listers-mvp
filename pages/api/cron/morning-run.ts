@@ -192,6 +192,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const needsYou = health?.whatNeedsMe || [];
       return { detail: `${needsYou.length ? `${needsYou.length} connection issue${needsYou.length === 1 ? "" : "s"} need attention.` : "Connection Keeper refreshed account health."}`, ...(needsYou.length ? { approvals: needsYou.map((item: any) => ({ type: "connection", title: item.label || "Reconnect an account", summary: item.text || "Review connection health", href: item.reconnectUrl || "/connected-accounts" })) } : {}) };
     },
+    ads: async () => {
+      const { service } = require("../../../lib/ads/service");
+      const { generateText } = require("../../../lib/assistant/providerRouter");
+      const orders = await deps.listOrders(new Date(Date.now() - 400 * 86400000).toISOString());
+      return service(tenantId, db).morning(orders, generateText, saveLesson);
+    },
     morning_message: async () => {
       const { result } = await runTool("morning_money", {}, deps) as any;
       return { detail: result?.message || result?.summary || JSON.stringify(result).slice(0, 1200), morningMessage: result };

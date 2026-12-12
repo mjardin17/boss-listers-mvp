@@ -72,8 +72,10 @@ test("the new-listing content step runs before inbox work and only posts through
   const confirm = require("node:fs").readFileSync(require("node:path").join(__dirname, "../pages/api/buddy/confirm.ts"), "utf8");
   assert.match(confirm, /requireOwnerSession\(req,res\)/);
   assert.match(confirm, /expected\.imageUrl&&expected\.imageUrl!==imageUrl/);
-  assert.match(confirm, /postPhotoByUrl\(platform/);
-  assert.match(confirm, /connector\.createListing\(/);
+  assert.match(confirm, /ads\.postDaily\(/);
+  const posting = require("node:fs").readFileSync(require("node:path").join(__dirname, "../lib/ads/service.js"), "utf8");
+  assert.match(posting, /postPhotoByUrl\(\s*platform/);
+  assert.match(posting, /connector\.createListing\(/);
   const buddy = require("node:fs").readFileSync(require("node:path").join(__dirname, "../pages/buddy-live.js"), "utf8");
   assert.match(buddy, /item\.type==="new_listing_content"/);
   assert.match(buddy, /Yes — Post to Pinterest, Facebook & Instagram/);

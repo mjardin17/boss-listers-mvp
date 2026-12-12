@@ -14,6 +14,7 @@ const API_ROOT = path.join(__dirname, "..", "pages", "api");
 // Reviewed as intentionally public: they authenticate by other means
 // (signature/state/secret) or expose nothing.
 const PUBLIC_ALLOWLIST = new Set([
+  "ads-webhook.js", // timestamped raw-body HMAC
   "health.js",
   "empire/health.js", // Empire OS health: what is set up, no data or values
   "debug-buckets.js", // returns 410
