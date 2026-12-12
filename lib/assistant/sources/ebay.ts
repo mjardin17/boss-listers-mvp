@@ -192,7 +192,7 @@ export function normalizeEbayFulfillment(order: any): OrderRecord | null {
     itemCount: items.reduce((sum: number, item: any) => sum + Math.max(1, Number(item?.quantity || 1)), 0),
     total: null,
     currency: "USD",
-    placedAt: trimmed(order.lastUpdatedDate) || "",
+    placedAt: trimmed(order.creationDate) || trimmed(order.createdDate) || "",
     shipBy: trimmed(order.shipByDate) || null,
     trackingNumber: trimmed(order.trackingNumber) || null,
     needsShipping: status === "AWAITING_SHIPMENT",

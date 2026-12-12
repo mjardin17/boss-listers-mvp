@@ -213,7 +213,7 @@ export default function OrdersPage() {
                       </span>
                     </td>
                     <td style={{ padding: "12px", fontSize: "12px", color: "#666" }}>
-                      {new Date(order.created_at).toLocaleDateString()}
+                      {order.sold_at ? new Date(order.sold_at).toLocaleDateString() : "Date unavailable"}
                     </td>
                     <td style={{ padding: "12px" }}>
                       <button

@@ -14,9 +14,11 @@ test("read feed is off without a long key, and refuses missing or wrong keys", (
 
 test("orders in the feed carry no buyer details", () => {
   const row = orderRow({ id: 1, marketplace: "ebay", marketplace_order_id: "A1", order_status: "paid", total_amount: "42.5",
-    buyer_name: "Pat", buyer_email: "pat@example.com", shipping_address: "1 Main St", order_items: [{ sku: "S1", title: "Jeans", quantity: 1 }], created_at: "2026-12-10" });
+    buyer_name: "Pat", buyer_email: "pat@example.com", shipping_address: "1 Main St", order_items: [{ sku: "S1", title: "Jeans", quantity: 1 }], sold_at: "2026-12-09T14:00:00Z", created_at: "2026-12-10" });
   const text = JSON.stringify(row);
   assert.equal(row.total, 42.5);
+  assert.equal(row.soldAt, "2026-12-09T14:00:00Z");
+  assert.equal(row.createdAt, "2026-12-09T14:00:00Z");
   assert.ok(!/Pat|example\.com|Main St/.test(text));
 });
 

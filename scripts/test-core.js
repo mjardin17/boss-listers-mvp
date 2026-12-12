@@ -374,9 +374,10 @@ test("Meta catalog preview filters to active published inventory and does not pu
 test("sale attribution prefers real UTM and otherwise matches SKU for at most seven days", () => {
   const { attributeSale } = require("../lib/saleAttribution");
   const promo = [{ id: "p1", sku: "FIX-1", kind: "daily_social", status: "success", created_at: "2026-12-08T10:00:00Z" }];
-  assert.equal(attributeSale({ created_at: "2026-12-10T10:00:00Z", raw_data: { utm_source: "instagram" }, order_items: [{ sku: "FIX-1" }] }, promo).source, "instagram");
-  assert.equal(attributeSale({ created_at: "2026-12-10T10:00:00Z", order_items: [{ sku: "fix-1" }] }, promo).confidence, "inferred");
-  assert.equal(attributeSale({ created_at: "2026-12-16T10:00:00Z", order_items: [{ sku: "FIX-1" }] }, promo), null);
+  assert.equal(attributeSale({ sold_at: "2026-12-10T10:00:00Z", raw_data: { utm_source: "instagram" }, order_items: [{ sku: "FIX-1" }] }, promo).source, "instagram");
+  assert.equal(attributeSale({ sold_at: "2026-12-10T10:00:00Z", order_items: [{ sku: "fix-1" }] }, promo).confidence, "inferred");
+  assert.equal(attributeSale({ sold_at: "2026-12-16T10:00:00Z", order_items: [{ sku: "FIX-1" }] }, promo), null);
+  assert.equal(attributeSale({ created_at: "2026-12-10T10:00:00Z", order_items: [{ sku: "FIX-1" }] }, promo), null);
 });
 
 test("low-content KDP draft has seven keywords, a review-only status and page-count-based cover spine", () => {

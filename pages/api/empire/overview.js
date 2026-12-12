@@ -12,7 +12,7 @@ const ORDER_LIMIT = 25;
 async function readOrders(tenantId) {
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
   const { data, error } = await supabase.from("orders").select("*, order_items(*)")
-    .eq("tenant_id", tenantId).order("created_at", { ascending: false }).range(0, ORDER_LIMIT - 1);
+    .eq("tenant_id", tenantId).order("sold_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).range(0, ORDER_LIMIT - 1);
   if (error) throw new Error(error.message);
   return (data || []).map(orderRow);
 }

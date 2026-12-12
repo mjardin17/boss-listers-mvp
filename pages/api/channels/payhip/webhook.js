@@ -18,6 +18,7 @@
 
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
+const { platformSoldAt } = require("../../../../lib/orderDates");
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -102,6 +103,7 @@ async function handlePaid(supabase, tenantId, body) {
       marketplace_order_id: marketplaceOrderId,
       buyer_email: body.email || null,
       order_status: "paid",
+      sold_at: platformSoldAt("payhip", body),
       total_price: totalPrice,
       utm_source: body.utm_source || body.custom_fields?.utm_source || null,
       utm_medium: body.utm_medium || body.custom_fields?.utm_medium || null,

@@ -118,16 +118,16 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const yesterdayStart = new Date(now); yesterdayStart.setUTCHours(0,0,0,0); yesterdayStart.setUTCDate(yesterdayStart.getUTCDate()-1);
     const since = name === "morning_money" ? yesterdayStart.toISOString() : new Date(now - days * 86400000).toISOString();
     const fetchedOrders = await deps.listOrders(since);
-    const orders = name === "morning_money" ? fetchedOrders.filter(o=>{const t=new Date(o.created_at||0).getTime();return t>=yesterdayStart.getTime()&&t<new Date(yesterdayStart.getTime()+86400000).getTime();}) : fetchedOrders;
+    const orders = fetchedOrders.filter(o=>{const t=new Date(o.sold_at||"").getTime();return Number.isFinite(t)&&t>=new Date(since).getTime()&&(name!=="morning_money"||t<new Date(yesterdayStart.getTime()+86400000).getTime());});
     const revenue = orders.reduce((s, o) => s + orderTotal(o), 0);
     if (name === "morning_money") {
       const pending = await deps.listOrders(new Date((deps.now ? deps.now() : Date.now()) - 30 * 86400000).toISOString());
       const ship = pending.filter((o) => !/shipped|fulfilled|delivered/i.test(String(o.fulfillment_status || o.order_status || ""))).slice(0, 20).map((o) => ({ id: o.marketplace_order_id || o.id, marketplace: o.marketplace, items: (o.order_items || []).map((i: any) => i.title || i.product_title || i.sku).filter(Boolean), status: o.fulfillment_status || o.order_status || "unknown" }));
       const slow = (await deps.listProducts()).filter((p) => p.status === "active" && p.updated_at && Date.now() - new Date(p.updated_at).getTime() >= 30 * 86400000).slice(0, 10).map(brief);
-      return { result: { period: "last 24 hours", orders: orders.length, revenue: Math.round(revenue * 100) / 100, sales: orders.slice(0, 10).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.created_at })), toShip: ship, oneFix: slow[0] ? `Review stale listing ${slow[0].title} (${slow[0].sku})` : "No 30-day stale active listings found in current inventory.", dataNote: "Only orders and stock returned by connected account data are included." } };
+      return { result: { period: "last 24 hours", orders: orders.length, revenue: Math.round(revenue * 100) / 100, sales: orders.slice(0, 10).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.sold_at })), toShip: ship, oneFix: slow[0] ? `Review stale listing ${slow[0].title} (${slow[0].sku})` : "No 30-day stale active listings found in current inventory.", dataNote: "Only orders and stock returned by connected account data are included." } };
     }
     return { result: { days, orders: orders.length, revenue: Math.round(revenue * 100) / 100,
-      recent: orders.slice(0, 8).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.created_at })) } };
+      recent: orders.slice(0, 8).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.sold_at })) } };
   }
   if(name==="make_manual_promo_draft"){
     const item=(await deps.listProducts()).find(p=>p.sku===String(a.sku||""));if(!item)return{result:{error:"No saved item with that SKU."}};
