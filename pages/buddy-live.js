@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
+import BuddyBuyerReplies from "../components/BuddyBuyerReplies";
 
 export default function BuddyLive() {
   const [messages, setMessages] = useState([]), [text, setText] = useState(""), [alerts, setAlerts] = useState([]), [pending, setPending] = useState([]), [error, setError] = useState("");
@@ -22,6 +23,7 @@ export default function BuddyLive() {
   }
   return <main style={{maxWidth:760,margin:"auto",padding:20,fontFamily:"system-ui",color:"#f4f0e8",background:"#101827",minHeight:"100vh"}}><h1>Buddy Live</h1><p>Keep this page open. Alerts refresh every minute.</p><button onClick={()=>{if("Notification" in window)Notification.requestPermission();}}>Turn on browser notifications</button>
     <section aria-label="Buddy chat" style={{marginTop:20}}>{messages.map((m,i)=><p key={i}><b>{m.role==="user"?"You":"Buddy"}:</b> {m.text}</p>)}<form onSubmit={send} style={{display:"flex",gap:8}}><input value={text} onChange={e=>setText(e.target.value)} placeholder="Ask Buddy" style={{flex:1,minHeight:48,padding:12}}/><button style={{minHeight:48}}>Send</button></form>{error&&<p role="alert">{error}</p>}{pending.map(card=><article key={card.id} style={{marginTop:12,padding:12,border:"1px solid #d6a441",borderRadius:8}}><b>Needs your yes</b><p>{card.action.summary}</p>{card.state==="ask"&&<><button onClick={()=>confirmAction(card)}>Confirm this action</button><button onClick={()=>setPending(old=>old.filter(x=>x.id!==card.id))} style={{marginLeft:8}}>Not now</button></>}{card.state==="working"&&<p>Working…</p>}{card.result&&<p role="status">{card.result}</p>}</article>)}</section>
+    <BuddyBuyerReplies />
     <h2>Alerts</h2>{alerts.length?alerts.map(a=><article key={a.id} style={{padding:12,borderBottom:"1px solid #354052"}}><b>{a.type}</b> · {a.text}{a.type==="sold"&&a.orderId&&<div><button onClick={()=>setText(`A real sale just came in for order ${a.orderId}. Use short_suggestion to find a similar active item and offer a private Short draft.`)}>Offer a Short for a similar item</button></div>}</article>):<p>No new alerts yet.</p>}
   </main>;
 }

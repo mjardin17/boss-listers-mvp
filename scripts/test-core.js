@@ -385,3 +385,13 @@ test("low-content KDP draft has seven keywords, a review-only status and page-co
   assert.equal(draft.keywords.length, 7); assert.equal(draft.uploadToKdp, false); assert.match(draft.manuscript, /Verified Ornament/); assert.doesNotMatch(draft.manuscript, /Hallmark/);
   const cover = makeSimpleCoverPdf(draft.title, 100, "8.5x11"); assert.match(cover.buffer.toString(), /%PDF-1.4/); assert.equal(cover.trim, "8.5x11"); assert.ok(coverSpineWidthInches(100) > 0);
 });
+
+test("eBay incoming offer messages are classified and listing facts normalize from real GetItem fixtures", () => {
+  const { normalizeEbayConversation, normalizeEbayListingDetails } = loadTsModule("lib/assistant/sources/ebay.ts", { "../types": loadTsModule("lib/assistant/types.ts") });
+  const { offerAmount, offerMessageKind, summarizeSoldComps } = loadTsModule("lib/assistant/offerSupport.ts");
+  const message = normalizeEbayConversation({ conversationId: "c-1", referenceId: "123456789012", latestMessage: { messageBody: "Would you take $42?", senderUsername: "buyer" } });
+  assert.equal(message.kind, "offer"); assert.equal(offerAmount(message.body), 42); assert.equal(offerMessageKind("I would like to make a counter-offer"), "counter_offer");
+  const listing = normalizeEbayListingDetails({ Title: "Fixture item", SellingStatus: { CurrentPrice: { "#text": "49.99" }, QuantitySold: "1" }, Quantity: "3", ConditionDisplayName: "Used", ShippingDetails: { ShippingServiceOptions: { ShippingService: "USPS Ground Advantage", ShippingServiceCost: { "#text": "6.50", CurrencyID: "USD" } } } });
+  assert.equal(listing.title, "Fixture item"); assert.equal(listing.price, 49.99); assert.equal(listing.quantity, 2); assert.equal(listing.shippingCost, 6.5);
+  assert.equal(summarizeSoldComps({ provider: "fixture", items: [{ price: 20 }, { price: 40 }, { price: 30 }] }).median, 30);
+});

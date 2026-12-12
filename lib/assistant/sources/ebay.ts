@@ -20,6 +20,25 @@ import {
 
 type FetchLike = (url: string, init?: Record<string, any>) => Promise<any>;
 
+export function normalizeEbayListingDetails(item:any) {
+  if(!item||typeof item!=="object")return null;
+  const current=item.SellingStatus?.CurrentPrice;
+  const price=Number(typeof current==="object"?current["#text"]:current);
+  const rawServices=item.ShippingDetails?.ShippingServiceOptions;const services:any[]=Array.isArray(rawServices)?rawServices:rawServices?[rawServices]:[];
+  const ship=services[0]||{};const shipCost=Number(typeof ship.ShippingServiceCost==="object"?ship.ShippingServiceCost["#text"]:ship.ShippingServiceCost);
+  return {title:trimmed(item.Title)||null,price:Number.isFinite(price)?price:null,condition:trimmed(item.ConditionDisplayName)||null,quantity:Number.isFinite(Number(item.Quantity)-Number(item.SellingStatus?.QuantitySold||0))?Math.max(0,Number(item.Quantity)-Number(item.SellingStatus?.QuantitySold||0)):null,shippingService:trimmed(ship.ShippingService)||null,shippingCost:Number.isFinite(shipCost)?shipCost:null,shippingCurrency:trimmed(ship.ShippingServiceCost?.CurrencyID)||"USD"};
+}
+
+export async function fetchEbayListingDetails(itemId:string,options:{token:string;fetchImpl?:FetchLike;env?:Record<string,string|undefined>}) {
+  if(!/^\d{6,20}$/.test(String(itemId||"")))throw new Error("eBay listing ID is invalid.");
+  const fetchImpl=options.fetchImpl||(globalThis.fetch as FetchLike),env=options.env||process.env;
+  const {XMLParser}=require("fast-xml-parser");const xml=`<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${itemId}</ItemID><DetailLevel>ReturnAll</DetailLevel></GetItemRequest>`;
+  const response=await fetchImpl(`${ebayBaseUrl(env)}/ws/api.dll`,{method:"POST",headers:{"Content-Type":"text/xml","X-EBAY-API-SITEID":"0","X-EBAY-API-COMPATIBILITY-LEVEL":"1155","X-EBAY-API-CALL-NAME":"GetItem","X-EBAY-API-IAF-TOKEN":options.token},body:xml,signal:typeof AbortSignal!=="undefined"?AbortSignal.timeout(20_000):undefined});
+  const parsed=new XMLParser({ignoreAttributes:false,attributeNamePrefix:"@_"}).parse(await response.text());const result=parsed?.GetItemResponse;
+  if(!response.ok||!result||result.Ack==="Failure")throw new Error(result?.Errors?.LongMessage||`eBay listing detail lookup failed (${response.status}).`);
+  return normalizeEbayListingDetails(result.Item);
+}
+
 export type EbayReadResult<T> = {
   state: "connected" | "not_connected" | "error";
   detail: string;
@@ -107,6 +126,8 @@ export function normalizeEbayConversation(conversation: any): BuyerMessage | nul
   if (!conversationId || !body) return null;
   const referenceId = trimmed(conversation.referenceId) || null;
   const sender = trimmed(latest.senderUsername) || trimmed(latest.senderUserName) || "buyer";
+  const offerText = `${conversation.conversationTitle || latest.subject || ""} ${body}`;
+  const kind = /\bcounter[ -]?offer\b|\bcountered\b/i.test(offerText) ? "counter_offer" : /\boffer\b|\bwould you take\b|\bbest price\b/i.test(offerText) ? "offer" : null;
   return BuyerMessageSchema.parse({
     id: `ebay:${conversationId}`,
     source: "ebay",
@@ -124,7 +145,7 @@ export function normalizeEbayConversation(conversation: any): BuyerMessage | nul
     buyer: sender,
     listingId: referenceId,
     openUrl: `https://www.ebay.com/messages/`,
-    kind: null,
+    kind,
     via: "api",
   });
 }
@@ -254,7 +275,7 @@ export async function fetchEbayConversation(
         buyer: sender,
         listingId: null,
         openUrl: `https://www.ebay.com/messages/`,
-        kind: null,
+        kind: /\bcounter[ -]?offer\b|\bcountered\b/i.test(body) ? "counter_offer" : /\boffer\b|\bwould you take\b|\bbest price\b/i.test(body) ? "offer" : null,
         via: "api",
       });
     })
