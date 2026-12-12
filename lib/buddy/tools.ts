@@ -4,7 +4,7 @@
 // and runs only when Josh presses Confirm (see pages/api/buddy/confirm.ts).
 
 export type Product = {
-  sku: string; title?: string; price?: number | string; quantity?: number; status?: string; condition?: string | null;
+  sku: string; title?: string; price?: number | string; quantity?: number; status?: string; published?: boolean; featured?: boolean; on_sale?: boolean; image_url?: string | null; slug?: string | null; description?: string | null; condition?: string | null;
   cost?: number | string | null; approved_at?: string | null; updated_at?: string; created_at?: string; listed_at?: string;
 };
 
@@ -22,6 +22,10 @@ export type BuddyDeps = {
 export type ProposedAction =
   | { type: "set_price"; sku: string; title: string; from: number; to: number; summary: string }
   | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string }
+  | { type: "store_edit"; sku: string; title: string; changes: Record<string, boolean | number | string>; summary: string }
+  | { type: "store_request"; requestText: string; summary: string }
+  | { type: "daily_social_post"; sku: string; title: string; summary: string }
+  | { type: "tiktok_inbox_short"; sku: string; title: string; summary: string }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = { result: unknown; action?: ProposedAction; actions?: ProposedAction[]; navigate?: string };
@@ -46,10 +50,16 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - sales_recent {"days":7} : orders and money in the last N days.
-- stale_inventory {"days":30} : find real active listings unchanged for at least 30 days and propose price-drop + eBay relist actions. Nothing changes until Josh confirms.
+- propose_store_request {"text":"..."} : propose saving a larger website change request for Lovable's manual queue; user must confirm, and the request is never sent to Lovable.
+- propose_store_edit {"query":"ornaments","field":"on_sale|featured|published|price|description","value":true} : find matching real products and propose store changes; each needs a confirmation card before the shared Supabase row changes.
+- stale_inventory {"days":30} : find real active stock old enough and not found in recent order records; propose price drops for confirmation. True relisting is not supported by the existing connector, so never create a duplicate listing.
 - price_check {"sku":"..."} : look up current real eBay sold comps before listing; reports no data honestly if unavailable.
 - bundle_suggestions {"limit":10} : suggest bundles from real slow stock; suggestions only, no listing is created.
 - shipping_status {"orderId":"..."} : inspect real orders; this app has no label purchase integration, so never claim a label or shipment was made.
+- propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo posting is not wired here.
+- propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
+- promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
+- make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
 - watcher_offers {} : explain the connected API's real offer capability; if no eligible marketplace integration exists, say offers cannot be sent.
 - short_suggestion {"orderId":"..."} : use a real sold order and current inventory to suggest a similar in-stock product and open the existing Short/video maker; never post it.
 - morning_money {} : yesterday's actual sales, orders to ship and one inventory issue to fix, using real data only.
@@ -115,6 +125,37 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     }
     return { result: { days, orders: orders.length, revenue: Math.round(revenue * 100) / 100,
       recent: orders.slice(0, 8).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.created_at })) } };
+  }
+  if(name==="make_manual_promo_draft"){
+    const item=(await deps.listProducts()).find(p=>p.sku===String(a.sku||""));if(!item)return{result:{error:"No saved item with that SKU."}};
+    const target=String(a.target||"collector group").slice(0,80),url=item.slug?`https://jardinsoutpost.pages.dev/product/${encodeURIComponent(item.slug)}`:"https://jardinsoutpost.pages.dev";
+    const facts=[item.condition?`Condition: ${item.condition}.`:"",item.description?item.description:""].filter(Boolean).join(" ");
+    const nl=String.fromCharCode(10);const draft=`${item.title||item.sku}${Number(item.price)>0?` — $${Number(item.price).toFixed(2)}`:""}${facts?`${nl}${facts}`:""}${nl}More details: ${url}`;
+    return{result:{target,draft,sourceSku:item.sku,note:"Draft only. Review community rules and post it yourself; no platform API was called."}};
+  }
+  if(name==="promotion_capabilities") return {result:{storeFeed:"https://jardinsoutpost.pages.dev/feed.csv",googleMerchantCenterApi:false,metaFeedBuilder:true,metaCatalogAutomaticRefresh:false,facebookInstagramPhotoPosting:true,pinterestPhotoPosting:false,tiktokInboxUpload:true,dailyScheduler:false,saleAttributionCapture:false,tiktokDraftCsv:"/my-store",note:"No autopilot scheduler, Merchant Center integration, Pinterest photo poster, or store checkout attribution receiver is installed in this repo. Feed/catalog setup and scheduled daily execution require the missing external integrations."}};
+  if(name==="propose_daily_photo"||name==="propose_daily_short"){
+    const items=(await deps.listProducts()).filter(p=>p.status==="active"&&p.published===true&&Number(p.quantity)>0&&p.image_url);
+    const item=items.sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured))||new Date(a.updated_at||0).getTime()-new Date(b.updated_at||0).getTime())[0];
+    if(!item)return{result:{error:"No active, published, in-stock product with a photo was found."}};
+    const action=name==="propose_daily_photo"?{type:"daily_social_post" as const,sku:item.sku,title:item.title||item.sku,summary:`Post “${item.title||item.sku}” with its real price, photo, store link, and attribution tags to Facebook and Instagram. Pinterest photo posting is not available in the existing poster.`}:{type:"tiktok_inbox_short" as const,sku:item.sku,title:item.title||item.sku,summary:`Create a Short for “${item.title||item.sku}” and upload it to your TikTok Inbox as a draft with the store link. Requires your yes; it will not publish to the public feed.`};
+    return{result:{item:{sku:item.sku,title:item.title,price:Number(item.price),image_url:item.image_url,slug:item.slug},note:"Suggested from real active/published inventory. This is an approval proposal, not a scheduled automation."},action};
+  }
+  if(name==="propose_store_request"){
+    const requestText=String(a.text||"").trim();if(requestText.length<3||requestText.length>2000)return{result:{error:"A site request must be 3–2,000 characters."}};
+    return{result:{ok:true,note:"The request has not been saved or sent yet. Confirm it to add it to the Lovable request list."},action:{type:"store_request",requestText,summary:`Save this website change request for Lovable (not sent): “${requestText.slice(0,180)}”`}};
+  }
+  if (name === "propose_store_edit") {
+    const field=String(a.field||"");if(!["on_sale","featured","published","price","description"].includes(field))return{result:{error:"Store fields available: on_sale, featured, published, price, description."}};
+    const query=String(a.query||"").trim().toLowerCase();if(query.length<2)return{result:{error:"Give me the real product name or category to match."}};
+    const words=query.split(/\\s+/).filter(Boolean),matches=(await deps.listProducts()).filter(p=>words.every(w=>`${p.title||""} ${p.sku} ${p.description||""}`.toLowerCase().includes(w))).slice(0,20);
+    if(!matches.length)return{result:{found:0,error:"No matching store products found. Nothing changed."}};
+    let value:boolean|number|string;
+    if(field==="price"){value=Number(a.value);if(!Number.isFinite(value)||value<0)return{result:{error:"Price must be a real nonnegative number."}};}
+    else if(field==="description"){value=String(a.value||"");if(value.length>5000)return{result:{error:"Description is too long."}};}
+    else value=a.value===true||String(a.value).toLowerCase()==="true"||a.value===1;
+    const actions=matches.map(p=>({type:"store_edit" as const,sku:p.sku,title:p.title||p.sku,changes:{[field]:value},summary:`Save ${field.replace("_"," ")} = ${String(value)} for “${p.title||p.sku}” on the live store`}));
+    return{result:{found:matches.length,note:"Each matching product requires your confirmation before saving."},actions};
   }
   if (name === "stale_inventory") {
     const days = Math.min(Math.max(Number(a.days) || 30, 30), 365);
