@@ -1,16 +1,17 @@
 // lib/assistant/providerRouter.ts
 // Which AI writes the replies.
 //
-// The order is the rule the owner asked for: free first, then cheap, and the
-// next one takes over when one fails, runs out of quota or answers badly.
-// Never remove a provider; add more.
-//   1. Gemini       — free tier
-//   2. Groq         — free tier, very fast
-//   3. Mistral      — free tier
-//   4. GitHub       — free GitHub Models
-//   5. NVIDIA       — free starter credits
-//   6. HuggingFace  — free router
-//   7. Local        — Ollama on the owner's own machine, free forever, works offline
+// One chain for every AI call: local Ollama first, then every free tier in
+// order, then paid providers only when explicitly allowed and keyed.
+// Failures, rate limits, invalid answers, and timeouts fall through; never
+// remove a provider, only reorder or add.
+//   1. Local        — Ollama on the owner's own machine
+//   2. Gemini       — free tier
+//   3. Groq         — free tier, very fast
+//   4. Mistral      — free tier
+//   5. GitHub       — free GitHub Models
+//   6. NVIDIA       — free starter credits
+//   7. HuggingFace  — free router
 //   8. DeepSeek     — paid but very cheap, first paid backup
 //   9. OpenAI       — paid, only as a backup
 //  10. Anthropic    — paid, only as a backup
@@ -34,13 +35,13 @@ export type AiProviderId =
   | "anthropic";
 
 export const PROVIDER_ORDER: AiProviderId[] = [
+  "local",
   "gemini",
   "groq",
   "mistral",
   "github",
   "nvidia",
   "huggingface",
-  "local",
   "deepseek",
   "openai",
   "anthropic",
@@ -80,7 +81,7 @@ export type AiRequest = {
   prompt: string;
   temperature?: number;
   maxTokens?: number;
-  /** Photos for the model to look at. Only vision-capable providers (Gemini, a local vision model) take part. */
+  /** Photos for the model to look at. Only vision-capable providers (local, Gemini, OpenAI, Anthropic) take part. */
   images?: { mediaType: string; base64: string }[];
 };
 
@@ -109,8 +110,14 @@ export type ProviderOptions = {
   fetchImpl?: FetchLike;
   /** Used by the local provider; defaults to whatever Ollama reports. */
   localModel?: string | null;
-  /** Return a reason to skip a provider without calling it (a held paid buddy). Nothing is removed from the chain. */
+  /** Return a reason to skip a provider without calling it. Nothing is removed from the chain. */
   hold?: (provider: AiProviderId) => string | null | undefined;
+  /** Paid providers are fail-closed and require an explicit owner/Lounge allow decision. */
+  allowPaid?: boolean;
+  /** Optional output validation; a rejection makes the router fall through to the next provider. */
+  validateText?: (text: string) => unknown;
+  /** Per-provider request timeout. Defaults to 12 seconds. */
+  timeoutMs?: number;
 };
 
 function envOf(options: ProviderOptions) {
@@ -119,6 +126,43 @@ function envOf(options: ProviderOptions) {
 
 function trimmed(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/** All providers, including local Ollama, get a bounded request with abort propagation. */
+function fetchFor(options: ProviderOptions): FetchLike {
+  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const timeoutMs = Math.max(1, Math.min(120000, Number(options.timeoutMs) || 12000));
+  return async (url, init = {}) => {
+    const controller = new AbortController();
+    const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal;
+    const withTimeout = async (promise: Promise<any>, phase: string) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              reject(new Error(`Provider ${phase} timed out after ${timeoutMs}ms.`));
+            }, timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    const response = await withTimeout(Promise.resolve().then(() => fetchImpl(url, { ...init, signal })), "request");
+    if (!response || typeof response !== "object") return response;
+    return new Proxy(response, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target);
+        if ((property === "json" || property === "text") && typeof value === "function") {
+          return (...args: any[]) => withTimeout(Promise.resolve().then(() => value.apply(target, args)), "response");
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  };
 }
 
 /** Pulls the first JSON object out of a model answer that may have prose around it. */
@@ -164,7 +208,7 @@ async function callGemini(request: AiRequest, options: ProviderOptions): Promise
   const apiKey = trimmed(env.GEMINI_API_KEY);
   if (!apiKey) throw new Error("GEMINI_API_KEY is not set.");
   const model = trimmed(env.ASSISTANT_GEMINI_MODEL) || trimmed(env.GEMINI_SEARCH_MODEL) || "gemini-2.5-flash";
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const fetchImpl = fetchFor(options);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const res = await fetchImpl(url, {
     method: "POST",
@@ -197,7 +241,7 @@ async function callGemini(request: AiRequest, options: ProviderOptions): Promise
 /** Lists installed Ollama models server-side; callers must keep this behind app authentication. */
 export async function listLocalModels(options: ProviderOptions = {}): Promise<string[]> {
   const env = envOf(options);
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const fetchImpl = fetchFor(options);
   let baseUrl = trimmed(env.OLLAMA_BASE_URL) || "http://127.0.0.1:11434";
   while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
   const res = await fetchImpl(`${baseUrl}/api/tags`, { method: "GET", signal: AbortSignal.timeout(4000) }).catch(() => null);
@@ -210,10 +254,12 @@ export async function listLocalModels(options: ProviderOptions = {}): Promise<st
 
 async function callLocal(request: AiRequest, options: ProviderOptions): Promise<AiResult> {
   const env = envOf(options);
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const fetchImpl = fetchFor(options);
   let baseUrl = trimmed(env.OLLAMA_BASE_URL) || "http://127.0.0.1:11434";
   while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
-  const probe = await fetchImpl(`${baseUrl}/api/tags`, { method: "GET" }).catch(() => null);
+  let probe;
+  try { probe = await fetchImpl(`${baseUrl}/api/tags`, { method: "GET" }); }
+  catch (error: any) { throw new Error(String(error?.message || error).includes("timed out") ? String(error.message) : "No local model is running (Ollama did not answer)."); }
   if (!probe || !probe.ok) throw new Error("No local model is running (Ollama did not answer).");
   const tags = await probe.json().catch(() => null);
   const installed = Array.isArray(tags?.models)
@@ -256,7 +302,7 @@ async function callDeepSeek(request: AiRequest, options: ProviderOptions): Promi
   const apiKey = trimmed(env.DEEPSEEK_API_KEY);
   if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not set.");
   const model = trimmed(env.ASSISTANT_DEEPSEEK_MODEL) || "deepseek-chat";
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const fetchImpl = fetchFor(options);
   const messages: { role: string; content: string }[] = [];
   if (request.system) messages.push({ role: "system", content: request.system });
   messages.push({ role: "user", content: `${request.prompt}
@@ -288,10 +334,13 @@ async function callOpenAi(request: AiRequest, options: ProviderOptions): Promise
   const apiKey = trimmed(env.OPENAI_API_KEY);
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set.");
   const model = trimmed(env.ASSISTANT_OPENAI_MODEL) || trimmed(env.OPENAI_VISION_MODEL) || "gpt-4o-mini";
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
-  const messages: { role: string; content: string }[] = [];
+  const fetchImpl = fetchFor(options);
+  const messages: { role: string; content: any }[] = [];
   if (request.system) messages.push({ role: "system", content: request.system });
-  messages.push({ role: "user", content: request.prompt });
+  const userContent = request.images?.length
+    ? [{ type: "text", text: request.prompt }, ...request.images.map((image) => ({ type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.base64}` } }))]
+    : request.prompt;
+  messages.push({ role: "user", content: userContent });
   const res = await fetchImpl("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -318,7 +367,7 @@ async function callAnthropic(request: AiRequest, options: ProviderOptions): Prom
   const apiKey = trimmed(env.ANTHROPIC_API_KEY);
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not set.");
   const model = trimmed(env.ASSISTANT_ANTHROPIC_MODEL) || trimmed(env.ANTHROPIC_VISION_MODEL) || "claude-sonnet-5-5";
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const fetchImpl = fetchFor(options);
   const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -331,7 +380,9 @@ async function callAnthropic(request: AiRequest, options: ProviderOptions): Prom
       max_tokens: request.maxTokens ?? 1024,
       temperature: request.temperature ?? 0.4,
       system: request.system || undefined,
-      messages: [{ role: "user", content: request.prompt }],
+      messages: [{ role: "user", content: request.images?.length
+        ? [{ type: "text", text: request.prompt }, ...request.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.base64 } }))]
+        : request.prompt }],
     }),
   });
   if (!res.ok) {
@@ -350,7 +401,7 @@ async function callFree(provider: FreeProviderId, request: AiRequest, options: P
   const apiKey = trimmed(env[spec.keyVar]);
   if (!apiKey) throw new Error(`${spec.keyVar} is not set.`);
   const model = trimmed(env[spec.modelVar]) || spec.model;
-  const fetchImpl = options.fetchImpl || (globalThis.fetch as FetchLike);
+  const fetchImpl = fetchFor(options);
   const messages: { role: string; content: string }[] = [];
   if (request.system) messages.push({ role: "system", content: request.system });
   messages.push({ role: "user", content: `${request.prompt}\n\nAnswer in JSON.` });
@@ -375,8 +426,17 @@ async function callFree(provider: FreeProviderId, request: AiRequest, options: P
   return { provider, model, text };
 }
 
+function isPaidProvider(provider: AiProviderId): boolean {
+  return provider === "deepseek" || provider === "openai" || provider === "anthropic";
+}
+
+function providerHoldReason(provider: AiProviderId, options: ProviderOptions): string | null {
+  if (isPaidProvider(provider) && options.allowPaid !== true) return "paid provider not explicitly allowed";
+  return options.hold?.(provider) || null;
+}
+
 function callProvider(provider: AiProviderId, request: AiRequest, options: ProviderOptions): Promise<AiResult> {
-  if (request.images?.length && provider !== "gemini" && provider !== "local") {
+  if (request.images?.length && !["gemini", "local", "openai", "anthropic"].includes(provider)) {
     return Promise.reject(new Error(`${PROVIDER_LABELS[provider]} cannot look at photos.`));
   }
   if (provider === "gemini") return callGemini(request, options);
@@ -395,24 +455,22 @@ function callProvider(provider: AiProviderId, request: AiRequest, options: Provi
 export async function generateText(request: AiRequest, options: ProviderOptions = {}): Promise<AiResult> {
   if (!request.prompt || !request.prompt.trim()) throw new Error("There is nothing to ask the AI.");
   const skipped: { provider: AiProviderId; reason: string }[] = [];
-  const providerOrder = options.localModel
-    ? ["local" as AiProviderId, ...PROVIDER_ORDER.filter((provider) => provider !== "local")]
-    : PROVIDER_ORDER;
-  for (const provider of providerOrder) {
-    const held = options.hold ? options.hold(provider) : null;
+  for (const provider of PROVIDER_ORDER) {
+    const held = providerHoldReason(provider, options);
     if (held) {
       skipped.push({ provider, reason: held });
       continue;
     }
     try {
       const result = await callProvider(provider, request, options);
+      options.validateText?.(result.text);
       return skipped.length ? { ...result, skipped } : result;
     } catch (error: any) {
       skipped.push({ provider, reason: String(error?.message || error).slice(0, 200) });
     }
   }
   throw new AiUnavailableError(
-    "No AI is available. Connect Gemini, run a local model, or set a paid key on the server.",
+    "No AI is available. Run a local model, connect a free provider, or explicitly allow a paid provider with its key configured.",
     skipped,
   );
 }
@@ -428,6 +486,11 @@ export async function generateReply(
 ): Promise<{ reply: AiReply; provider: AiProviderId; model: string; skipped?: { provider: AiProviderId; reason: string }[] }> {
   const attempts: { provider: AiProviderId; reason: string }[] = [];
   for (const provider of PROVIDER_ORDER) {
+    const held = providerHoldReason(provider, options);
+    if (held) {
+      attempts.push({ provider, reason: held });
+      continue;
+    }
     try {
       const result = await callProvider(provider, request, options);
       const parsed = extractJson(result.text);
@@ -464,6 +527,7 @@ export function providerStatus(options: ProviderOptions = {}) {
       provider,
       label: PROVIDER_LABELS[provider],
       ready: provider === "local" ? null : ready,
+      allowed: isPaidProvider(provider) ? options.allowPaid === true : true,
       order: PROVIDER_ORDER.indexOf(provider) + 1,
     };
   });

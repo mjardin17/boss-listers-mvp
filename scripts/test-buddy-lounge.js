@@ -74,8 +74,15 @@ test("Lounge notifications report new finished or needs-me states only", () => {
   assert.equal(finished.find((item) => item.id === "l-1").kind, "finished");
 });
 
-test("Buddy chat holds every paid provider, even if Lounge's paid switch is enabled", () => {
-  const hold = brain.providerHold(true);
-  for (const provider of ["deepseek", "openai", "anthropic"]) assert.ok(hold(provider));
-  for (const provider of ["gemini", "groq", "mistral", "github", "nvidia", "huggingface", "local"]) assert.equal(hold(provider), null);
+test("Buddy chat only releases paid providers when Lounge explicitly enables them", () => {
+  const held = brain.providerHold(false);
+  const allowed = brain.providerHold(true);
+  for (const provider of ["deepseek", "openai", "anthropic"]) {
+    assert.ok(held(provider));
+    assert.equal(allowed(provider), null);
+  }
+  for (const provider of ["gemini", "groq", "mistral", "github", "nvidia", "huggingface", "local"]) {
+    assert.equal(held(provider), null);
+    assert.equal(allowed(provider), null);
+  }
 });
