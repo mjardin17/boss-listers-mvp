@@ -61,6 +61,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (hash) inboxOptOutHashes.add(hash);
     }
   };
+  const recordLesson = async (lesson: any) => {
+    const saved = saveLesson(lesson);
+    if (saved.added) await forwardLesson(saved.added);
+    return saved;
+  };
   const steps: Record<string, (ctx: any) => Promise<any>> = {
     inventory_sync: async () => {
       // The existing unattended script is the sole write path; it requires its explicit safety flag.
@@ -196,7 +201,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const { service } = require("../../../lib/ads/service");
       const { generateText } = require("../../../lib/assistant/providerRouter");
       const orders = await deps.listOrders(new Date(Date.now() - 400 * 86400000).toISOString());
-      return service(tenantId, db).morning(orders, generateText, saveLesson);
+      return service(tenantId, db).morning(orders, generateText, recordLesson);
     },
     morning_message: async () => {
       const { result } = await runTool("morning_money", {}, deps) as any;
@@ -205,11 +210,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   };
 
   try {
-    const report = await runMorningRun({ steps, loadLessons: async () => loadLessons(), saveLesson: async (lesson: any) => {
-      const saved = saveLesson(lesson);
-      if (saved.added) await forwardLesson(saved.added);
-      return saved;
-    } });
+    const report = await runMorningRun({ steps, loadLessons: async () => loadLessons(), saveLesson: recordLesson });
     const { error } = await db.from("morning_run_reports").update({ status: report.steps.some((step: any) => step.status === "failed") ? "completed_with_failures" : "completed", report }).eq("id", claim.id).eq("tenant_id", tenantId);
     if (error) throw new Error("Morning Run finished but its summary could not be saved.");
     return res.status(200).json({ ok: true, report });

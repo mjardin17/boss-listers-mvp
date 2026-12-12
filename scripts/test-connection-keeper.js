@@ -44,3 +44,17 @@ test("eBay consent and token refresh retain sell.fulfillment for order reads", (
   assert.match(connectors, /scope: "[^\"]*sell\.fulfillment/);
   assert.match(sync, /scope: "[^\"]*sell\.fulfillment/);
 });
+
+test('Buddy reconnect prioritizes eBay, merges scheduled and live alerts and sends only supported accounts to OAuth',()=>{
+  const {connectionCards}=require('../lib/connectionKeeper');
+  const {snapshotRowsToAlerts}=require('../lib/connectionKeeperAlerts');
+  const scheduled=snapshotRowsToAlerts([{id:'etsy',status:'expired'},{id:'ebay',status:'expired'},{id:'stripe',status:'missing_key'},{id:'social-youtube',status:'expiring_soon'}]);
+  const live=[{id:'etsy',status:'ok'},{id:'social-instagram',label:'Instagram',status:'expiring_soon'},{id:'ebay',label:'eBay',status:'missing_scope'}];
+  const cards=connectionCards(live,scheduled,{instagram:{},youtube:{}});
+  assert.equal(cards.length,4);assert.deepEqual(cards[0].oauth,{kind:'marketplace',platform:'ebay'});
+  assert.match(cards[0].text,/sell.fulfillment/);
+  assert.equal(cards.find(c=>c.id==='stripe').oauth,null);
+  assert.deepEqual(cards.find(c=>c.id==='social-instagram').oauth,{kind:'social',platform:'instagram'});
+  assert.equal(cards.find(c=>c.id==='social-youtube').oauth.platform,'youtube');
+  assert.equal(normalizeLiveStatus({status:'expiring_soon'}),'expiring_soon');
+});

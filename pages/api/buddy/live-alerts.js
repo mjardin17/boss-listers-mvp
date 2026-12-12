@@ -25,7 +25,7 @@ export default async function handler(req, res) {
   let whatNeedsMe = [];
   try {
     const health = await getConnectionHealth(session.tenantId, process.env, session.userId);
-    whatNeedsMe = health.whatNeedsMe || [];
+    whatNeedsMe = health.cards || [];
     for (const alert of health.alerts) {
       alerts.push({
         id: `connection-${alert.id}-${alert.status}`,

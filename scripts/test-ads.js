@@ -277,3 +277,176 @@ test("owner decision uses only the stored preview, checks changed inventory, the
   await assert.rejects(ads.decide(c.id, "approve"), /disabled/);
   assert.equal(claims, 1);
 });
+
+const { sessionParams, paidOrder, recordPaid } = require("../lib/ads/outpost");
+const { feedback } = require("../lib/ads/learning");
+const storeProduct = { ...product, shipping_type: "flat", shipping_cost: 3 };
+const storeEnv = {
+  ADS_STRIPE_CODES: JSON.stringify({ SAVE: "promo_123" }),
+  ADS_CODE_REFS: JSON.stringify({ SAVE: plan.ads[0].ref }),
+};
+
+test("Outpost uses catalog pricing, maps a discount to its ad, and does not trust shopper UTMs", async () => {
+  const find = async (ref) => (ref === plan.ads[0].ref ? { plan, status: "active" } : null);
+  const params = await sessionParams(
+    storeProduct,
+    { quantity: 2, discount: " save ", price: 0, utm_source: "fake" },
+    find,
+    storeEnv,
+  );
+  assert.equal(params.get("line_items[0][price_data][unit_amount]"), "2000");
+  assert.equal(params.get("shipping_options[0][shipping_rate_data][fixed_amount][amount]"), "600");
+  assert.equal(params.get("discounts[0][promotion_code]"), "promo_123");
+  assert.equal(params.get("metadata[ref]"), plan.ads[0].ref);
+  assert.equal(params.get("metadata[utm_campaign]"), plan.ref);
+  assert.equal(params.get("metadata[utm_source]"), "meta");
+  assert.doesNotMatch(params.toString(), /subscription_data/);
+  for (const input of [
+    { quantity: 4 },
+    { quantity: 0 },
+    { discount: "UNKNOWN" },
+    { ref: "123bad" },
+    { discount: "BOSSFRIEND" },
+  ])
+    assert.equal(await sessionParams(storeProduct, input, find, storeEnv), null);
+  assert.equal(await sessionParams({ ...storeProduct, reserved_quantity: 3 }, {}, find, storeEnv), null);
+  assert.equal(
+    await sessionParams({ ...storeProduct, sku: "OTHER" }, { code: "SAVE" }, find, storeEnv),
+    null,
+  );
+  assert.equal(await sessionParams(storeProduct, { code: "SAVE" }, async () => c, storeEnv), null);
+});
+
+test("Outpost accepts a typed influencer reference and a tracked landing link", async () => {
+  const referral = {
+    status: "referral",
+    plan: { ...plan, ads: [], url: `https://fixture.test/?utm_source=casey&utm_medium=influencer` },
+  };
+  for (const input of [{ referral: plan.ref.toUpperCase() }, { ref: plan.ref }]) {
+    const params = await sessionParams(storeProduct, input, async () => referral, {});
+    assert.equal(params.get("metadata[ref]"), plan.ref);
+    assert.equal(params.get("metadata[utm_source]"), "casey");
+    assert.equal(params.has("discounts[0][promotion_code]"), false);
+  }
+});
+
+test("Outpost ignores unpaid, unrelated or wrong-mode payments and attributes discounted goods, not shipping", async () => {
+  const session = {
+    id: "cs_test_fixture",
+    mode: "payment",
+    livemode: false,
+    currency: "usd",
+    payment_status: "paid",
+    amount_subtotal: 4000,
+    total_details: { amount_discount: 600 },
+    amount_total: 4100,
+    metadata: {
+      store: "jardins-outpost",
+      sku: product.sku,
+      ref: plan.ads[0].ref,
+      units: "2",
+      utm_campaign: plan.ref,
+      code: "SAVE",
+    },
+  };
+  const event = (patch) => ({
+    type: "checkout.session.completed",
+    created: 1797019200,
+    data: { object: { ...session, ...patch } },
+  });
+  for (const patch of [{ payment_status: "unpaid" }, { metadata: {} }, { livemode: true }])
+    assert.equal(paidOrder(event(patch), false), null);
+  const order = paidOrder(event({}), false);
+  assert.equal(order.total, 41);
+  assert.equal(order.subtotal, 34);
+  assert.equal(order.tracking.ref, session.metadata.ref);
+  const seen = new Map();
+  let commits = 0;
+  const db = {
+    rpc: async (name, { owner_id, payment }) => {
+      assert.equal(name, "outpost_record_payment");
+      assert.equal(owner_id, "owner");
+      assert.deepEqual(payment, order);
+      return { data: ++commits === 1 };
+    },
+  };
+  const ads = {
+    ingest: async (sale) => {
+      assert.ok(commits > 0);
+      const row = eventRow(sale, c);
+      seen.set(row.event_key, row);
+      return true;
+    },
+  };
+  await recordPaid(order, "owner", db, ads);
+  await recordPaid(order, "owner", db, ads);
+  assert.equal(seen.size, 1);
+  assert.equal(seen.get("sale:cs_test_fixture").margin, 18);
+  assert.equal(
+    fromOrder(
+      {
+        ads_ref: order.tracking.ref,
+        marketplace_order_id: session.id,
+        order_items: [{ sku: "CARD", quantity: 2, subtotal: 34 }],
+      },
+      [c],
+    ).value,
+    34,
+  );
+});
+
+test("daily feedback uses yesterday UTC once, ignores proposals and treats missing reporting as unknown", () => {
+  const now = new Date("2027-01-01T11:00Z");
+  const row = {
+    ...c,
+    day: "2026-12-31",
+    status: "paused",
+    profit: 7,
+    spend: 5,
+    sales: 1,
+    plan: { ...plan, expectedReturn: 2 },
+  };
+  const { lessons, weights } = feedback(
+    [
+      row,
+      { ...row, status: "declined" },
+      { ...row, status: "pending" },
+      { ...row, day: "2027-01-01" },
+      { ...row, day: "2026-12-30", lesson: "saved" },
+    ],
+    now,
+  );
+  assert.equal(lessons.length, 1);
+  assert.match(lessons[0].text, /predicted \$2.00 profit.*\$7.00.*\$5.00 above/);
+  assert.ok(weights("meta", "CARD").channel > 1);
+  const missing = feedback([{ ...row, profit: 0, spend: 0, sales: 0 }], now);
+  assert.match(missing.lessons[0].text, /cannot judge/);
+  assert.deepEqual(missing.weights("meta", "CARD"), { channel: 1, item: 1 });
+  assert.equal(feedback([{ ...row, lesson: "already saved" }], now).lessons.length, 0);
+});
+
+test("past profit surprises change channel preference with identical Thompson draws, without raising caps", () => {
+  const opts = {
+    now: new Date("2026-12-12T11:00Z"),
+    cap: 4,
+    target: 5,
+    channels: ["meta", "google"],
+    rng: () => 0.4,
+  };
+  function flight(platform, expectedReturn) {
+    return {
+      ...c,
+      day: "2026-12-11",
+      status: "paused",
+      plan: { ...plan, platform, expectedReturn },
+      profit: 7,
+      spend: 5,
+      sales: 1,
+    };
+  }
+  const ranked = rank([item], [], [flight("meta", 20), flight("google", 1)], opts);
+  assert.equal(ranked[0].platform, "google");
+  assert.ok(ranked[0].learned.channel > 1);
+  assert.ok(ranked[1].learned.channel < 1);
+  assert.ok(ranked.every((row) => row.budget <= 4));
+});
