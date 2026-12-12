@@ -90,6 +90,26 @@ test("cheapest-source aggregator uses inline supplier fixtures and real comp inp
   assert.equal(report.offers[0].url, "https://shop.example/xwing");
 });
 
+test("step lessons can skip a broken search source and rank the configured fallback first", async () => {
+  let searchCalls = 0;
+  const report = await searchCheapestSources("Fixture product", {
+    env: { SEARXNG_URL: "https://search.example" },
+    skipSources: ["SearXNG"],
+    preferredSources: ["Backup Store"],
+    supplierSearchers: [async () => {
+      searchCalls++;
+      return [{ source: "Fixture API", status: "ok", items: [
+        { source: "Primary Store", title: "Primary", url: "https://shop.example/primary", price: 10, currency: "USD", shippingCost: 0 },
+        { source: "Backup Store", title: "Fallback", url: "https://shop.example/fallback", price: 12, currency: "USD", shippingCost: 0 },
+      ] }];
+    }],
+    fetchImpl: async () => { throw new Error("a source skipped by a lesson must not be called"); },
+  });
+  assert.equal(searchCalls, 1);
+  assert.equal(report.offers[0].source, "Backup Store");
+  assert.equal(report.sources.find((source) => source.status === "skipped_by_lesson").source, "searxng");
+});
+
 test("one-tap buy-list additions save ideas without buying and deduplicate the same source", () => {
   const made = makeBuyListEntry({ title: "LEGO X-Wing", source: "Store", sourceUrl: "https://shop.example/x", price: 19.5, shippingCost: null, soldMedian: 50 }, () => new Date("2026-12-12T00:00:00Z"));
   assert.equal(made.error, undefined);

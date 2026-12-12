@@ -5,8 +5,11 @@ const gemini = (obj) => ({ ok: true, json: async () => ({ candidates: [{ content
 
 test("a photo that is not a card comes back as an item draft with no invented price", async () => {
   let calls = 0;
-  const fetchImpl = async () => { calls += 1; return calls === 1 ? gemini({ candidates: [] }) : gemini({ title: "Nike Hoodie Black L", brand: "Nike", category: "Clothing", condition: "Used", description: "Black hoodie." }); };
-  const r = await readPhoto({ bytes: Buffer.from([1, 2, 3]), mime: "image/jpeg", env: { GEMINI_API_KEY: "k" }, fetchImpl });
+  const generateTextImpl = async (request) => {
+    calls++;
+    return { provider: "local", model: "fixture", text: JSON.stringify(request.prompt.includes("trading card") ? { candidates: [] } : { title: "Nike Hoodie Black L", brand: "Nike", category: "Clothing", condition: "Used", description: "Black hoodie." }) };
+  };
+  const r = await readPhoto({ bytes: Buffer.from([1, 2, 3]), mime: "image/jpeg", generateTextImpl });
   assert.equal(r.kind, "item"); assert.equal(r.draft.title, "Nike Hoodie Black L"); assert.equal(r.draft.price, 0);
 });
 test("no reader key gives a clear error instead of a fake answer", async () => { assert.equal((await readPhoto({ bytes: Buffer.from([1]), mime: "image/jpeg", env: {} })).ok, false); });
@@ -50,8 +53,12 @@ test("50 photos go through bounded analysis chunks and group scattered shots sem
 test("one photo is not enough for a variation listing", async () => { assert.equal((await suggestVariation({ photos: [{ bytes: Buffer.from([1]), mime: "image/jpeg" }] })).ok, false); });
 test("a chat edit keeps the option count and maps every photo for each option", async () => {
   const before = { title: "Tee", options: [{ name: "A" }, { name: "B" }] };
-  const fetchImpl = async () => gemini({ title: "Tee", options: [{ name: "A" }, { name: "Red", color: "Red", quantity: 3, price: 15 }, { name: "Extra" }] });
-  const r = await editVariation({ draft: before, instruction: "option 2 is Red, 3 at $15", env: { GEMINI_API_KEY: "k" }, fetchImpl });
+  const generateTextImpl = async (_request, options) => {
+    assert.equal(options.allowPaid, false);
+    assert.ok(options.hold("openai"));
+    return { provider: "gemini", text: JSON.stringify({ title: "Tee", options: [{ name: "A" }, { name: "Red", color: "Red", quantity: 3, price: 15 }, { name: "Extra" }] }) };
+  };
+  const r = await editVariation({ draft: before, instruction: "option 2 is Red, 3 at $15", generateTextImpl });
   assert.equal(r.draft.options.length, 2); assert.equal(r.draft.options[1].price, 15);
   const body = toDraftBody(r.draft, [["https://x/a.jpg", "https://x/a2.jpg"], ["https://x/b.jpg"]]);
   assert.deepEqual(body.variations[1].image_urls, ["https://x/b.jpg"]); assert.equal(body.variations[1].attributes.color, "Red");

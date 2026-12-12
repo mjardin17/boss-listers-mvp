@@ -59,7 +59,7 @@ async function identify(item: IntakeItem, deps: IntakeDeps) {
 Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for-parts","photo_checks":["photo 1: flaws seen or none","photo 2: ..."],"flaws":["each visible flaw, short"],"confidence":0.0,"notes":"what you can and cannot tell","card":null} where confidence is 0 to 1. If the item is a trading card (Pokémon, sports, Magic...), set "card" to {"name":"Pokémon or player name","set":"set name","number":"like 036/159","year":"2023"} using only what is printed on it.`,
       images, temperature: 0.2, maxTokens: 500,
     },
-    { hold: hold(Boolean(deps.allowPaid)) },
+    { allowPaid: Boolean(deps.allowPaid), hold: hold(Boolean(deps.allowPaid)), validateText: (answer) => extractJson(answer) },
   );
   const p: any = extractJson(result.text);
   const title = text(p?.title, 120);
@@ -85,7 +85,7 @@ async function writeListing(item: IntakeItem, deps: IntakeDeps) {
 Every flaw listed MUST be stated plainly in the description. Buyers must not be surprised.\nReturn {"title":"under 80 characters","description":"short, plain, honest","features":[],"tags":[]}.`,
       temperature: 0.4, maxTokens: 700,
     },
-    { hold: hold(Boolean(deps.allowPaid)) },
+    { allowPaid: Boolean(deps.allowPaid), hold: hold(Boolean(deps.allowPaid)), validateText: (answer) => extractJson(answer) },
   );
   const p: any = extractJson(result.text);
   const description = text(p?.description, 1500);

@@ -55,13 +55,13 @@ test("morning money reports real sold dates and concrete unshipped records",asyn
 test("store changes and Lovable requests are proposal cards only",async()=>{const enriched=[{sku:"ORN-1",title:"Holiday ornaments",status:"active",price:12,published:true},{sku:"ORN-2",title:"Glass ornaments",status:"active",price:14,published:true}];const d={...deps,listProducts:async()=>enriched};const sale=await tools.runTool("propose_store_edit",{query:"ornaments",field:"on_sale",value:true},d);assert.equal(sale.actions.length,2);assert.equal(sale.actions[0].type,"store_edit");assert.equal(sale.actions[0].changes.on_sale,true);const req=await tools.runTool("propose_store_request",{text:"Add a holiday landing page"},d);assert.equal(req.action.type,"store_request");assert.match(req.action.summary,/not sent/);});
 test("manual collector and Marketplace copy contains only real item data and is never posted",async()=>{const d={...deps,listProducts:async()=>[{sku:"C-1",title:"Vintage Ornament",price:9.5,condition:"Used",description:"Hand-painted glass",slug:"ornament",status:"draft"}]};const r=await tools.runTool("make_manual_promo_draft",{sku:"C-1",target:"collector group"},d);assert.match(r.result.draft,/Vintage Ornament/);assert.match(r.result.draft,/\$9\.50/);assert.match(r.result.draft,/Hand-painted glass/);assert.match(r.result.draft,/jardinsoutpost\.pages\.dev\/product\/ornament/);assert.match(r.result.note,/never posted|no platform API/);});
 test("promotion proposals use real active published stock and require explicit confirmation",async()=>{const d={...deps,listProducts:async()=>[{sku:"PROMO-1",title:"Real item",price:19,quantity:1,status:"active",published:true,featured:true,image_url:"https://img.test/item.jpg"}]};const photo=await tools.runTool("propose_daily_photo",{},d);assert.equal(photo.action.type,"daily_social_post");const short=await tools.runTool("propose_daily_short",{},d);assert.equal(short.action.type,"tiktok_inbox_short");const c=await tools.runTool("promotion_capabilities",{},d);assert.equal(c.result.dailyScheduler,false);assert.equal(c.result.pinterestPhotoPosting,false);});
-test("Buddy chat is free-only and holds every paid provider", async () => {
+test("Buddy chat keeps paid providers held unless Buddy Lounge explicitly allows them", async () => {
   assert.ok(router.PROVIDER_ORDER.includes("deepseek"));
   const held = brain.providerHold(false);
   assert.ok(held("openai") && held("anthropic"));
   assert.ok(held("deepseek"));
   assert.equal(held("groq"), null);
-  assert.ok(brain.providerHold(true)("openai"));
+  assert.equal(brain.providerHold(true)("openai"), null);
 });
 
 test("a buddy turn runs a tool then answers, and a proposal makes a card", async () => {
@@ -70,7 +70,9 @@ test("a buddy turn runs a tool then answers, and a proposal makes a card", async
     JSON.stringify({ tool: "propose_price", args: { sku: "IH-2", price: 22 } }),
     JSON.stringify({ reply: "Lined up $22." }),
   ];
-  const fetchImpl = async () => ({ ok: true, status: 200, text: async () => "", json: async () => ({ candidates: [{ content: { parts: [{ text: replies.shift() }] } }] }) });
+  const fetchImpl = async (url) => url.endsWith("/api/tags")
+    ? ({ ok: true, status: 200, json: async () => ({ models: [] }) })
+    : ({ ok: true, status: 200, text: async () => "", json: async () => ({ candidates: [{ content: { parts: [{ text: replies.shift() }] } }] }) });
   const out = await brain.buddyTurn([{ role: "user", text: "fix the jacket price" }], { page: "/stock", lessons: [], allowPaid: false },
     deps, { env: { GEMINI_API_KEY: "test" }, fetchImpl });
   assert.equal(out.reply, "Lined up $22.");
@@ -100,7 +102,9 @@ test("the buddy can open the storefronts page, and only known pages", async () =
   const bad = await tools.runTool("open_page", { page: "https://evil.example" }, deps);
   assert.equal(bad.navigate, undefined);
   const replies = [JSON.stringify({ tool: "open_page", args: { page: "storefronts" } }), JSON.stringify({ reply: "Here are your storefronts." })];
-  const fetchImpl = async () => ({ ok: true, status: 200, text: async () => "", json: async () => ({ candidates: [{ content: { parts: [{ text: replies.shift() }] } }] }) });
+  const fetchImpl = async (url) => url.endsWith("/api/tags")
+    ? ({ ok: true, status: 200, json: async () => ({ models: [] }) })
+    : ({ ok: true, status: 200, text: async () => "", json: async () => ({ candidates: [{ content: { parts: [{ text: replies.shift() }] } }] }) });
   const out = await brain.buddyTurn([{ role: "user", text: "pull up my storefronts" }], { page: "/home", lessons: [], allowPaid: false },
     deps, { env: { GEMINI_API_KEY: "test" }, fetchImpl });
   assert.equal(out.navigate, "/storefronts");

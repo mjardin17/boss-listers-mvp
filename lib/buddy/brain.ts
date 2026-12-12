@@ -37,9 +37,8 @@ export function buildSystem(ctx: BuddyContext): string {
   ].filter(Boolean).join("\n\n");
 }
 
-export function providerHold(_allowPaid: boolean): ProviderOptions["hold"] {
-  // Buddy Lounge requests run on the free chain only, even if another app feature permits paid models.
-  return (p) => (PAID_HELD.includes(p) ? "paid AI disabled for Buddy chat" : null);
+export function providerHold(allowPaid: boolean): ProviderOptions["hold"] {
+  return (p) => (PAID_HELD.includes(p) && !allowPaid ? "paid AI disabled in Buddy Lounge" : null);
 }
 
 export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: BuddyDeps, options: ProviderOptions = {}): Promise<BuddyAnswer> {
@@ -59,7 +58,12 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const result = await generateText(
       { system: buildSystem(ctx), prompt: `${convo}${scratch ? `\n\nTool results so far:\n${scratch}` : ""}\n\nBuddy (JSON):`, temperature: 0.3, maxTokens: 700 },
-      { ...options, hold: options.hold || providerHold(ctx.allowPaid) },
+      {
+        ...options,
+        allowPaid: ctx.allowPaid === true,
+        hold: options.hold || providerHold(ctx.allowPaid === true),
+        validateText: (text) => extractJson(text),
+      },
     );
     last = { provider: result.provider, model: result.model };
     let parsed: any;

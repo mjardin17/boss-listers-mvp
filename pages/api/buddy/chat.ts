@@ -12,6 +12,7 @@ import { AiUnavailableError, listLocalModels } from "../../../lib/assistant/prov
 const { probeOllama } = require("../../../lib/localAi");
 
 const { requireSession } = require("../../../lib/requireSession");
+export const config = { maxDuration: 180 };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {

@@ -15,11 +15,13 @@ import { loadInboxContext } from "../../../lib/assistant/inboxContext";
 import { STORE_BY_ID } from "../../../lib/assistant/stores/registry";
 import { recipientForConversation } from "../../../lib/assistant/sources/recipients";
 import { loadVoiceProfile } from "../../../lib/assistant/store";
+import { loungeAllowsPaid } from "../../../lib/buddy/lessons";
 import type { OrderRecord } from "../../../lib/assistant/types";
 import { getEbayAccessToken, fetchEbayListingDetails } from "../../../lib/assistant/sources/ebay";
 import { offerAmount, offerMessageKind, summarizeSoldComps } from "../../../lib/assistant/offerSupport";
 const { listStock } = require("../../../lib/supabaseInventory");
 const { fetchSoldComps } = require("../../../lib/compsIntelligence");
+export const config = { maxDuration: 180 };
 
 function trimmed(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -113,7 +115,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         compSummary ? `Sold comps (${compSummary.provider}, ${compSummary.count}): low ${compSummary.low ?? "unreported"}, median ${compSummary.median}, high ${compSummary.high ?? "unreported"}. These are reference data only; the owner decides any counter-offer.` : "",
         `Store: ${STORE_BY_ID[conversation.store]?.label || conversation.store}`,
       ].filter(Boolean).join("\n"),
-    });
+    }, { allowPaid: await loungeAllowsPaid() });
 
     const now = new Date().toISOString();
 

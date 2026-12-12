@@ -90,6 +90,7 @@ test("if Gemini fails the paid model is used instead", async () => {
     { message: MESSAGE, order: ORDER },
     {
       env: { GEMINI_API_KEY: "test-key", OPENAI_API_KEY: "paid-key" },
+      allowPaid: true,
       fetchImpl: async (url) => {
         if (url.includes("generativelanguage")) {
           return { ok: false, status: 500, json: async () => ({}), text: async () => "boom" };

@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { runTool } from "../../../lib/buddy/tools";
 import { depsForTenant } from "../../../lib/buddy/server";
-import { forwardLesson, saveLesson } from "../../../lib/buddy/lessons";
+import { forwardLesson, loadLessons, saveLesson } from "../../../lib/buddy/lessons";
 import { getConnectionHealth } from "../../../lib/connectionKeeper";
 import { loadInboxContext } from "../../../lib/assistant/inboxContext";
 import { composeDraft } from "../../../lib/assistant/draftComposer";
@@ -172,11 +172,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return { detail: `${profiles.length} repeat-buyer profiles checked; ${approvals.length} eligible new-stock message draft${approvals.length === 1 ? "" : "s"} queued. Explicit opt-outs and buyers already drafted this week were skipped. No messages were sent.`, approvals };
     },
-    sourcing_finder: async () => {
+    sourcing_finder: async (ctx: any = {}) => {
+      const skipSources = Array.isArray(ctx.skipSources) ? ctx.skipSources : [];
+      const skipEbay = skipSources.some((source: string) => /^(ebay)$/i.test(source));
+      const fetchComps = skipEbay ? undefined : (query: string) => fetchSoldComps({ query, source: "morning_run_sourcing", stage: "sourcing_finder" });
       const orders = await deps.listOrders(new Date(Date.now() - 90 * 86400000).toISOString());
       const candidates = await (scanTrending as any)({ orders, limit: 8 });
       const researched = await Promise.all(candidates.slice(0, 3).map(async (candidate: any) => {
-        const result = await (searchCheapestSources as any)(candidate.title, { fetchComps: (query: string) => fetchSoldComps({ query, source: "morning_run_sourcing", stage: "sourcing_finder" }) });
+        const result = await (searchCheapestSources as any)(candidate.title, { fetchComps, skipSources, preferredSources: ctx.preferredSources || [] });
         return { title: candidate.title, soldComps: result.soldComps, offers: (result.offers || []).slice(0, 3).map((offer: any) => ({ source: offer.source, title: offer.title, url: offer.url, price: offer.price, shippingCost: offer.shippingCost, estimatedProfit: offer.estimatedProfit })) };
       }));
       const offerCount = researched.reduce((count: number, row: any) => count + row.offers.length, 0);
@@ -196,7 +199,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   };
 
   try {
-    const report = await runMorningRun({ steps, saveLesson: async (lesson: any) => {
+    const report = await runMorningRun({ steps, loadLessons: async () => loadLessons(), saveLesson: async (lesson: any) => {
       const saved = saveLesson(lesson);
       if (saved.added) await forwardLesson(saved.added);
       return saved;

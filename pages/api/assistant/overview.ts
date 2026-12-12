@@ -9,6 +9,7 @@ import { summarizeMorningList } from "../../../lib/assistant/morningList";
 import { loadDrafts } from "../../../lib/assistant/store";
 import { promiseReminders } from "../../../lib/assistant/promiseTracker";
 import { providerStatus } from "../../../lib/assistant/providerRouter";
+import { loungeAllowsPaid } from "../../../lib/buddy/lessons";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "GET") {
@@ -32,7 +33,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       drafts: drafts
         .filter((draft) => draft.status === "draft" || draft.status === "approved")
         .slice(0, 25),
-      ai: providerStatus(),
+      ai: providerStatus({ allowPaid: await loungeAllowsPaid() }),
       generatedAt: context.morningList.generatedAt,
     });
   } catch (error: any) {
