@@ -41,6 +41,16 @@ test("price and post are proposals only, never executed", async () => {
   assert.ok(!none.action);
 });
 
+test("stale inventory only proposes a price drop and relist after 30 days, never executes", async () => {
+  const fixed=Date.parse("2026-12-11T12:00:00Z");
+  const d={...deps,now:()=>fixed,listProducts:async()=>[{sku:"OLD-1",title:"Real jacket",price:20,quantity:1,status:"active",updated_at:"2026-10-01T00:00:00Z"},{sku:"NEW-1",title:"Fresh item",price:10,status:"active",updated_at:"2026-12-01T00:00:00Z"}]};
+  const r=await tools.runTool("stale_inventory",{days:30},d);assert.equal(r.result.found,1);assert.equal(r.actions.length,1);assert.equal(r.actions[0].to,18);assert.match(r.result.note,/relist operation is not exposed/);
+});
+test("cross-post bundles Whatnot, Etsy and Facebook into one approval action",async()=>{const r=await tools.runTool("crosspost_draft",{sku:"IH-1"},deps);assert.equal(r.action.type,"post_listing");assert.deepEqual(r.action.platforms,["whatnot","etsy","facebook"]);});
+test("price check uses returned sold evidence only; shipping labels and watcher offers fail honestly",async()=>{const d={...deps,priceCheck:async()=>({source:"fixture-ebay-sold",soldCount:3,medianSold:24.5})};const price=await tools.runTool("price_check",{sku:"IH-1"},d);assert.equal(price.result.medianSold,24.5);const no=await tools.runTool("price_check",{sku:"IH-1"},deps);assert.equal(no.result.available,false);const ship=await tools.runTool("shipping_status",{orderId:"o1"},{...deps,listOrders:async()=>[{id:"o1",marketplace:"ebay",fulfillment_status:"NOT_STARTED"}]});assert.equal(ship.result.labelPurchaseAvailable,false);assert.match(ship.result.note,/not integrated/);assert.equal((await tools.runTool("watcher_offers",{},deps)).result.available,false);});
+test("sale-to-Short suggestion uses a real order and overlapping in-stock inventory only",async()=>{const d={...deps,listOrders:async()=>[{marketplace_order_id:"sale-1",created_at:"2026-12-10",order_items:[{title:"Transformers Optimus Prime"}]}]};const r=await tools.runTool("short_suggestion",{orderId:"sale-1"},d);assert.equal(r.result.suggestion.sku,"IH-1");assert.match(r.result.suggestedPath,/format=short/);const missing=await tools.runTool("short_suggestion",{orderId:"missing"},d);assert.ok(missing.result.error);});
+test("morning money reports dated real sales and concrete unshipped records",async()=>{const now=Date.parse("2026-12-11T12:00:00Z");const d={...deps,now:()=>now,listProducts:async()=>[],listOrders:async(since)=>[{id:"yesterday",marketplace:"ebay",created_at:"2026-12-10T16:00:00Z",total:12},{id:"today",marketplace:"etsy",created_at:"2026-12-11T08:00:00Z",total:99},{id:"ship",marketplace_order_id:"ship",marketplace:"ebay",created_at:"2026-12-10T16:00:00Z",fulfillment_status:"NOT_STARTED",order_items:[{title:"Blue coat"}]}]};const r=await tools.runTool("morning_money",{},d);assert.equal(r.result.orders,2);assert.equal(r.result.revenue,12);assert.equal(r.result.toShip.some(o=>o.id==="ship"),true);});
+
 test("Buddy chat is free-only and holds every paid provider", async () => {
   assert.ok(router.PROVIDER_ORDER.includes("deepseek"));
   const held = brain.providerHold(false);

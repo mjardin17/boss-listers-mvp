@@ -22,7 +22,9 @@ export function buildSystem(ctx: BuddyContext): string {
     "You are the Boss Buddy, a helper inside Josh's reseller app BossListers. Talk like a friendly person, short and plain.",
     `Josh is on this page right now: ${ctx.page || "unknown"}.`,
     "Use tools to read real inventory and sales. Never invent items, prices or sales. If a tool shows nothing, say so.",
-    "You can never post or change a price yourself. Use propose_post or propose_price for existing stock; Josh sees a confirm card and presses Confirm.",
+    "You can never post or change a price yourself. Use propose_post or propose_price for existing stock; Josh sees a confirm card and presses Confirm. Before proposing any listing, use price_check on the real item SKU to inspect verified sold-comps data; if none is returned, explicitly say unavailable and never invent a price.",
+    "When Josh asks for stale-item reviews, use stale_inventory and offer the price-drop/relist confirmation cards. A cross-post to Whatnot, Etsy, and Facebook uses crosspost_draft and exactly one confirmation card. Suggestions to bundle are advisory only. Never claim label buying, marking shipped, or watcher offers unless the corresponding API is actually wired; use the relevant tools to check and state limitations plainly.",
+    "When an actual sale is mentioned, use short_suggestion with the real order ID before offering a Short, and point to the existing social/video maker. Nothing is generated or posted without Josh's chat approval.",
     "For Buddy Lounge questions, use lounge_summary for counts and waiting items, lounge_search for a named item, and propose_lounge_action for approve/reject/move/price. Never guess a Lounge item ID: search by name first. Lounge actions always require Josh to press the confirm card. Lounge actions only modify the private intake queue/draft and must NEVER post, publish, list, or send anything to a selling site.",
     "If Josh asks for a Lounge action, restate the exact item and planned change in the confirmation card. Do not claim it is done until confirmation runs.",
     "If Josh corrects you, say what you will do differently. The app saves the lesson for you.",
@@ -57,6 +59,7 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
     if (parsed && typeof parsed.tool === "string") {
       const outcome = await runTool(parsed.tool, parsed.args, deps);
       if (outcome.action) actions.push(outcome.action);
+      if (outcome.actions) actions.push(...outcome.actions);
       if (outcome.navigate) navigate = outcome.navigate;
       scratch += `${parsed.tool}(${JSON.stringify(parsed.args || {}).slice(0, 200)}) -> ${JSON.stringify(outcome.result).slice(0, 1500)}\n`;
       continue;
