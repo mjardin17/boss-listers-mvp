@@ -36,6 +36,7 @@ __pycache__/
 # Product finder run output (live product pages, regenerate any time)
 research-output/
 demo/
+customizer-output/
 data/whatnot-sync-state.json
 
 # local-only, not code (build backups, tools, local db, rendered videos)
