@@ -18,9 +18,21 @@ const { editableFields } = require("../../../lib/stockList");
 const { MultiPlatformPoster } = require("../../../lib/multiPlatformPoster");
 const { postSavedProduct } = require("../../../lib/postSavedProduct");
 const { LIVE_CONFIRM } = require("../../../lib/liveConfirm");
+const { createClient } = require("@supabase/supabase-js");
+const { requireOwnerSession } = require("../../../lib/requireSession");
+const { postPhotoByUrl, postVideoByUrl, itemPostCaption, PUBLISH_CONFIRM } = require("../../../lib/socialMediaPosters");
+const { makeCommercial } = require("../../../lib/commercialMaker");
+const { resolveVideoAddress } = require("../../../lib/commercialFiles");
+const { uploadPublicImage } = require("../../../lib/supabaseStorage");
+const { getTikTokAccessToken } = require("../../../lib/tiktokAccount");
+const { getProductForCommercial } = require("../../../lib/supabaseInventory");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const poster = new MultiPlatformPoster();
+export const config = { maxDuration: 600 };
+function promotionDb(){if(!process.env.SUPABASE_URL||!process.env.SUPABASE_SERVICE_ROLE_KEY)throw new Error("Promotion logging is not configured.");return createClient(process.env.SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY);}
+async function claimDailyPromotion(tenantId:string,kind:string,sku:string){const date=new Date().toISOString().slice(0,10);const {data,error}=await promotionDb().from("store_promotion_runs").insert({tenant_id:tenantId,run_date:date,kind,sku,status:"processing"}).select("id").single();if(error){if(error.code==="23505")return{ok:false,date};throw error;}return{ok:true,date,id:data.id};}
+async function finishPromotion(tenantId:string,id:string,status:string,results:any){await promotionDb().from("store_promotion_runs").update({status,results}).eq("tenant_id",tenantId).eq("id",id);}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {
@@ -30,8 +42,44 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await requireSession(req, res);
   if (!session) return;
   const action = req.body?.action;
-  if (req.body?.commandMode === true && !isPhoneCommandAction(action?.type)) {
+  if (req.body?.commandMode === true && !isPhoneCommandAction(action?.type) && !["store_edit","store_request"].includes(action?.type)) {
     return res.status(403).json({ ok: false, error: "Command can only confirm private Lounge or price changes. Selling-site posts are disabled." });
+  }
+  if(action?.type==="daily_social_post"){
+    const owner=await requireOwnerSession(req,res);if(!owner)return;
+    const sku=String(action.sku||"");if(!SKU_RULE.test(sku))return res.status(400).json({ok:false,error:"Choose a real store SKU."});
+    try{const item=await getStockItem(owner.tenantId,sku);if(!item||item.status!=="active"||item.published!==true||Number(item.quantity)<=0||!item.image_url)return res.status(409).json({ok:false,error:"This product is no longer active, published, in stock, and photo-ready."});
+      const claim=await claimDailyPromotion(owner.tenantId,"daily_social",sku);if(!claim.ok)return res.status(409).json({ok:false,error:`A daily social post was already attempted for ${claim.date}.`});
+      const results:Record<string,any>={};for(const platform of ["facebook","instagram"]){const caption=itemPostCaption(item,"https://jardinsoutpost.pages.dev",{source:platform,campaign:`daily-${claim.date}`});results[platform]=await postPhotoByUrl(platform,{imageUrl:item.image_url,caption},{live:true,confirm:PUBLISH_CONFIRM});}
+      const successes=Object.values(results).filter((r:any)=>r?.success).length;await finishPromotion(owner.tenantId,claim.id,successes===2?"success":successes?"partial":"failed",results);
+      const summary=Object.entries(results).map(([p,r]:[string,any])=>`${p}: ${r.success?"posted":r.error||"not posted"}`).join("; ");return res.status(200).json({ok:successes>0,results,message:`${summary}. Pinterest photo posting is not wired in this app. Links include UTM campaign tags, but website checkout attribution is not connected.`});
+    }catch(error:any){return res.status(502).json({ok:false,error:error.message||"Daily social post failed. No other platform was changed."});}
+  }
+  if(action?.type==="tiktok_inbox_short"){
+    const owner=await requireOwnerSession(req,res);if(!owner)return;
+    const sku=String(action.sku||"");if(!SKU_RULE.test(sku))return res.status(400).json({ok:false,error:"Choose a real store SKU."});
+    let claim:any;
+    try{const item=await getStockItem(owner.tenantId,sku);if(!item||item.status!=="active"||item.published!==true||Number(item.quantity)<=0)return res.status(409).json({ok:false,error:"This product is no longer active, published and in stock."});
+      claim=await claimDailyPromotion(owner.tenantId,"tiktok_short",sku);if(!claim.ok)return res.status(409).json({ok:false,error:`A TikTok Short upload was already attempted for ${claim.date}.`});
+      const token=await getTikTokAccessToken(owner.userId);if(!token)throw new Error("TikTok is not connected for this account. Connect TikTok first.");
+      const source=await getProductForCommercial(owner.tenantId,sku);const made=await makeCommercial(source);if(!made?.ok)throw new Error(made?.error||"The existing video maker could not create a Short.");
+      const video=await resolveVideoAddress({commercial:made.name},{live:true,upload:uploadPublicImage});if(!video?.ok)throw new Error(video?.error||"The finished video could not be prepared for TikTok.");
+      const caption=itemPostCaption(item,"https://jardinsoutpost.pages.dev",{source:"tiktok",campaign:`short-${claim.date}`});
+      const result=await postVideoByUrl("tiktok",{videoUrl:video.videoUrl,caption,tiktok:{mode:"draft"}},{live:true,confirm:PUBLISH_CONFIRM,tiktokAccessToken:token});
+      await finishPromotion(owner.tenantId,claim.id,result.success?"success":"failed",result);
+      return res.status(result.success?200:502).json({ok:result.success,result,message:result.success?`Short uploaded to your TikTok Inbox. TikTok's existing Inbox-upload flow does not set the caption, so paste this tracked store caption before publishing:\n${caption}`:result.error||"TikTok did not accept the inbox upload."});
+    }catch(error:any){if(claim?.id)await finishPromotion(owner.tenantId,claim.id,"failed",{error:String(error.message||error)}).catch(()=>{});return res.status(502).json({ok:false,error:error.message||"TikTok Short upload failed."});}
+  }
+  if(action?.type==="store_request"){
+    const text=String(action.requestText||"").trim();if(text.length<3||text.length>2000)return res.status(400).json({ok:false,error:"The request must be 3–2,000 characters."});
+    try{if(!process.env.SUPABASE_URL||!process.env.SUPABASE_SERVICE_ROLE_KEY)return res.status(503).json({ok:false,error:"Store request storage is not configured."});const client=createClient(process.env.SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY);const {error}=await client.from("store_change_requests").insert({tenant_id:session.tenantId,request_text:text});if(error)throw error;return res.status(200).json({ok:true,message:"Saved in the Lovable request list. It was not sent to Lovable."});}catch{return res.status(500).json({ok:false,error:"The request was not saved. Nothing was sent to Lovable."});}
+  }
+  if (action?.type === "store_edit") {
+    const sku=String(action.sku||"");if(!SKU_RULE.test(sku))return res.status(400).json({ok:false,error:"A valid store item is required."});
+    const allowed=["published","featured","on_sale","price","description"];
+    const entries=Object.entries(action.changes||{});if(!entries.length||entries.some(([key])=>!allowed.includes(key)))return res.status(400).json({ok:false,error:"Unsupported store change."});
+    const changes:any={};for(const [key,value] of entries){if(["published","featured","on_sale"].includes(key)){if(typeof value!=="boolean")return res.status(400).json({ok:false,error:`${key} must be true or false.`});changes[key]=value;}else if(key==="price"){const n=Number(value);if(!Number.isFinite(n)||n<0)return res.status(400).json({ok:false,error:"Price must be nonnegative."});changes.price=Math.round(n*100)/100;}else if(key==="description"){if(typeof value!=="string"||value.length>5000)return res.status(400).json({ok:false,error:"Description must be up to 5,000 characters."});changes.description=value;}}
+    try{const item=await getStockItem(session.tenantId,sku);if(!item)return res.status(404).json({ok:false,error:"Store item not found."});const updated=await updateStockItem(session.tenantId,sku,changes,item.updated_at);if(!updated)return res.status(409).json({ok:false,error:"The item changed while you were confirming. Ask Buddy to refresh."});return res.status(200).json({ok:true,message:`Saved ${Object.keys(changes).join(", ")} for ${updated.title}.`});}catch{return res.status(500).json({ok:false,error:"Store change did not save. Nothing else was changed."});}
   }
   if (action?.type === "lounge_action") {
     const id = String(action.intakeId || "");

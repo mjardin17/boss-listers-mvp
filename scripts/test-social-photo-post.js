@@ -32,6 +32,8 @@ test("caption: title, price, real shipping and a link to the item on the store",
   assert.doesNotMatch(c, /free/i);
 });
 
+test("item post captions support transparent source and campaign tags",()=>{const c=itemPostCaption({title:"Item",price:5,slug:"item"},"https://jardinsoutpost.pages.dev",{source:"instagram",campaign:"daily"});assert.match(c,/utm_source=instagram/);assert.match(c,/utm_medium=social/);assert.match(c,/utm_campaign=daily/);});
+
 test("caption: no fixed shipping price never says free", () => {
   const c = itemPostCaption({ title: "Socks", price: 19.99, shipping_cost: null, slug: "socks" }, "https://jardinsoutpost.pages.dev");
   assert.match(c, /shipping calculated at checkout/i);
