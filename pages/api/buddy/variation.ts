@@ -26,14 +26,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const out = await editVariation({ draft: req.body.draft, instruction: req.body.instruction });
       return res.status(out.ok ? 200 : 400).json(out);
     }
-    const raw = Array.isArray(req.body?.photos) ? req.body.photos.slice(0, MAX_PHOTOS) : [];
+    const raw = Array.isArray(req.body?.photos) ? req.body.photos : [];
+    if (raw.length > MAX_PHOTOS) return res.status(400).json({ ok: false, error: `Send no more than ${MAX_PHOTOS} photos.` });
     const photos = [];
+    let totalBytes = 0;
     for (const p of raw) {
       const bytes = Buffer.from(typeof p?.imageBase64 === "string" ? p.imageBase64 : "", "base64");
       if (!bytes.length || bytes.length > MAX_BYTES) return res.status(400).json({ ok: false, error: "Each photo must be under 6 MB." });
+      totalBytes += bytes.length;
+      if (totalBytes > 28 * 1024 * 1024) return res.status(413).json({ ok: false, error: "That photo batch is too large. Send fewer photos or choose smaller images." });
       photos.push({ bytes, mime: MIMES.includes(p?.mediaType) ? p.mediaType : "image/jpeg" });
     }
-    const out = await suggestVariation({ photos });
+    const out = await suggestVariation({ photos, photosPerOption: req.body?.photosPerOption });
     return res.status(out.ok ? 200 : 400).json(out);
   } catch (error: unknown) {
     console.error("[buddy/variation]", error instanceof Error ? error.message : error);

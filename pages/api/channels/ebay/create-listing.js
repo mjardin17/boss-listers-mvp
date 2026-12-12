@@ -111,6 +111,7 @@ async function handleGroup(req, res, dryRun, confirm) {
           ...item,
           sku: String(item.sku).trim(),
           image_url: item.image_url ? await ensurePublicUrl(String(item.image_url)) : "",
+          image_urls: Array.isArray(item.image_urls) ? await Promise.all(item.image_urls.map((url) => ensurePublicUrl(String(url)))) : (item.image_url ? [await ensurePublicUrl(String(item.image_url))] : []),
           existing_quantity: row.quantity,
           existing_status: row.status,
           existing_listing_id: row.ebay_listing_id || null,

@@ -30,7 +30,8 @@ export const PAGES: Record<string, string> = {
   storefronts: "/storefronts", stores: "/storefronts", home: "/home", stock: "/stock", inventory: "/inventory",
   orders: "/orders", channels: "/channels", accounts: "/connected-accounts", cards: "/cards", "card-vault": "/card-vault",
   "card-scan": "/card-scan", post: "/post", social: "/social", inbox: "/inbox", research: "/research",
-  dropship: "/dropship", history: "/history", capture: "/capture",
+  dropship: "/dropship", history: "/history", capture: "/capture", drafts: "/channels/create-listing", variation: "/channels/create-listing", "create-listing": "/channels/create-listing",
+  "stock-sync": "/stock", "stock sync": "/stock", video: "/social", videos: "/social", commercials: "/storefronts", "video-maker": "/social", lounge: "/command", "storefronts-all": "/storefronts-all",
 };
 
 export const POST_PLATFORMS = ["ebay", "etsy", "tiktok-shop", "whatnot", "depop", "bonanza", "amazon", "facebook", "instagram"] as const;
