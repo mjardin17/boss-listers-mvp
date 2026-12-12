@@ -13,6 +13,7 @@
     "check-connections": "node scripts/check-connections.js",
     "start": "next start -p 3001",
     "start:render": "next start -p $PORT",
+    "customizer:update": "node tools/app-customizer/update-copies.js",
     "test:card-identification": "node --test scripts/test-card-identification.js",
     "test:card-pricing": "node --test scripts/test-card-pricing.js",
     "test:identify-card-route": "node --test scripts/test-identify-card-route.js"
