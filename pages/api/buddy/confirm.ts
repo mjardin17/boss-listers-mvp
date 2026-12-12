@@ -5,6 +5,8 @@
 // (lib/multiPlatformPoster.js) with the standard live confirmation.
 
 import type { NextApiRequest, NextApiResponse } from "next";
+import { buildKdpPackage } from "../../../lib/kdp/metadata";
+import { persistKdpPackage } from "../../../lib/kdp/repository";
 import { normalizePlatforms } from "../../../lib/buddy/tools";
 import { isPhoneCommandAction } from "../../../lib/assistant/phoneCommand";
 import { applyLoungeAction, type LoungeProposal } from "../../../lib/buddy/lounge";
@@ -13,7 +15,7 @@ import { runQueue } from "../../../lib/intake/pipeline";
 import { depsForIntake } from "../../../lib/intake/server";
 
 const { requireSession } = require("../../../lib/requireSession");
-const { getStockItem, updateStockItem } = require("../../../lib/supabaseInventory");
+const { getStockItem, updateStockItem, listStock } = require("../../../lib/supabaseInventory");
 const { editableFields } = require("../../../lib/stockList");
 const { MultiPlatformPoster } = require("../../../lib/multiPlatformPoster");
 const { postSavedProduct } = require("../../../lib/postSavedProduct");
@@ -27,6 +29,7 @@ const { uploadPublicImage } = require("../../../lib/supabaseStorage");
 const { getTikTokAccessToken } = require("../../../lib/tiktokAccount");
 const { getProductForCommercial } = require("../../../lib/supabaseInventory");
 const { PinterestShopConnector } = require("../../../lib/channels/PinterestShopConnector");
+const { buildLowContentBook } = require("../../../lib/kdp/bookEngine");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const poster = new MultiPlatformPoster();
@@ -46,6 +49,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.body?.commandMode === true && !isPhoneCommandAction(action?.type) && !["store_edit","store_request"].includes(action?.type)) {
     return res.status(403).json({ ok: false, error: "Command can only confirm private Lounge or price changes. Selling-site posts are disabled." });
   }
+  if(action?.type==="kdp_book_draft") { const owner=await requireOwnerSession(req,res);if(!owner)return;const kinds=["ornament_checklist","diecast_checklist","reseller_logbook","inventory_tracker"];if(!kinds.includes(action.kind))return res.status(400).json({ok:false,error:"Choose a supported low-content book type."});try{const inventory=await listStock(owner.tenantId);const source=inventory.filter((p:any)=>p.status==="active"&&p.published===true).map((p:any)=>({title:p.title,sku:p.sku,category:p.category,condition:p.condition,quantity:p.quantity}));const draft=buildLowContentBook(action.kind,source);const trimSize: "6x9" | "8.5x11"=action.trimSize==="8.5x11"?"8.5x11":"6x9";const input={author:{penName:"Jardins Outpost"},book:{title:draft.title,subtitle:draft.subtitle,language:"en",genre:"Nonfiction",audience:"Collectors and resellers",manuscript:draft.manuscript,trimSize}};const pkg=buildKdpPackage(input);pkg.metadata.keywords=draft.keywords;pkg.metadata.descriptionPlain=draft.description;pkg.metadata.descriptionHtml=`<p>${draft.description}</p>`;const persisted=await persistKdpPackage(owner.userId,pkg,{reviewDraft:true});return res.status(persisted?200:503).json({ok:Boolean(persisted),draftStatus:"review_draft",uploadToKdp:false,persisted,metadata:pkg.metadata,input:pkg.input,error:persisted?undefined:"KDP draft storage is unavailable; configure Supabase KDP tables and service credentials."});}catch(error:any){return res.status(500).json({ok:false,error:error.message||"Could not save the KDP draft."});}}
   if(action?.type==="daily_social_post"){
     const owner=await requireOwnerSession(req,res);if(!owner)return;
     const sku=String(action.sku||"");if(!SKU_RULE.test(sku))return res.status(400).json({ok:false,error:"Choose a real store SKU."});

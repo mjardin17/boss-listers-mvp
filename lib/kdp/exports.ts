@@ -48,6 +48,8 @@ function trimSize(packageData: KdpPackage) {
       return [360, 576] as const;
     case "5.5x8.5":
       return [396, 612] as const;
+    case "8.5x11":
+      return [612, 792] as const;
     default:
       return [432, 648] as const;
   }

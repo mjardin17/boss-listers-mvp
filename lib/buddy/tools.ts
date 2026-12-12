@@ -26,6 +26,7 @@ export type ProposedAction =
   | { type: "store_request"; requestText: string; summary: string }
   | { type: "daily_social_post"; sku: string; title: string; summary: string }
   | { type: "tiktok_inbox_short"; sku: string; title: string; summary: string }
+  | { type: "kdp_book_draft"; kind: string; summary: string }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = { result: unknown; action?: ProposedAction; actions?: ProposedAction[]; navigate?: string };
@@ -59,6 +60,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
+- start_book_draft {"kind":"ornament_checklist|diecast_checklist|reseller_logbook|inventory_tracker"} : prepare a low-content book from observed inventory and wait for confirmation before saving; never upload to KDP.
 - make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
 - watcher_offers {} : explain the connected API's real offer capability; if no eligible marketplace integration exists, say offers cannot be sent.
 - short_suggestion {"orderId":"..."} : use a real sold order and current inventory to suggest a similar in-stock product and open the existing Short/video maker; never post it.
@@ -86,6 +88,7 @@ function orderTotal(o: any): number {
 
 export async function runTool(name: string, args: any, deps: BuddyDeps): Promise<ToolOutcome> {
   const a = args && typeof args === "object" ? args : {};
+  if(name==="start_book_draft") { const allowed=["ornament_checklist","diecast_checklist","reseller_logbook","inventory_tracker"]; if(!allowed.includes(a.kind))return{result:{error:`Choose one of: ${allowed.join(", ")}.`}}; return{result:{note:"I prepared a review-only book draft proposal from current inventory. Nothing has been saved or uploaded yet."},action:{type:"kdp_book_draft",kind:a.kind,summary:`Generate a ${a.kind.replace(/_/g," ")} using current real inventory, then save only as a review draft. Never upload to KDP.`}}; }
   if (["lounge_summary", "lounge_search", "propose_lounge_action"].includes(name)) {
     if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
     const items = await deps.listLoungeItems();

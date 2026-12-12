@@ -32,7 +32,7 @@ const packageSchema = z.object({
     genre: z.string().optional(),
     audience: z.string().optional(),
     manuscript: z.string().min(1),
-    trimSize: z.enum(["5x8", "5.5x8.5", "6x9"]).optional()
+    trimSize: z.enum(["5x8", "5.5x8.5", "6x9", "8.5x11"]).optional()
   })
 });
 

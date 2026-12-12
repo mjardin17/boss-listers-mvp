@@ -363,3 +363,25 @@ test("product photo analysis accepts AI JSON wrapped in code fences or chatter",
   assert.equal(JSON.parse(extractJsonObject("Here it is: {\"sku\":\"001/196\"} done")).sku, "001/196");
   assert.equal(JSON.parse(extractJsonObject("{\"a\":1}")).a, 1);
 });
+
+test("Meta catalog preview filters to active published inventory and does not publish", async () => {
+  const { refreshCatalog } = require("../lib/metaCatalogRefresh");
+  const rows = [{ sku: "FIX-1", slug: "fixture", title: "Fixture item", price: 8, quantity: 1, status: "active", published: true, condition: "used", image_url: "https://img.example/fixture.jpg" }, { sku: "DRAFT", title: "Draft", price: 4, quantity: 1, status: "draft", published: false }];
+  const result = await refreshCatalog(rows, { dryRun: true, createListing: () => { throw new Error("dry run called live connector"); } });
+  assert.equal(result.included, 1); assert.match(result.feedCsv, /FIX-1/); assert.doesNotMatch(result.feedCsv, /DRAFT/);
+});
+
+test("sale attribution prefers real UTM and otherwise matches SKU for at most seven days", () => {
+  const { attributeSale } = require("../lib/saleAttribution");
+  const promo = [{ id: "p1", sku: "FIX-1", kind: "daily_social", status: "success", created_at: "2026-12-08T10:00:00Z" }];
+  assert.equal(attributeSale({ created_at: "2026-12-10T10:00:00Z", raw_data: { utm_source: "instagram" }, order_items: [{ sku: "FIX-1" }] }, promo).source, "instagram");
+  assert.equal(attributeSale({ created_at: "2026-12-10T10:00:00Z", order_items: [{ sku: "fix-1" }] }, promo).confidence, "inferred");
+  assert.equal(attributeSale({ created_at: "2026-12-16T10:00:00Z", order_items: [{ sku: "FIX-1" }] }, promo), null);
+});
+
+test("low-content KDP draft has seven keywords, a review-only status and page-count-based cover spine", () => {
+  const { buildLowContentBook, coverSpineWidthInches, makeSimpleCoverPdf } = require("../lib/kdp/bookEngine");
+  const draft = buildLowContentBook("ornament_checklist", [{ title: "Verified Ornament", category: "Ornaments", sku: "FIX-1" }]);
+  assert.equal(draft.keywords.length, 7); assert.equal(draft.uploadToKdp, false); assert.match(draft.manuscript, /Verified Ornament/); assert.doesNotMatch(draft.manuscript, /Hallmark/);
+  const cover = makeSimpleCoverPdf(draft.title, 100, "8.5x11"); assert.match(cover.buffer.toString(), /%PDF-1.4/); assert.equal(cover.trim, "8.5x11"); assert.ok(coverSpineWidthInches(100) > 0);
+});
