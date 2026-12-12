@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { checkReadKey, stockItem, orderRow, mergeFeedOrders } = require("../lib/readOnlyFeed");
+const { checkReadKey, stockItem, orderRow, mergeFeedOrders, morningRunSummary, localDateKey, buddyLiveHref } = require("../lib/readOnlyFeed");
 
 const KEY = "k".repeat(40);
 
@@ -43,6 +43,48 @@ test("Shelfline sales merge live eBay orders with stored orders and expose platf
   assert.equal(rows.find((row) => row.siteOrderId === "E3").createdAt, null);
   assert.equal(rows.find((row) => row.siteOrderId === "SH-1").createdAt, "2026-12-04T12:00:00.000Z");
   assert.equal(rows.some((row) => row.siteOrderId === "SH-2"), false);
+});
+
+test("Morning Run feed contains status-only sections with generic Buddy Live links", () => {
+  const summary = morningRunSummary({
+    run_date: "2026-12-12",
+    status: "completed_with_failures",
+    report: {
+      steps: [
+        { id: "inventory_sync", status: "done", detail: "safe? no, private connector result" },
+        { id: "repeat_buyers", status: "failed", detail: "buyer email should never pass through" },
+        { id: "morning_message", status: "skipped" },
+        { id: "unknown_step", status: "done", detail: "secret" },
+      ],
+      approvals: [
+        { type: "repeat_buyer_draft", buyerLabel: "Private Customer", message: "private message body", productTitle: "private product" },
+        { type: "repeat_buyer_draft", buyerLabel: "Another Customer", message: "private message body" },
+        { type: "post_listing", sku: "private-sku", summary: "private approval content" },
+      ],
+      morningMessage: { revenue: 987, customer: "private" },
+    },
+  }, { APP_URL: "https://bosslisters.example.test" });
+  assert.deepEqual(summary, {
+    date: "2026-12-12",
+    status: "completed_with_failures",
+    done: [{ title: "Inventory sync", href: "https://bosslisters.example.test/buddy-live" }],
+    failed: [{ title: "Repeat-buyer drafts", href: "https://bosslisters.example.test/buddy-live" }],
+    needsMe: [
+      { title: "Review a repeat-buyer draft", href: "https://bosslisters.example.test/buddy-live" },
+      { title: "Review a cross-post", href: "https://bosslisters.example.test/buddy-live" },
+    ],
+  });
+  const json = JSON.stringify(summary);
+  for (const privateValue of ["Private Customer", "buyer email", "private message", "private-sku", "987", "private product", "connector result"]) assert.equal(json.includes(privateValue), false);
+  assert.equal(morningRunSummary(null), null);
+});
+
+test("Buddy Live link construction drops credentials from configured app URLs", () => {
+  assert.equal(buddyLiveHref({ APP_URL: "https://feed-user:feed-secret@bosslisters.example.test/app" }), "https://bosslisters.example.test/buddy-live");
+});
+
+test("Morning Run date follows the configured local timezone", () => {
+  assert.equal(localDateKey(new Date("2026-12-12T04:30:00.000Z"), "America/New_York"), "2026-12-11");
 });
 
 test("stock items keep only safe fields and https photos", () => {

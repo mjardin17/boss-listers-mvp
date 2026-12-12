@@ -2,7 +2,7 @@
 // for an outside screen (Shelfline). Needs X-Read-Key (READ_FEED_KEY). Reads only; changes nothing.
 const { createClient } = require("@supabase/supabase-js");
 const { readAllStorefronts, loadEnvLocal } = require("../../../lib/storefrontsAll");
-const { checkReadKey, stockItem, mergeFeedOrders } = require("../../../lib/readOnlyFeed");
+const { checkReadKey, stockItem, mergeFeedOrders, localDateKey, morningRunSummary } = require("../../../lib/readOnlyFeed");
 const { listStock } = require("../../../lib/supabaseInventory");
 const { STAGES, stockStage, summarize } = require("../../../lib/stockList");
 const { digitalSkus: DIGITAL_SKUS = [] } = require("../../../config/inventory-sync.json");
@@ -15,6 +15,19 @@ async function readOrders(tenantId) {
     .eq("tenant_id", tenantId).order("sold_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).range(0, ORDER_LIMIT - 1);
   if (error) throw new Error(error.message);
   return data || [];
+}
+
+async function readMorningRun(tenantId) {
+  try {
+    const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const today = localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
+    const { data, error } = await supabase.from("morning_run_reports").select("run_date,status,report").eq("tenant_id", tenantId).eq("run_date", today).maybeSingle();
+    if (error) throw error;
+    return morningRunSummary(data, process.env);
+  } catch {
+    // Optional status card. Do not let missing migrations/storage break the read-only inventory feed.
+    return null;
+  }
 }
 
 async function readMarketplaceEvents(tenantId) {
@@ -39,11 +52,12 @@ export default async function handler(req, res) {
   const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
   if (!tenantId) return res.status(503).json({ ok: false, error: "Owner tenant is not set in Boss Listers" });
 
-  const [storefronts, products, orders, events] = await Promise.all([
+  const [storefronts, products, orders, events, morningRun] = await Promise.all([
     settle(readAllStorefronts(), "Storefronts"),
     settle(listStock(tenantId), "Stock"),
     settle(readOrders(tenantId), "Orders"),
     settle(readMarketplaceEvents(tenantId), "Marketplace sales events"),
+    readMorningRun(tenantId),
   ]);
   // eBay offers carry only a SKU: add the title and photo from the stock list so a screen can show them.
   if (Array.isArray(products) && storefronts && storefronts.ebay && Array.isArray(storefronts.ebay.active)) {
@@ -59,5 +73,5 @@ export default async function handler(req, res) {
     : products;
   const sales = mergeFeedOrders(orders, storefronts, events);
   res.setHeader("Cache-Control", "no-store");
-  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders: sales, sales });
+  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders: sales, sales, morningRun });
 }
