@@ -11,10 +11,11 @@ Morning Run reuses the existing seller workflows and stores one tenant-scoped re
 1. Existing safe-auto inventory count sync
 2. Existing stale-inventory price-drop proposals (true relisting is not exposed by the channel connector)
 3. Existing cross-post draft proposals
-4. Existing inbox read and reply-draft composer (drafts only; never sends)
-5. Repeat-buyer matching from real order history and newly listed stock; drafts are copy-only because the existing platform adapters support replies to existing conversations, not initiating promotional messages
-6. Existing sourcing trend finder (never purchases)
-7. Existing Connection Keeper snapshot and health check
-8. Existing `morning_money` read/report
+4. Draft Pinterest, Facebook, and Instagram content for newly listed items (reuses the existing caption builder and approval poster; drafts only)
+5. Existing inbox read and reply-draft composer (drafts only; never sends)
+6. Repeat-buyer matching from real order history and newly listed stock; drafts are copy-only because the existing platform adapters support replies to existing conversations, not initiating promotional messages
+7. Existing sourcing trend finder (never purchases)
+8. Existing Connection Keeper snapshot and health check
+9. Existing `morning_money` read/report
 
 Each step retries once. A final failure is recorded in the durable Morning Run report, saved with Buddy's lesson helper, and forwarded to Buddy Lounge when configured; later steps still run. Price changes and cross-posts remain explicit approval actions. Repeat-buyer drafts require two completed distinct orders and an exact category, brand, or size match on stock listed in the last seven days; they are capped at one queued draft per pseudonymous buyer per Monday-to-Sunday UTC week. Raw-order opt-outs, explicit STOP/unsubscribe inbox messages, and owner-marked opt-outs suppress drafts. Buyer identities are HMAC-pseudonymized with `REPEAT_BUYER_HASH_SECRET` plus the tenant ID. Buddy Live shows one combined report with approval/review links and direct confirmation buttons for supported actions.
