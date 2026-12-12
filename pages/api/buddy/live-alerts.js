@@ -22,7 +22,7 @@ export default async function handler(req, res) {
   } catch { alerts.push({ id: "lounge-read-error", type: "failure", text: "Lounge alerts could not be loaded.", at: null }); }
   try {
     const stores = await readAllStorefronts();
-    for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: null });
+    for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", orderId: String(order.orderId), text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: order.createdAt || order.soldAt || null });
   } catch { alerts.push({ id: "inventory-read-error", type: "failure", text: "Storefront activity could not be checked.", at: null }); }
   return res.status(200).json({ ok: true, alerts: alerts.slice(-200) });
 }

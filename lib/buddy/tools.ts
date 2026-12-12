@@ -5,7 +5,7 @@
 
 export type Product = {
   sku: string; title?: string; price?: number | string; quantity?: number; status?: string; condition?: string | null;
-  cost?: number | string | null; approved_at?: string | null; updated_at?: string;
+  cost?: number | string | null; approved_at?: string | null; updated_at?: string; created_at?: string; listed_at?: string;
 };
 
 import type { IntakeItem } from "../intake/store";
@@ -16,6 +16,7 @@ export type BuddyDeps = {
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
   now?: () => number;
+  priceCheck?: (title: string) => Promise<any>;
 };
 
 export type ProposedAction =
@@ -23,7 +24,7 @@ export type ProposedAction =
   | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string }
   | import("./lounge").LoungeProposal;
 
-export type ToolOutcome = { result: unknown; action?: ProposedAction; navigate?: string };
+export type ToolOutcome = { result: unknown; action?: ProposedAction; actions?: ProposedAction[]; navigate?: string };
 
 // Pages the buddy may open for Josh. Only these paths, never a free-typed URL.
 export const PAGES: Record<string, string> = {
@@ -35,6 +36,7 @@ export const PAGES: Record<string, string> = {
 };
 
 export const POST_PLATFORMS = ["ebay", "etsy", "tiktok-shop", "whatnot", "depop", "bonanza", "amazon", "facebook", "instagram"] as const;
+const CHAT_DEFAULT_CROSSPOST = ["whatnot", "etsy", "facebook"] as const;
 const ALIASES: Record<string, string> = { tiktok: "tiktok-shop", "tiktok shop": "tiktok-shop", fb: "facebook", "facebook marketplace": "facebook", ig: "instagram" };
 
 export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to use one):
@@ -44,8 +46,16 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - sales_recent {"days":7} : orders and money in the last N days.
+- stale_inventory {"days":30} : find real active listings unchanged for at least 30 days and propose price-drop + eBay relist actions. Nothing changes until Josh confirms.
+- price_check {"sku":"..."} : look up current real eBay sold comps before listing; reports no data honestly if unavailable.
+- bundle_suggestions {"limit":10} : suggest bundles from real slow stock; suggestions only, no listing is created.
+- shipping_status {"orderId":"..."} : inspect real orders; this app has no label purchase integration, so never claim a label or shipment was made.
+- watcher_offers {} : explain the connected API's real offer capability; if no eligible marketplace integration exists, say offers cannot be sent.
+- short_suggestion {"orderId":"..."} : use a real sold order and current inventory to suggest a similar in-stock product and open the existing Short/video maker; never post it.
+- morning_money {} : yesterday's actual sales, orders to ship and one inventory issue to fix, using real data only.
 - open_page {"page":"storefronts"} : take Josh to a page in the app. Pages: ${[...new Set(Object.keys(PAGES))].join(", ")}.
 - propose_price {"sku":"...","price":12.5} : prepare a price change for Josh to confirm.
+- crosspost_draft {"sku":"..."} : prepare one live cross-post confirmation for Whatnot, Etsy, and Facebook Marketplace together, using the existing posters. One yes is required; nothing goes live before it.
 - propose_post {"sku":"...","platforms":["ebay","depop"]} : prepare a live listing for Josh to confirm. Platforms: ${POST_PLATFORMS.join(", ")}.
 To answer Josh, reply with JSON {"reply":"plain short words"}.`;
 
@@ -89,13 +99,63 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const hits = items.filter((p) => words.every((w) => `${p.title || ""} ${p.sku}`.toLowerCase().includes(w)));
     return { result: { found: hits.length, items: hits.slice(0, limit).map(brief) } };
   }
-  if (name === "sales_recent") {
-    const days = Math.min(Math.max(Number(a.days) || 7, 1), 90);
-    const since = new Date((deps.now ? deps.now() : Date.now()) - days * 86400000).toISOString();
-    const orders = await deps.listOrders(since);
+  if (name === "sales_recent" || name === "morning_money") {
+    const now = deps.now ? deps.now() : Date.now();
+    const days = name === "morning_money" ? 1 : Math.min(Math.max(Number(a.days) || 7, 1), 90);
+    const yesterdayStart = new Date(now); yesterdayStart.setUTCHours(0,0,0,0); yesterdayStart.setUTCDate(yesterdayStart.getUTCDate()-1);
+    const since = name === "morning_money" ? yesterdayStart.toISOString() : new Date(now - days * 86400000).toISOString();
+    const fetchedOrders = await deps.listOrders(since);
+    const orders = name === "morning_money" ? fetchedOrders.filter(o=>{const t=new Date(o.created_at||0).getTime();return t>=yesterdayStart.getTime()&&t<new Date(yesterdayStart.getTime()+86400000).getTime();}) : fetchedOrders;
     const revenue = orders.reduce((s, o) => s + orderTotal(o), 0);
+    if (name === "morning_money") {
+      const pending = await deps.listOrders(new Date((deps.now ? deps.now() : Date.now()) - 30 * 86400000).toISOString());
+      const ship = pending.filter((o) => !/shipped|fulfilled|delivered/i.test(String(o.fulfillment_status || o.order_status || ""))).slice(0, 20).map((o) => ({ id: o.marketplace_order_id || o.id, marketplace: o.marketplace, items: (o.order_items || []).map((i: any) => i.title || i.product_title || i.sku).filter(Boolean), status: o.fulfillment_status || o.order_status || "unknown" }));
+      const slow = (await deps.listProducts()).filter((p) => p.status === "active" && p.updated_at && Date.now() - new Date(p.updated_at).getTime() >= 30 * 86400000).slice(0, 10).map(brief);
+      return { result: { period: "last 24 hours", orders: orders.length, revenue: Math.round(revenue * 100) / 100, sales: orders.slice(0, 10).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.created_at })), toShip: ship, oneFix: slow[0] ? `Review stale listing ${slow[0].title} (${slow[0].sku})` : "No 30-day stale active listings found in current inventory.", dataNote: "Only orders and stock returned by connected account data are included." } };
+    }
     return { result: { days, orders: orders.length, revenue: Math.round(revenue * 100) / 100,
       recent: orders.slice(0, 8).map((o) => ({ marketplace: o.marketplace, total: orderTotal(o), at: o.created_at })) } };
+  }
+  if (name === "stale_inventory") {
+    const days = Math.min(Math.max(Number(a.days) || 30, 30), 365);
+    const cutoff = (deps.now ? deps.now() : Date.now()) - days * 86400000;
+    const soldOrders = await deps.listOrders(new Date(cutoff).toISOString());
+    const soldSkus = new Set(soldOrders.flatMap((o:any)=>(o.order_items||[]).map((i:any)=>String(i.sku||i.product_sku||"").toLowerCase())).filter(Boolean));
+    const stale = (await deps.listProducts()).filter((p) => { const ageFrom=p.created_at||p.listed_at||p.updated_at;return p.status === "active" && !soldSkus.has(String(p.sku).toLowerCase()) && ageFrom && Number.isFinite(new Date(ageFrom).getTime()) && new Date(ageFrom).getTime() <= cutoff; }).slice(0, 10);
+    const actions: ProposedAction[] = [];
+    for (const p of stale) {
+      const price = num(p.price);
+      if (Number.isFinite(price) && price > 1) actions.push({ type: "set_price", sku: p.sku, title: p.title || p.sku, from: price, to: Math.max(0.99, Math.round(price * 0.9 * 100) / 100), summary: `Suggest 10% price drop for stale item “${p.title || p.sku}”: $${price.toFixed(2)} → $${Math.max(0.99, Math.round(price * 0.9 * 100) / 100).toFixed(2)}` });
+    }
+    return { result: { days, found: stale.length, items: stale.map(brief), note: "Price-drop suggestions require confirmation. A true relist operation is not exposed by the existing channel code, so Buddy will not create a duplicate listing and will say relist is unavailable." }, ...(actions.length ? { actions } : {}) };
+  }
+  if (name === "price_check") {
+    const p = (await deps.listProducts()).find((x) => x.sku === String(a.sku));
+    if (!p) return { result: { error: "No item with that SKU. Search inventory first." } };
+    if (!deps.priceCheck) return { result: { sku: p.sku, title: p.title, available: false, note: "Live eBay sold-comps lookup is not configured; no price estimate supplied." } };
+    const result = await deps.priceCheck(p.title || p.sku);
+    return { result: { sku: p.sku, title: p.title, ...result, note: result?.soldCount ? "Real returned sold comps; verify item match before using." : "No verified eBay sold comps returned. No price invented." } };
+  }
+  if (name === "bundle_suggestions") {
+    const products = (await deps.listProducts()).filter((p) => p.status === "active" && Number(p.quantity) > 0).sort((a,b) => new Date(a.updated_at || 0).getTime()-new Date(b.updated_at || 0).getTime()).slice(0, Math.min(20, Math.max(1, Number(a.limit) || 10)));
+    const suggestions = products.length < 2 ? [] : Array.from({ length: Math.min(5, Math.floor(products.length / 2)) }, (_, i) => { const left=products[i*2],right=products[i*2+1]; return { items: [{sku:left.sku,title:left.title,price:num(left.price)},{sku:right.sku,title:right.title,price:num(right.price)}], combinedAskingPrice: Math.round((num(left.price)+num(right.price))*100)/100, note: "Both are real active listings with the oldest update dates in this sample. Confirm they make sense together and check combined shipping; no compatibility inferred." }; });
+    return { result: { suggestions, note: suggestions.length ? "Suggestions are based on real active stock, not compatibility claims. No bundle listing was created." : "Not enough active stock for a bundle suggestion." } };
+  }
+  if (name === "shipping_status") {
+    const orders = await deps.listOrders(new Date((deps.now ? deps.now() : Date.now()) - 90 * 86400000).toISOString());
+    const order = orders.find(o => String(o.marketplace_order_id || o.id) === String(a.orderId || ""));
+    return { result: order ? { order: { id: order.marketplace_order_id || order.id, marketplace: order.marketplace, status: order.fulfillment_status || order.order_status || "unknown", tracking: order.tracking_number || null }, labelPurchaseAvailable: false, note: "Shipping-label purchase and mark-shipped are not integrated in this app. No label was bought and no shipment status was changed." } : { error: "Order not found in the connected order records." } };
+  }
+  if (name === "watcher_offers") return { result: { available: false, note: "No watcher-offer API action is wired in the connected marketplace code, so Buddy cannot send an offer. No offers were sent." } };
+  if (name === "short_suggestion") {
+    const orders = await deps.listOrders(new Date((deps.now ? deps.now() : Date.now()) - 14 * 86400000).toISOString());
+    const sold = orders.find(o => String(o.marketplace_order_id || o.id) === String(a.orderId || ""));
+    if (!sold) return { result: { error: "That recent sale was not found in real order data." } };
+    const names=(sold.order_items||[]).map((i:any)=>String(i.title||i.product_title||i.sku||"").toLowerCase()).filter(Boolean);
+    const tokens=new Set(names.flatMap((n:string)=>n.split(/[^a-z0-9]+/).filter((w:string)=>w.length>3)));
+    const stock=(await deps.listProducts()).filter(p=>p.status==="active"&&Number(p.quantity)>0);
+    const similar=stock.map(p=>{const words=String(p.title||"").toLowerCase().split(/[^a-z0-9]+/).filter((w:string)=>w.length>3);return{p,score:words.filter((w:string)=>tokens.has(w)).length}}).filter(x=>x.score>0).sort((x,y)=>y.score-x.score)[0]?.p;
+    return { result: similar ? { soldItem:names[0], suggestion:{sku:similar.sku,title:similar.title,price:num(similar.price)}, maker:"existing /social video makers", suggestedPath:`/social?sku=${encodeURIComponent(similar.sku)}&format=short`, note:"Offer to create a private Short draft from this real in-stock similar item. Nothing is generated or posted automatically." } : { soldItem:names[0]||null, suggestion:null, note:"No clearly similar in-stock item was found from real title words; Buddy will not guess." } };
   }
   if (name === "propose_price") {
     const price = num(a.price);
@@ -105,6 +165,12 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const to = Math.round(price * 100) / 100;
     return { result: { ok: true, note: "Confirm card shown to Josh." },
       action: { type: "set_price", sku: p.sku, title: p.title || p.sku, from: num(p.price), to, summary: `Change the price of "${p.title || p.sku}" from $${num(p.price).toFixed(2)} to $${to.toFixed(2)}` } };
+  }
+  if (name === "crosspost_draft") {
+    const p=(await deps.listProducts()).find((x)=>x.sku===String(a.sku));
+    if(!p)return{result:{error:"No saved item with that SKU. Search for the saved draft first."}};
+    const platforms=["whatnot","etsy","facebook"];
+    return{result:{ok:true,note:"One confirmation card will post to all three only after explicit approval."},action:{type:"post_listing",sku:p.sku,title:p.title||p.sku,platforms,summary:`Cross-post “${p.title||p.sku}” to Whatnot, Etsy, and Facebook Marketplace (one confirmation)`}};
   }
   if (name === "propose_post") {
     const platforms = normalizePlatforms(a.platforms);

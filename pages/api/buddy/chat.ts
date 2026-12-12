@@ -6,6 +6,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { buddyTurn, type ChatTurn } from "../../../lib/buddy/brain";
 import { depsForTenant } from "../../../lib/buddy/server";
+import { runTool } from "../../../lib/buddy/tools";
 import { forwardLesson, loadLessons, loungeAllowsPaid, looksLikeCorrection, saveLesson } from "../../../lib/buddy/lessons";
 import { AiUnavailableError, listLocalModels } from "../../../lib/assistant/providerRouter";
 const { probeOllama } = require("../../../lib/localAi");
@@ -28,6 +29,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   if (!lastUser) return res.status(400).json({ ok: false, error: "Say something first." });
 
+  if (req.body?.mode === "morning_money") {
+    try {
+      const { result } = await runTool("morning_money", {}, depsForTenant(session.tenantId));
+      const report: any = result;
+      if (report?.error) return res.status(503).json({ ok: false, error: report.error });
+      const sales = (report.sales || []).map((x: any) => `• ${x.marketplace || "Order"}: $${Number(x.total || 0).toFixed(2)}${x.at ? ` (${new Date(x.at).toLocaleString("en-US",{timeZone:"UTC"})} UTC)` : ""}`).join("\n") || "• No recorded sales yesterday.";
+      const ship = (report.toShip || []).map((x: any) => `• ${x.marketplace || "Order"} ${x.id}: ${(x.items || []).join(", ") || "items not named"}`).join("\n") || "• No unshipped recent orders returned.";
+      return res.status(200).json({ ok: true, reply: `Morning money · yesterday (UTC)\nSales: ${report.orders}; recorded revenue $${Number(report.revenue || 0).toFixed(2)}\n${sales}\n\nTo ship (from recent order records):\n${ship}\n\nOne thing to fix: ${report.oneFix || "No actionable issue found in current data."}\n\n${report.dataNote || ""}`, actions: [] });
+    } catch { return res.status(503).json({ ok: false, error: "Morning sales/order data could not be read. No estimates were substituted." }); }
+  }
   let savedLesson: string | null = null;
   const prior = history.slice(0, history.lastIndexOf(lastUser)).reverse().find((m) => m.role === "buddy");
   if (prior && looksLikeCorrection(lastUser.text)) {
