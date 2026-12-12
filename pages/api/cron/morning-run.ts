@@ -9,6 +9,7 @@ import { loadDrafts, loadVoiceProfile, makeId, saveDraft } from "../../../lib/as
 import { recipientForConversation } from "../../../lib/assistant/sources/recipients";
 import { scanTrending, searchCheapestSources } from "../../../lib/sourcingService";
 import { fetchSoldComps } from "../../../lib/compsIntelligence";
+import { buyerKeyHash, orderHasOptOut, messageHasOptOut, buildRepeatBuyerProfiles, findMatchingStock, draftRepeatBuyerMessage, mondayWeekStart } from "../../../lib/repeatBuyerEngine";
 
 const { createClient } = require("@supabase/supabase-js");
 const { runMorningRun } = require("../../../lib/morningRun");
@@ -48,6 +49,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   const deps = depsForTenant(tenantId);
+  const inboxOptOutHashes = new Set<string>();
+  let inboxForRepeat: any = null;
+  const recordInboxOptOuts = (inbox: any) => {
+    for (const conversation of inbox?.inbox?.conversations || []) {
+      const incoming = (conversation.messages || []).filter((message: any) => message.direction !== "out" && messageHasOptOut(message));
+      if (!incoming.length) continue;
+      const identity = String(conversation.buyer || incoming[incoming.length - 1].from || "").trim();
+      const hash = buyerKeyHash({ marketplace: conversation.store, ...(identity.includes("@") ? { buyer_email: identity } : { buyer_id: identity }) }, `${process.env.REPEAT_BUYER_HASH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ""}:${tenantId}`);
+      if (hash) inboxOptOutHashes.add(hash);
+    }
+  };
   const steps: Record<string, (ctx: any) => Promise<any>> = {
     inventory_sync: async () => {
       // The existing unattended script is the sole write path; it requires its explicit safety flag.
@@ -74,6 +86,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     },
     buyer_replies: async () => {
       const inbox = await loadInboxContext();
+      inboxForRepeat = inbox;
+      recordInboxOptOuts(inbox);
       const conversations = inbox?.inbox?.conversations || [];
       const voice = await loadVoiceProfile();
       const drafts = await loadDrafts();
@@ -91,6 +105,42 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         created++;
       }
       return { detail: `${waiting.length} buyer conversation${waiting.length === 1 ? "" : "s"} checked; ${created} reply draft${created === 1 ? "" : "s"} prepared. Nothing was sent.`, ...(waiting.length ? { approvals: [{ type: "buyer_replies", title: "Review buyer replies", summary: `${created} new draft${created === 1 ? "" : "s"}; ${waiting.length} buyer conversation${waiting.length === 1 ? "" : "s"} checked`, href: "/inbox" }] } : {}) };
+    },
+    repeat_buyers: async () => {
+      const baseBuyerHashSecret = process.env.REPEAT_BUYER_HASH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+      const buyerHashSecret = baseBuyerHashSecret ? `${baseBuyerHashSecret}:${tenantId}` : "";
+      if (!buyerHashSecret) throw new Error("Repeat-buyer identity hashing is not configured.");
+      if (!inboxForRepeat) inboxForRepeat = await loadInboxContext();
+      recordInboxOptOuts(inboxForRepeat);
+      const { data: orders, error: ordersError } = await db.from("orders").select("*,order_items(*)").eq("tenant_id", tenantId).order("created_at", { ascending: false }).limit(10000);
+      if (ordersError) throw new Error("Repeat-buyer order history could not be read.");
+      const { data: products, error: productsError } = await db.from("products").select("*").eq("tenant_id", tenantId).order("created_at", { ascending: false }).limit(5000);
+      if (productsError) throw new Error("Repeat-buyer product details could not be read.");
+      const stock = products || [];
+      const profiles = (buildRepeatBuyerProfiles as any)({ orders: orders || [], products: stock, secret: buyerHashSecret });
+      const optedOutKeys = new Set<string>();
+      for (const order of orders || []) if (orderHasOptOut(order)) {
+        const hash = buyerKeyHash(order, buyerHashSecret);
+        if (hash) optedOutKeys.add(hash);
+      }
+      const weekStart = mondayWeekStart(new Date());
+      const [{ data: preferences, error: preferenceError }, { data: drafted, error: draftedError }] = await Promise.all([
+        db.from("repeat_buyer_preferences").select("buyer_key_hash").eq("tenant_id", tenantId).eq("opted_out", true),
+        db.from("repeat_buyer_outreach").select("buyer_key_hash").eq("tenant_id", tenantId).eq("week_start", weekStart),
+      ]);
+      if (preferenceError || draftedError) throw new Error("Repeat-buyer consent or weekly contact safeguards could not be checked.");
+      for (const preference of preferences || []) optedOutKeys.add(preference.buyer_key_hash);
+      const weeklyDrafts = new Set((drafted || []).map((entry: any) => entry.buyer_key_hash));
+      const matches = (findMatchingStock as any)(profiles, stock, { now: Date.now(), lookbackDays: 7, weeklyDrafts, optedOutKeys });
+      const approvals: any[] = [];
+      for (const match of matches) {
+        const message = draftRepeatBuyerMessage(match);
+        const { error } = await db.from("repeat_buyer_outreach").insert({ tenant_id: tenantId, buyer_key_hash: match.keyHash, marketplace: match.marketplace, week_start: weekStart, product_sku: match.product.sku, product_title: match.product.title || match.product.sku, draft_text: message, status: "drafted" });
+        if (error?.code === "23505") continue;
+        if (error) throw new Error("A repeat-buyer draft could not be safely queued.");
+        approvals.push({ type: "repeat_buyer_draft", step: "repeat_buyers", marketplace: match.marketplace, buyerKeyHash: match.keyHash, buyerLabel: match.buyerLabel, orderCount: match.orderCount, matchedOn: match.matchedOn, productSku: match.product.sku, productTitle: match.product.title || match.product.sku, message, sendMode: "copy_only" });
+      }
+      return { detail: `${profiles.length} repeat-buyer profiles checked; ${approvals.length} eligible new-stock message draft${approvals.length === 1 ? "" : "s"} queued. Explicit opt-outs and buyers already drafted this week were skipped. No messages were sent.`, approvals };
     },
     sourcing_finder: async () => {
       const orders = await deps.listOrders(new Date(Date.now() - 90 * 86400000).toISOString());
