@@ -8,6 +8,11 @@ const nextConfig = {
   devIndicators: false,
   // Lets a check build write elsewhere so the running app keeps its .next folder.
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  // The scheduled API launches this existing script as a child process; keep its
+  // source and its relative lib/config files in the serverless function bundle.
+  outputFileTracingIncludes: {
+    "/api/cron/morning-run": ["./scripts/inventory-count-sync.js", "./config/inventory-sync.json", "./lib/**/*"],
+  },
   // Empire OS module contract: the hub calls /empire/*, served by pages/api/empire/*.
   async rewrites() {
     return [{ source: "/empire/:path*", destination: "/api/empire/:path*" }];
