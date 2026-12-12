@@ -15,6 +15,7 @@ const { createClient } = require("@supabase/supabase-js");
 const { runMorningRun } = require("../../../lib/morningRun");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const { findNewlyListedProducts, draftListedSocialContent, lastSuccessfulContentRunTimestamp } = require("../../../lib/listedSocialDrafts");
 const execFileAsync = promisify(execFile);
 export const config = { maxDuration: 600 };
 
@@ -83,6 +84,35 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (draft.action) approvals.push({ type: draft.action.type, sku: draft.action.sku, title: draft.action.title, summary: draft.action.summary, action: draft.action });
       }
       return { detail: `Prepared ${approvals.length} cross-post approval${approvals.length === 1 ? "" : "s"}; nothing was published.`, approvals };
+    },
+    new_listing_content: async () => {
+      const { data: previousRuns, error: previousError } = await db.from("morning_run_reports").select("report,created_at").eq("tenant_id", tenantId).lt("run_date", runDate).order("run_date", { ascending: false }).limit(30);
+      if (previousError) throw new Error("The previous Morning Run timestamp could not be read.");
+      const since = lastSuccessfulContentRunTimestamp(previousRuns || []) || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const scanStartedAt = new Date().toISOString();
+      const { data: listings, error: listingsError } = await db.from("marketplace_listings").select("product_id,marketplace,status,listing_id,posted_at,created_at").eq("tenant_id", tenantId).in("status", ["active", "posted"]).or(`posted_at.gte.${since},created_at.gte.${since}`).limit(5000);
+      if (listingsError) throw new Error("New listing activity could not be checked.");
+      const { data: products, error: productsError } = await db.from("products").select("*").eq("tenant_id", tenantId).limit(5000);
+      if (productsError) throw new Error("Product photo and price details could not be checked.");
+      const now = Date.now();
+      const plan = findNewlyListedProducts({ listings: listings || [], products: products || [], since, now });
+      const campaign = `daily-${new Date(now).toISOString().slice(0, 10)}`;
+      const approvals = plan.items.map(({ product, imageUrl, listedAt }: any) => {
+        const content = draftListedSocialContent({ product, imageUrl }, { campaign });
+        return {
+          type: "new_listing_content",
+          title: product.title || product.sku,
+          summary: `Draft Pinterest, Facebook, and Instagram content for ${product.title || product.sku}. Nothing posts before your yes.`,
+          productSku: product.sku,
+          productTitle: product.title || product.sku,
+          listedAt,
+          photo: imageUrl,
+          content,
+          action: { type: "daily_social_post", sku: product.sku, title: product.title || product.sku, summary: `Post ${product.title || product.sku} to Pinterest, Facebook, and Instagram`, expected: { title: product.title, price: Number(product.price), imageUrl, slug: product.slug || "", shipping_cost: product.shipping_cost ?? null } },
+        };
+      });
+      const skipped = plan.skipped.noPhoto + plan.skipped.noPrice + plan.skipped.notCurrent + plan.skipped.missingProduct;
+      return { detail: `${(listings || []).length} recent listing records checked; ${approvals.length} photo-ready content draft${approvals.length === 1 ? "" : "s"} prepared; ${skipped} skipped (missing photo/price, no longer active, or missing product).`, scanStartedAt, approvals };
     },
     buyer_replies: async () => {
       const inbox = await loadInboxContext();
