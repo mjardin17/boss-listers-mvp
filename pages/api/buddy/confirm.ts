@@ -68,14 +68,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(502).json({ok:false,error:"Publication not confirmed. Check the channel before trying again."});
     }
   }
-  if (action?.type === "ads_decision") {
+  if (action?.type === "pricing_decision" || action?.type === "ads_decision") {
     const owner = await requireOwnerSession(req, res);
     if (!owner) return;
     try {
-      const result = await require("../../../lib/ads/service").service(owner.tenantId).decide(action.id, action.decision);
+      const service = action.type === "pricing_decision"
+        ? require("../../../lib/buddy/pricingReview").pricing(owner.tenantId)
+        : require("../../../lib/ads/service").service(owner.tenantId);
+      const result = await service.decide(action.id, action.decision);
       return res.json({ ok: true, ...result });
     } catch {
-      return res.status(409).json({ok:false,error:"Check the current proposal, budget, live configuration and platform status before retrying."});
+      return res.status(409).json({ok:false,error:action.type === "pricing_decision" ? "Review the current proposal, stock, price and margin floor." : "Check the current proposal, budget, live configuration and platform status before retrying."});
     }
   }
   if(action?.type==="kdp_book_draft") { const owner=await requireOwnerSession(req,res);if(!owner)return;const kinds=["ornament_checklist","diecast_checklist","reseller_logbook","inventory_tracker"];if(!kinds.includes(action.kind))return res.status(400).json({ok:false,error:"Choose a supported low-content book type."});try{const inventory=await listStock(owner.tenantId);const source=inventory.filter((p:any)=>p.status==="active"&&p.published===true).map((p:any)=>({title:p.title,sku:p.sku,category:p.category,condition:p.condition,quantity:p.quantity}));const draft=buildLowContentBook(action.kind,source);const trimSize: "6x9" | "8.5x11"=action.trimSize==="8.5x11"?"8.5x11":"6x9";const input={author:{penName:"Jardins Outpost"},book:{title:draft.title,subtitle:draft.subtitle,language:"en",genre:"Nonfiction",audience:"Collectors and resellers",manuscript:draft.manuscript,trimSize}};const pkg=buildKdpPackage(input);pkg.metadata.keywords=draft.keywords;pkg.metadata.descriptionPlain=draft.description;pkg.metadata.descriptionHtml=`<p>${draft.description}</p>`;const persisted=await persistKdpPackage(owner.userId,pkg,{reviewDraft:true});return res.status(persisted?200:503).json({ok:Boolean(persisted),draftStatus:"review_draft",uploadToKdp:false,persisted,metadata:pkg.metadata,input:pkg.input,error:persisted?undefined:"KDP draft storage is unavailable; configure Supabase KDP tables and service credentials."});}catch(error:any){return res.status(500).json({ok:false,error:error.message||"Could not save the KDP draft."});}}

@@ -59,7 +59,7 @@ export default async function handler(req, res) {
   const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
   if (!tenantId) return res.status(503).json({ ok: false, error: "Owner tenant is not set in Boss Listers" });
 
-  const [storefronts, products, orders, events, morningRun, ads, connections] = await Promise.all([
+  const [storefronts, products, orders, events, morningRun, connections, ads, repricing] = await Promise.all([
     settle(readAllStorefronts(), "Storefronts"),
     settle(listStock(tenantId), "Stock"),
     settle(readOrders(tenantId), "Orders"),
@@ -67,6 +67,7 @@ export default async function handler(req, res) {
     readMorningRun(tenantId),
     settle(readConnections(), "Connections"),
     settle(Promise.resolve().then(async () => (await require("../../../lib/ads/service").service(tenantId).snapshot()).feed), "Ads"),
+    settle(Promise.resolve().then(() => require("../../../lib/buddy/pricingReview").pricing(tenantId).snapshot()), "Repricing"),
   ]);
   // eBay offers carry only a SKU: add the title and photo from the stock list so a screen can show them.
   if (Array.isArray(products) && storefronts && storefronts.ebay && Array.isArray(storefronts.ebay.active)) {
@@ -82,5 +83,5 @@ export default async function handler(req, res) {
     : products;
   const sales = mergeFeedOrders(orders, storefronts, events);
   res.setHeader("Cache-Control", "no-store");
-  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders: sales, sales, morningRun, ads, connections });
+  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders: sales, sales, morningRun, connections, ads, repricing });
 }

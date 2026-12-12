@@ -13,7 +13,7 @@ test("runs all scheduled job slots in the required order and combines approvals"
   assert.deepEqual(called, STEP_ORDER);
   assert.equal(report.steps.length, STEP_ORDER.length);
   assert.deepEqual(report.approvals, [{ type: "post_listing", sku: "fixture-sku", summary: "Approval fixture", step: "cross_post" }]);
-  assert.deepEqual(report.summary, { done: 11, failed: 0, needsYou: 1 });
+  assert.deepEqual(report.summary, { done: 12, failed: 0, needsYou: 1 });
 });
 
 test("retries a failed step once, saves a lesson on final failure, and continues", async () => {

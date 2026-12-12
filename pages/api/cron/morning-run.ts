@@ -74,6 +74,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!scanned) scanned = await review(db, tenantId);
     return scanned;
   }
+  const { recentOrders, weeklyStep } = require("../../../lib/buddy/weeklyProfit");
+  let sales: any[], sources: any[] = [], skipSold = false;
+  async function history() {
+    return sales ??= await recentOrders(db, tenantId);
+  }
   const steps: Record<string, (ctx: any) => Promise<any>> = {
     inventory_sync: async () => {
       // The existing unattended script is the sole write path; it requires its explicit safety flag.
@@ -87,17 +92,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     },
     profit_leaks: async () => {
       const { detail, approvals } = await listingScan();
-      return { detail, approvals };
+      // Pricing has one approval path. Keep leak warnings, not a competing break-even button.
+      return { detail, approvals: approvals.map(({action, ...warning}:any) => warning) };
     },
     relist_price_drop: async () => {
-      const { result, actions = [] } = await runTool("stale_inventory", { days: 30 }, deps) as any;
-      const scan = await listingScan();
-      const safe = actions.filter((action:any) => !scan.holdPrices.has(action.sku) && action.to >= scan.floors.get(action.sku));
-      return { detail: `${Number(result?.found) || 0} stale items checked. ${actions.length-safe.length} cuts withheld for review or missing margin data. No automatic relisting.`, approvals: safe.map((action: any) => ({ type: action.type, sku: action.sku, title: action.title, summary: action.summary, action })) };
+      const { pricing } = require("../../../lib/buddy/pricingReview");
+      return pricing(tenantId, db, runDate).review((await listingScan()).rows, await history(), sources, skipSold);
     },
     cross_post: async () => {
       const scan = await listingScan();
-      const orders = await deps.listOrders(new Date(Date.now() - 90 * 86400000).toISOString());
+      const orders = await history();
       return proposeGaps(scan, orders, runDate, buildCrossListDrafts, async (product:any, platform:string) => {
         const draft = await runTool("propose_post", { sku: product.sku, platforms:[platform] }, {
           ...deps, listProducts: async () => [product],
@@ -195,13 +199,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     sourcing_finder: async (ctx: any = {}) => {
       const skipSources = Array.isArray(ctx.skipSources) ? ctx.skipSources : [];
       const skipEbay = skipSources.some((source: string) => /^(ebay)$/i.test(source));
+      skipSold = skipEbay;
       const fetchComps = skipEbay ? undefined : (query: string) => fetchSoldComps({ query, source: "morning_run_sourcing", stage: "sourcing_finder" });
-      const orders = await deps.listOrders(new Date(Date.now() - 90 * 86400000).toISOString());
-      const candidates = await (scanTrending as any)({ orders, limit: 8 });
+      const orders = await history();
+      const { paidOrder } = require("../../../lib/ads/brain");
+      const candidates = await (scanTrending as any)({ orders:orders.filter(paidOrder), limit: 8 });
       const researched = await Promise.all(candidates.slice(0, 3).map(async (candidate: any) => {
-        const result = await (searchCheapestSources as any)(candidate.title, { fetchComps, skipSources, preferredSources: ctx.preferredSources || [] });
-        return { title: candidate.title, soldComps: result.soldComps, offers: (result.offers || []).slice(0, 3).map((offer: any) => ({ source: offer.source, title: offer.title, url: offer.url, price: offer.price, shippingCost: offer.shippingCost, estimatedProfit: offer.estimatedProfit })) };
+        let soldTitles: string[] = [];
+        const lookup = fetchComps && (async (query:string) => {
+          const comps:any = await fetchComps(query);
+          soldTitles = (comps?.items || []).map((item:any) => item.title).filter(Boolean);
+          return comps;
+        });
+        const result = await (searchCheapestSources as any)(candidate.title, { fetchComps: lookup, skipSources, preferredSources: ctx.preferredSources || [] });
+        return { title: candidate.title, soldTitles, soldComps: result.soldComps, offers: (result.offers || []).slice(0, 3).map((offer: any) => ({ source: offer.source, title: offer.title, url: offer.url, price: offer.price, shippingCost: offer.shippingCost, estimatedProfit: offer.estimatedProfit })) };
       }));
+      sources = researched;
       const offerCount = researched.reduce((count: number, row: any) => count + row.offers.length, 0);
       return { detail: `Sourcing Finder refreshed ${candidates.length} recent-sales candidates and checked ${researched.length} against configured sources (${offerCount} offers). No purchases were made.`, sourcingResults: researched, ...(candidates.length ? { approvals: [{ type: "sourcing_review", title: "Review sourcing candidates", summary: `${candidates.length} candidates; ${offerCount} source offers. Prices are included only when returned by the source.`, href: "/sourcing" }] } : {}) };
     },
@@ -218,6 +231,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const orders = await deps.listOrders(new Date(Date.now() - 400 * 86400000).toISOString());
       return service(tenantId, db).morning(orders, generateText, recordLesson);
     },
+    weekly_profit: async () => weeklyStep(db, tenantId, runDate, timezone, history),
     morning_message: async () => {
       const { result } = await runTool("morning_money", {}, deps) as any;
       return { detail: result?.message || result?.summary || JSON.stringify(result).slice(0, 1200), morningMessage: result };
