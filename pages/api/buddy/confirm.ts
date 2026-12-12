@@ -120,12 +120,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const item = await getStockItem(session.tenantId, sku);
     if (!item) return res.status(404).json({ ok: false, error: "Item not found." });
 
+    if (action.type === "open_listing_photo") {
+      const photoCount = Array.isArray(item.image_urls) ? item.image_urls.filter(Boolean).length : item.image_url ? 1 : 0;
+      const listingId = String(item.ebay_listing_id || "");
+      if (item.status !== "active" || photoCount !== 0 || !/^\d{6,20}$/.test(listingId)) {
+        return res.status(409).json({ ok: false, error: "This is no longer a photo-less live eBay listing with a safe listing ID." });
+      }
+      return res.status(200).json({
+        ok: true,
+        navigate: `https://www.ebay.com/itm/${listingId}`,
+        message: "Opening the live eBay item. Choose Revise listing, then Photos. Buddy did not change the listing.",
+      });
+    }
+
     if (action.type === "set_price") {
       const edit = editableFields(item, { price: action.to });
       if (!edit.ok) return res.status(400).json({ ok: false, error: edit.error });
       const updated = await updateStockItem(session.tenantId, sku, edit.changes, item.updated_at);
       if (!updated) return res.status(409).json({ ok: false, error: "That item changed while you were deciding. Ask me again." });
-      return res.status(200).json({ ok: true, message: `Price is now $${Number(updated.price).toFixed(2)}.` });
+      return res.status(200).json({ ok: true, message: action.source === "sold_comp_repair" ? `Saved inventory price is now $${Number(updated.price).toFixed(2)}. This did not revise the live marketplace listing.` : `Price is now $${Number(updated.price).toFixed(2)}.` });
     }
 
     if (action.type === "post_listing") {

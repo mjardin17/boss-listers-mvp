@@ -10,6 +10,7 @@ export type Product = {
 
 import type { IntakeItem } from "../intake/store";
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
+import { buildBrokenListingRepairs } from "./brokenListings";
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
@@ -20,7 +21,8 @@ export type BuddyDeps = {
 };
 
 export type ProposedAction =
-  | { type: "set_price"; sku: string; title: string; from: number; to: number; summary: string }
+  | { type: "set_price"; sku: string; title: string; from: number; to: number; summary: string; source?: "sold_comp_repair" }
+  | { type: "open_listing_photo"; sku: string; summary: string }
   | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string }
   | { type: "store_edit"; sku: string; title: string; changes: Record<string, boolean | number | string>; summary: string }
   | { type: "store_request"; requestText: string; summary: string }
@@ -50,6 +52,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_lounge_action {"id":"exact Lounge item id","operation":"approve|reject|move|price","stage":"identify|listing|price|draft","price":12.50} : propose one change to a named Lounge item. Josh must press Confirm; nothing changes before then. Never use this to post a listing.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
+- broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
 - sales_recent {"days":7} : orders and money in the last N days.
 - propose_store_request {"text":"..."} : propose saving a larger website change request for Lovable's manual queue; user must confirm, and the request is never sent to Lovable.
 - propose_store_edit {"query":"ornaments","field":"on_sale|featured|published|price|description","value":true} : find matching real products and propose store changes; each needs a confirmation card before the shared Supabase row changes.
@@ -97,6 +100,13 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const item = items.find((entry) => entry.id === String(a.id || "")) || null;
     const proposed = proposeLoungeAction(item, a.operation, { stage: a.stage, price: a.price });
     return proposed.action ? { result: { ok: true, note: "Waiting for Josh to confirm; no Lounge item changed." }, action: proposed.action } : { result: { error: proposed.error } };
+  }
+  if (name === "broken_listings") {
+    const repair = await buildBrokenListingRepairs(await deps.listProducts(), deps.priceCheck);
+    return {
+      result: { summary: repair.summary, found: repair.broken.length, items: repair.broken, note: "Every price or listing action below waits for explicit confirmation." },
+      ...(repair.actions.length ? { actions: repair.actions as ProposedAction[] } : {}),
+    };
   }
   if (name === "inventory_summary") {
     const items = await deps.listProducts();

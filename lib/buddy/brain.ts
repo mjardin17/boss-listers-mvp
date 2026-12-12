@@ -48,6 +48,11 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
   const convo = history.slice(-12).map((t) => `${t.role === "user" ? "Josh" : "Buddy"}: ${t.text}`).join("\n");
   const lastUser = [...history].reverse().find((turn) => turn.role === "user");
   const handoff = lastUser ? routeIntent(lastUser.text) : null;
+  if (handoff?.id === "broken_listings") {
+    const repair = await runTool("broken_listings", {}, deps);
+    const result = repair.result as { summary?: string };
+    return { reply: result.summary || handoff.reply, actions: repair.actions || [], workflow: handoff.id };
+  }
   if (handoff) return { reply: handoff.reply, actions: [], ...(handoff.path ? { navigate: handoff.path } : {}), ...(handoff.id ? { workflow: handoff.id } : {}) };
   let scratch = "";
   let last: { provider?: AiProviderId; model?: string } = {};
