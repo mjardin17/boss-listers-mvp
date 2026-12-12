@@ -21,8 +21,10 @@ export default async function handler(req, res) {
       if (new Date(item.createdAt).getTime() > Date.now() - 60 * 60 * 1000) alerts.push({ id: `lounge-${item.id}`, type: "lounge", text: `New Lounge item: ${item.draft?.title || "Untitled item"}`, at: item.createdAt });
     }
   } catch { alerts.push({ id: "lounge-read-error", type: "failure", text: "Lounge alerts could not be loaded.", at: null }); }
+  let whatNeedsMe = [];
   try {
     const health = await getConnectionHealth(session.tenantId, process.env, session.userId);
+    whatNeedsMe = health.whatNeedsMe || [];
     for (const alert of health.alerts) {
       alerts.push({
         id: `connection-${alert.id}-${alert.status}`,
@@ -40,5 +42,5 @@ export default async function handler(req, res) {
     const stores = await readAllStorefronts();
     for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", orderId: String(order.orderId), text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: order.createdAt || order.soldAt || null });
   } catch { alerts.push({ id: "inventory-read-error", type: "failure", text: "Storefront activity could not be checked.", at: null }); }
-  return res.status(200).json({ ok: true, alerts: alerts.slice(-200) });
+  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe });
 }
