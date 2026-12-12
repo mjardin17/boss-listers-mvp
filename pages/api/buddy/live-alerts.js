@@ -3,6 +3,7 @@ const path = require("path");
 const { requireSession } = require("../../../lib/requireSession");
 const { readAllStorefronts } = require("../../../lib/storefrontsAll");
 const { listItems } = require("../../../lib/intake/store");
+const { getConnectionHealth } = require("../../../lib/connectionKeeper");
 
 export default async function handler(req, res) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
@@ -20,6 +21,21 @@ export default async function handler(req, res) {
       if (new Date(item.createdAt).getTime() > Date.now() - 60 * 60 * 1000) alerts.push({ id: `lounge-${item.id}`, type: "lounge", text: `New Lounge item: ${item.draft?.title || "Untitled item"}`, at: item.createdAt });
     }
   } catch { alerts.push({ id: "lounge-read-error", type: "failure", text: "Lounge alerts could not be loaded.", at: null }); }
+  try {
+    const health = await getConnectionHealth(session.tenantId, process.env, session.userId);
+    for (const alert of health.alerts) {
+      alerts.push({
+        id: `connection-${alert.id}-${alert.status}`,
+        type: "connection",
+        status: alert.status,
+        text: alert.text,
+        reconnectUrl: alert.reconnectUrl,
+        at: new Date().toISOString(),
+      });
+    }
+  } catch {
+    // Connection health is an additive Buddy Live signal; preserve other alerts.
+  }
   try {
     const stores = await readAllStorefronts();
     for (const order of stores.ebay?.sold?.orders || []) alerts.push({ id: `sold-${order.orderId}`, type: "sold", orderId: String(order.orderId), text: `Sold: ${(order.items || []).join(", ") || order.orderId}`, at: order.createdAt || order.soldAt || null });

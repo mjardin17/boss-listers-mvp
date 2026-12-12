@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { requireSession, authedFetch } from "../lib/clientAuth";
 
 // Social connections dashboard: honest per-platform status for the 8
@@ -44,6 +44,7 @@ export default function SocialConnectionsPage() {
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState("");
   const [connectError, setConnectError] = useState({});
+  const reconnectStarted = useRef(false);
   const router = useRouter();
   const { connected, connect_error: failedPlatform, reason } = router.query;
 
@@ -85,6 +86,14 @@ export default function SocialConnectionsPage() {
       setConnecting("");
     }
   }
+
+  useEffect(() => {
+    if (!router.isReady || !requireSession()) return;
+    const target = typeof router.query.connect === "string" ? router.query.connect : "";
+    if (!target || !platforms.some((platform) => platform.id === target) || reconnectStarted.current) return;
+    reconnectStarted.current = true;
+    startConnect(target);
+  }, [router.isReady, router.query.connect, platforms]);
 
   return (
     <div className="app-shell">
