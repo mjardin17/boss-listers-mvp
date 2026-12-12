@@ -16,6 +16,10 @@ import { STORE_BY_ID } from "../../../lib/assistant/stores/registry";
 import { recipientForConversation } from "../../../lib/assistant/sources/recipients";
 import { loadVoiceProfile } from "../../../lib/assistant/store";
 import type { OrderRecord } from "../../../lib/assistant/types";
+import { getEbayAccessToken, fetchEbayListingDetails } from "../../../lib/assistant/sources/ebay";
+import { offerAmount, offerMessageKind, summarizeSoldComps } from "../../../lib/assistant/offerSupport";
+const { listStock } = require("../../../lib/supabaseInventory");
+const { fetchSoldComps } = require("../../../lib/compsIntelligence");
 
 function trimmed(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -68,6 +72,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const order = matchOrder(message, []);
+    let listingFacts: any = null;
+    let compSummary: any = null;
+    let offerSuggestion: any = null;
+    let stockItem: any = null;
+    if (conversation.store === "ebay") {
+      const stock = await listStock(session.tenantId).catch(() => []);
+      stockItem = stock.find((row: any) => String(row.ebay_listing_id || "") === String(message.listingId || "") || String(row.sku || "") === String(message.listingId || "")) || null;
+      if (message.listingId) {
+        const ebayToken = await getEbayAccessToken();
+        if (ebayToken.token) listingFacts = await fetchEbayListingDetails(String(message.listingId), { token: ebayToken.token }).catch(() => null);
+      }
+      const kind = message.kind || offerMessageKind(message.body);
+      if (kind === "offer" || kind === "counter_offer") {
+        const query = String(listingFacts?.title || stockItem?.title || message.itemTitle || message.subject || "").trim();
+        if (query) compSummary = summarizeSoldComps(await fetchSoldComps({ query, source: "buddy_buyer_offer_counter_suggestion", stage: "buyer_offer_reply" }).catch(() => null));
+        const buyerAmount = offerAmount(message.body);
+        offerSuggestion = compSummary ? { ...compSummary, buyerOffer: buyerAmount, basis: "actual returned eBay sold-comps data; suggestion only" } : { buyerOffer: buyerAmount, unavailable: true, note: "No verified sold comps were returned; no counter price is suggested." };
+      }
+    }
     const voice = await loadVoiceProfile();
     const recipient = recipientForConversation(conversation);
     // A plain email goes back to the address it came from. A store's
@@ -81,11 +104,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       voice,
       extraFacts: [
         conversation.itemTitle ? `Item: ${conversation.itemTitle}` : "",
-        conversation.listingId ? `Listing id: ${conversation.listingId}` : "",
+        conversation.listingId ? `eBay listing id: ${conversation.listingId}` : "",
+        listingFacts?.title || stockItem?.title ? `Real listing title: ${listingFacts?.title || stockItem?.title}` : "",
+        Number(listingFacts?.price ?? stockItem?.price) > 0 ? `Current listing price: $${Number(listingFacts?.price ?? stockItem?.price).toFixed(2)}` : "Current listing price was not available; do not guess.",
+        listingFacts?.condition || stockItem?.condition ? `Listed condition: ${listingFacts?.condition || stockItem?.condition}` : "Condition was not available; do not guess.",
+        listingFacts?.quantity != null || stockItem?.quantity != null ? `Available quantity: ${listingFacts?.quantity ?? stockItem?.quantity}` : "Availability was not available; do not claim stock.",
+        listingFacts?.shippingService ? `Listing shipping service: ${listingFacts.shippingService}${listingFacts.shippingCost != null ? ` (${listingFacts.shippingCurrency} ${listingFacts.shippingCost.toFixed(2)})` : ""}` : "The eBay listing did not return shipping terms; do not promise a shipping price or date.",
+        compSummary ? `Sold comps (${compSummary.provider}, ${compSummary.count}): low ${compSummary.low ?? "unreported"}, median ${compSummary.median}, high ${compSummary.high ?? "unreported"}. These are reference data only; the owner decides any counter-offer.` : "",
         `Store: ${STORE_BY_ID[conversation.store]?.label || conversation.store}`,
-      ]
-        .filter(Boolean)
-        .join("\n"),
+      ].filter(Boolean).join("\n"),
     });
 
     const now = new Date().toISOString();
@@ -131,6 +158,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       canSendByApi: recipient.canSend,
       openUrl: conversation.openUrl,
       recipient,
+      offerSuggestion,
     });
   } catch (error: any) {
     const message = String(error?.message || error);
