@@ -7,10 +7,11 @@
 import { extractJson, generateText, type AiProviderId, type ProviderOptions } from "../assistant/providerRouter";
 import { TOOL_HELP, runTool, type BuddyDeps, type ProposedAction } from "./tools";
 import { lessonsForPrompt, type Lesson } from "./lessons";
+import { routeIntent } from "./intentRouter";
 
 export type ChatTurn = { role: "user" | "buddy"; text: string };
 export type BuddyContext = { page?: string; lessons: Lesson[]; allowPaid: boolean };
-export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; provider?: AiProviderId; model?: string };
+export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; workflow?: string; provider?: AiProviderId; model?: string };
 
 const MAX_STEPS = 4;
 const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
@@ -40,6 +41,9 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
   const actions: ProposedAction[] = [];
   let navigate: string | undefined;
   const convo = history.slice(-12).map((t) => `${t.role === "user" ? "Josh" : "Buddy"}: ${t.text}`).join("\n");
+  const lastUser = [...history].reverse().find((turn) => turn.role === "user");
+  const handoff = lastUser ? routeIntent(lastUser.text) : null;
+  if (handoff) return { reply: handoff.reply, actions: [], ...(handoff.path ? { navigate: handoff.path } : {}), ...(handoff.id ? { workflow: handoff.id } : {}) };
   let scratch = "";
   let last: { provider?: AiProviderId; model?: string } = {};
   for (let step = 0; step < MAX_STEPS; step += 1) {

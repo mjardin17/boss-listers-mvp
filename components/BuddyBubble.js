@@ -148,7 +148,7 @@ export default function BuddyBubble() {
   // A stack of photos: keep them in memory and ask Josh which way to go.
   async function sendStack(files) {
     if (busy) return;
-    const list = files.slice(0, 12);
+    const list = files.slice(0, 50);
     setBusy(true);
     add({ role: "user", text: `📷 ${list.length} photos` });
     try {
@@ -159,8 +159,8 @@ export default function BuddyBubble() {
       }
       const id = `s-${Date.now()}`;
       photos.current[id] = shots;
-      add({ role: "buddy", text: `Got ${shots.length} photos${files.length > 12 ? " (I kept the first 12)" : ""}. Run them through the pile (each item identified, written up, priced and saved as a draft), or build one variation listing with one option per photo?` });
-      setCards((list2) => [...list2, { id, type: "stack", count: shots.length, perItem: 1, state: "ask" }]);
+      add({ role: "buddy", text: `Got ${shots.length} photos${files.length > 50 ? " (I kept the first 50)" : ""}. Run them through the pile, or build one variation listing with photos grouped by option?` });
+      setCards((list2) => [...list2, { id, type: "stack", count: shots.length, perItem: 1, variationPerItem: 1, state: "ask" }]);
     } catch {
       add({ role: "buddy", text: "I couldn't read those photos. Try again.", tone: "error" });
     } finally {
@@ -213,11 +213,14 @@ export default function BuddyBubble() {
     const shots = photos.current[card.id];
     if (!shots) { setCard(card.id, { state: "failed", result: "The photos are gone after a reload. Send them again." }); return; }
     if (shots.length < 2) { setCard(card.id, { state: "failed", result: "A variation listing needs at least 2 photos." }); return; }
-    setCard(card.id, { state: "working", result: "Reading every photo..." });
+    const photosPerOption = Math.max(1, Number(card.variationPerItem) || 1);
+    const optionCount = Math.ceil(shots.length / photosPerOption);
+    if (optionCount < 2 || optionCount > 50) { setCard(card.id, { state: "failed", result: "Choose a group size that makes 2 to 50 options." }); return; }
+    setCard(card.id, { state: "working", result: `Reading ${shots.length} photos as ${optionCount} options...` });
     try {
       const res = await authedFetch("/api/buddy/variation", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "suggest", photos: shots.map((s) => ({ imageBase64: s.base64, mediaType: s.mime })) }),
+        body: JSON.stringify({ action: "suggest", photosPerOption, photos: shots.map((s) => ({ imageBase64: s.base64, mediaType: s.mime })) }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) throw new Error(json.error || "I couldn't read those photos.");
@@ -225,7 +228,7 @@ export default function BuddyBubble() {
       add({ role: "buddy", text: json.reply });
       const vid = `v-${Date.now()}`;
       photos.current[vid] = shots;
-      setCards((list) => [...list, { id: vid, type: "variation", draft: json.draft, editing: false, state: "ask" }]);
+      setCards((list) => [...list, { id: vid, type: "variation", draft: json.draft, photosPerOption, editing: false, state: "ask" }]);
     } catch (e) {
       setCard(card.id, { state: "failed", result: e.message });
     }
@@ -258,14 +261,19 @@ export default function BuddyBubble() {
     if (!shots) { setCard(card.id, { state: "failed", result: "The photos are gone after a reload. Send them again." }); return; }
     setCard(card.id, { state: "working", result: "Uploading photos and saving the draft..." });
     try {
-      const urls = [];
-      for (const shot of shots) urls.push(await uploadShot(shot));
+      const imageGroups = [];
+      const per = Math.max(1, Number(card.photosPerOption) || 1);
+      for (let i = 0; i < shots.length; i += per) {
+        const groupUrls = [];
+        for (const shot of shots.slice(i, i + per)) groupUrls.push(await uploadShot(shot));
+        imageGroups.push(groupUrls);
+      }
       const d = card.draft;
       const body = {
-        parent: { title: d.title, description: d.description, condition: d.condition, category: d.category },
+        parent: { title: d.title, description: d.description, condition: d.condition, category: d.category, image_urls: imageGroups.flat() },
         variations: d.options.map((o, i) => ({
           name: o.name, price: o.price === "" ? null : o.price, quantity: o.quantity,
-          image_urls: urls[i] ? [urls[i]] : [], attributes: { size: o.size, color: o.color },
+          condition: o.condition || d.condition, image_urls: imageGroups[i] || [], attributes: { size: o.size, color: o.color },
         })),
         buying: { multiPick: false, bundles: [], lotSwitch: true },
       };
@@ -372,6 +380,11 @@ export default function BuddyBubble() {
                         {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
                       </select>
                     </label>
+                    <label style={{ fontSize: 13, color: MUTED }}>Variation: photos per option in sent order (example: 5 photos × 10 options){" "}
+                      <select value={card.variationPerItem || 1} onChange={(e) => setCard(card.id, { variationPerItem: Number(e.target.value) })} style={{ background: RAISED, color: INK, border: 0, borderRadius: 6, padding: "4px 6px" }}>
+                        {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </label>
                     <button type="button" onClick={() => stackToPile(card)} style={button(AMBER, GROUND)}>Run them through the pile</button>
                     <button type="button" onClick={() => stackToVariation(card)} style={button(RAISED, INK)}>Build a variation listing</button>
                     <button type="button" onClick={() => cancel(card)} style={button(GROUND, MUTED)}>Cancel</button>
@@ -387,6 +400,7 @@ export default function BuddyBubble() {
                             <input aria-label={`Option ${i + 1} name`} value={o.name} onChange={(e) => editOption(card, i, { name: e.target.value })} style={{ ...field, gridColumn: "1 / 3" }} />
                             <input aria-label={`Option ${i + 1} size`} placeholder="Size" value={o.size || ""} onChange={(e) => editOption(card, i, { size: e.target.value || null })} style={field} />
                             <input aria-label={`Option ${i + 1} color`} placeholder="Color" value={o.color || ""} onChange={(e) => editOption(card, i, { color: e.target.value || null })} style={field} />
+                            <select aria-label={`Option ${i + 1} condition`} value={o.condition || card.draft.condition || "Used"} onChange={(e) => editOption(card, i, { condition: e.target.value })} style={field}><option>New</option><option>Used</option><option>Unknown</option></select>
                             <input aria-label={`Option ${i + 1} quantity`} type="number" min="0" step="1" value={o.quantity} onChange={(e) => editOption(card, i, { quantity: e.target.value === "" ? 0 : Math.max(0, Math.floor(Number(e.target.value))) })} style={field} />
                             <input aria-label={`Option ${i + 1} price`} type="number" min="0" step="0.01" placeholder="Price $" value={o.price ?? ""} onChange={(e) => editOption(card, i, { price: e.target.value === "" ? null : Number(e.target.value) })} style={field} />
                           </div>

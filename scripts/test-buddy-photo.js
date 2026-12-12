@@ -34,6 +34,18 @@ test("a stack of photos becomes one variation draft with one option per photo an
   assert.equal(r.draft.options[1].quantity, 1);
 });
 
+test("50 ordered photos become ten options with five pictures each and per-option condition", async () => {
+  let sentParts;
+  const options = Array.from({ length: 10 }, (_, i) => ({ name: `Blue / ${i + 1}`, color: "Blue", size: String(i + 1), condition: "Used" }));
+  const fetchImpl = async (_url, init) => { sentParts = JSON.parse(init.body).contents[0].parts; return gemini({ title: "Jeans", condition: "Used", options }); };
+  const photos = Array.from({ length: 50 }, (_, i) => ({ bytes: Buffer.from([i]), mime: "image/jpeg" }));
+  const r = await suggestVariation({ photos, photosPerOption: 5, env: { GEMINI_API_KEY: "fixture" }, fetchImpl });
+  assert.equal(r.ok, true); assert.equal(r.draft.options.length, 10); assert.deepEqual(r.photoGroups, Array(10).fill(5));
+  assert.equal(r.draft.options[9].condition, "Used"); assert.equal(sentParts.filter(p => p.inlineData).length, 50);
+  const groups = Array.from({ length: 10 }, (_, i) => Array.from({ length: 5 }, (_, j) => `https://img.test/${i}-${j}.jpg`));
+  const body = toDraftBody(r.draft, groups); assert.equal(body.variations[9].image_urls.length, 5); assert.equal(body.variations[9].image_urls[4], "https://img.test/9-4.jpg");
+});
+
 test("one photo is not enough for a variation listing", async () => {
   const r = await suggestVariation({ photos: [{ bytes: Buffer.from([1]), mime: "image/jpeg" }], env: { GEMINI_API_KEY: "k" } });
   assert.equal(r.ok, false);

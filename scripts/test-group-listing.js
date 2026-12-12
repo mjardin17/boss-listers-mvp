@@ -28,6 +28,20 @@ const choices = () => ({
   ],
 });
 
+test("each option keeps every image in its eBay VariationSpecificPictureSet", () => {
+  const input = choices();
+  input.items[0].image_urls = ["https://img.test/a-1.jpg", "https://img.test/a-2.jpg", "https://img.test/a-3.jpg"];
+  input.items[1].image_urls = ["https://img.test/b-1.jpg", "https://img.test/b-2.jpg"];
+  const checked = validateGroup(input);
+  assert.equal(checked.ok, true, checked.errors.join("; "));
+  const xml = buildItemXml(checked.normalized);
+  const sets = xml.split("<VariationSpecificPictureSet>").slice(1).map((s) => s.split("</VariationSpecificPictureSet>")[0]);
+  const optimus = sets.find((s) => s.includes("<Value>Optimus</Value>"));
+  const megatron = sets.find((s) => s.includes("<Value>Megatron</Value>"));
+  assert.ok(optimus.includes("a-1.jpg") && optimus.includes("a-2.jpg") && optimus.includes("a-3.jpg"));
+  assert.ok(megatron.includes("b-1.jpg") && megatron.includes("b-2.jpg"));
+});
+
 const lot = () => ({
   mode: "lot",
   title: "Transformers Wave 1 — full lot",

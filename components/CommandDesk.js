@@ -3,6 +3,7 @@
 // One-thumb phone controls for the existing Boss Buddy and Buddy Lounge APIs.
 import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
+import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 
 const C = { bg: "#0c121c", panel: "#141a24", raised: "#1b2330", ink: "#eef2f7", muted: "#98a6b8", amber: "#f2b632", green: "#6fbf8e", red: "#e8917f" };
 const button = { minHeight: 52, border: 0, borderRadius: 12, padding: "12px 16px", fontSize: 16, fontWeight: 700, touchAction: "manipulation", cursor: "pointer" };
@@ -29,6 +30,8 @@ export default function CommandDesk() {
   const [muted, setMuted] = useState(false);
   const endRef = useRef(null);
   const recognitionRef = useRef(null);
+  const photoInputRef = useRef(null);
+  const photosRef = useRef({});
   const cursorRef = useRef(Date.now());
   const seenRef = useRef({});
 
@@ -74,6 +77,41 @@ export default function CommandDesk() {
     window.speechSynthesis.speak(utterance);
   }
 
+  async function pickVariationPhotos(files) {
+    const picked = Array.from(files || []).slice(0, 50);
+    if (picked.length < 2) { setMessages((list) => [...list, { role: "buddy", text: "Choose at least two photos for a variation listing." }]); return; }
+    const id = `variation-${Date.now()}`;
+    const shots = [];
+    try {
+      for (const file of picked) { const small = await shrinkPhoto(file); shots.push({ base64: await fileToBase64(small), mime: small.type || "image/jpeg" }); }
+      photosRef.current[id] = shots;
+      setMessages((list) => [...list, { role: "user", text: `Attached ${shots.length} photos in this order.` }, { role: "buddy", text: "Choose how many consecutive photos belong to each option. I will keep all photos grouped on that option." }]);
+      setCards((list) => [...list, { id, type: "variation_setup", summary: `${shots.length} ordered photos`, photosPerOption: 1, state: "ask" }]);
+    } catch { setMessages((list) => [...list, { role: "buddy", text: "I could not prepare those photos. Try smaller or fewer images." }]); }
+  }
+
+  async function readVariationPhotos(card) {
+    const shots = photosRef.current[card.id]; if (!shots) return;
+    const per = Math.max(1, Number(card.photosPerOption) || 1), count = Math.ceil(shots.length / per);
+    if (count < 2 || count > 50) { setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "failed", result: "Choose a group size that creates 2 to 50 options." } : c)); return; }
+    setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "working" } : c));
+    try { const data = await apiJson("/api/buddy/variation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "suggest", photosPerOption: per, photos: shots.map((p) => ({ imageBase64: p.base64, mediaType: p.mime })) }) });
+      setCards((list) => list.map((c) => c.id === card.id ? { ...c, type: "variation_review", draft: data.draft, photosPerOption: per, summary: data.reply, state: "ask" } : c));
+      setMessages((list) => [...list, { role: "buddy", text: data.reply }]);
+    } catch (e) { setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "failed", result: e.message } : c)); }
+  }
+
+  async function saveVariationDraft(card) {
+    const shots = photosRef.current[card.id]; if (!shots) return;
+    setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "working" } : c));
+    try { const groups=[]; const per=Math.max(1,Number(card.photosPerOption)||1);
+      for(let i=0;i<shots.length;i+=per){const urls=[];for(const photo of shots.slice(i,i+per)){const r=await authedFetch("/api/uploads/image",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({imageBase64:photo.base64,imageMediaType:photo.mime,imageFilename:"variation-photo.jpg"})});const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||"Photo upload failed");urls.push(j.url)}groups.push(urls)}
+      const d=card.draft;const payload={parent:{title:d.title,description:d.description,condition:d.condition,category:d.category,image_urls:groups.flat()},variations:d.options.map((o,i)=>({name:o.name,price:o.price,quantity:o.quantity,condition:o.condition||d.condition,image_urls:groups[i]||[],attributes:{size:o.size,color:o.color}})),buying:{multiPick:false,bundles:[],lotSwitch:true}};
+      const result=await apiJson("/api/listings/variation-drafts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      setCards((list)=>list.map((c)=>c.id===card.id?{...c,state:"done",result:`Saved private multi-variation draft ${result.parent_sku}. Nothing is live.`}:c));
+    }catch(e){setCards((list)=>list.map((c)=>c.id===card.id?{...c,state:"failed",result:e.message}:c))}
+  }
+
   async function submitCommand(value = draft) {
     const text = String(value || "").trim();
     if (!text || busy) return;
@@ -87,6 +125,7 @@ export default function CommandDesk() {
         body: JSON.stringify({ messages: next.slice(-12), page: "/command", localModel: selectedModel || undefined }),
       });
       const reply = data.reply || "I don't have an answer yet.";
+      if (typeof data.navigate === "string" && data.navigate.startsWith("/") && !data.navigate.startsWith("//")) window.location.assign(data.navigate);
       const providerNote = data.provider ? ` · ${data.provider}${data.model ? ` / ${data.model}` : ""}` : "";
       setMessages((list) => [...list, { role: "buddy", text: reply, provider: providerNote }]);
       speak(reply);
@@ -190,8 +229,10 @@ export default function CommandDesk() {
           {message.text}{message.provider && <small style={{ display: "block", color: C.muted, marginTop: 4 }}>{message.provider}</small>}
         </div>)}
         {cards.filter((card) => card.state !== "cancelled").map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
-          <b>Check this change</b><p style={{ margin: "6px 0 10px", lineHeight: 1.4 }}>{card.summary}</p>
-          {card.state === "ask" && <div style={{ display: "flex", gap: 8 }}>
+          <b>{card.type?.startsWith("variation") ? "Variation photos · private draft" : "Check this change"}</b><p style={{ margin: "6px 0 10px", lineHeight: 1.4 }}>{card.summary}</p>
+          {card.type === "variation_setup" && card.state === "ask" && <div style={{ display: "grid", gap: 8 }}><label>Photos per option, in the order attached <select value={card.photosPerOption} onChange={(e) => setCards((list) => list.map((x) => x.id === card.id ? { ...x, photosPerOption: Number(e.target.value) } : x))} style={{ display: "block", minHeight: 48, padding: 8, marginTop: 6 }}>{Array.from({length:10},(_,i)=>i+1).map(n=><option key={n} value={n}>{n} photo{n===1?'':'s'} per option</option>)}</select></label><button type="button" onClick={() => readVariationPhotos(card)} style={{ ...button, background: C.amber, color: C.bg }}>Read photos and prepare draft</button></div>}
+          {card.type === "variation_review" && card.state === "ask" && <div><ul>{card.draft.options.map((o,i)=><li key={i}>{i+1}. {o.name} · size {o.size||"unknown"} · color {o.color||"unknown"} · condition {o.condition||card.draft.condition}</li>)}</ul><button type="button" onClick={() => saveVariationDraft(card)} style={{ ...button, background: C.amber, color: C.bg }}>Yes, save private draft</button><button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink, marginLeft: 8 }}>Cancel</button></div>}
+          {!card.type?.startsWith("variation") && card.state === "ask" && <div style={{ display: "flex", gap: 8 }}>
             <button type="button" onClick={() => confirmCard(card)} style={{ ...button, background: C.amber, color: C.bg, flex: 1 }}>Yes, confirm</button>
             <button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink }}>Cancel</button>
           </div>}
@@ -204,6 +245,8 @@ export default function CommandDesk() {
       </div>
       {voiceError && <p role="status" style={{ color: C.red, fontSize: 13, margin: "8px 2px" }}>{voiceError}</p>}
       <form onSubmit={(event) => { event.preventDefault(); submitCommand(); }} style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <input ref={photoInputRef} type="file" accept="image/*" multiple hidden onChange={(e) => { const files=[...(e.target.files||[])];e.target.value="";pickVariationPhotos(files); }} />
+        <button type="button" aria-label="Attach up to 50 variation photos" disabled={busy} onClick={() => photoInputRef.current?.click()} style={{ ...button, background: C.raised, color: C.ink, padding: "8px 12px" }}>📷</button>
         <input aria-label="Command for Buddy" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Tell your AI what to do…" style={{ minWidth: 0, flex: 1, minHeight: 56, borderRadius: 14, padding: "10px 14px", fontSize: 17, color: C.ink, background: C.bg, border: "1px solid #334155" }} />
         <button type="button" aria-label={listening ? "Listening" : "Speak command"} onClick={startMic} disabled={busy} style={{ ...button, width: 56, padding: 0, fontSize: 22, background: listening ? C.red : C.raised, color: C.ink }}>{listening ? "◼" : "🎙"}</button>
         <button type="submit" disabled={busy || !draft.trim()} style={{ ...button, background: C.amber, color: C.bg, opacity: busy || !draft.trim() ? .55 : 1 }}>Send</button>
