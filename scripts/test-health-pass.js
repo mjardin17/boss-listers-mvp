@@ -1,6 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { healthPassLines, noWriteDb, runHealthPass, withTimeout } = require("../lib/buddy/healthPass");
 const { loadTsModule } = require("./helpers/load-ts");
 const { plainReconnectReason, ebayTokenOrSkip } = require("../lib/buddy/ebayAccess");
@@ -109,6 +111,62 @@ test("the route exposes the dry-run seam the pass uses", () => {
   );
   assert.match(script, /buildMorningSteps/);
   assert.match(script, /noWriteDb\(db\)/);
+});
+
+test("health-pass loads .env.local by itself so plain `node scripts/health-pass.js` needs no flags", () => {
+  const script = fs.readFileSync(path.join(__dirname, "../scripts/health-pass.js"), "utf8");
+  assert.ok(script.includes('const { loadEnvConfig } = require("@next/env")'), "loads @next/env itself");
+  assert.ok(script.includes("loadEnvConfig(process.cwd());"), "calls loadEnvConfig for the working dir");
+});
+
+test("the health pass skips shipping_saver when listing health data is unavailable instead of crashing it", async () => {
+  const route = loadTsModule("pages/api/cron/morning-run.ts");
+  const db = {
+    from(table) {
+      const builder = {
+        select() {
+          return builder;
+        },
+        eq() {
+          return builder;
+        },
+        neq() {
+          return builder;
+        },
+        or() {
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        range() {
+          if (table === "products")
+            return { data: null, error: { message: 'relation "products" does not exist' } };
+          return { data: [] };
+        },
+      };
+      return builder;
+    },
+  };
+  const { steps } = route.buildMorningSteps({
+    db: noWriteDb(db),
+    tenantId: "tenant-1",
+    runDate: "2026-12-12",
+    timezone: "America/New_York",
+    dryRun: true,
+    deps: {},
+    recordLesson: async () => ({ added: null }),
+  });
+  const report = await runHealthPass({
+    label: "fixture pass",
+    order: ["shipping_saver"],
+    steps,
+  });
+  assert.equal(report.counts.crashed, 0);
+  assert.equal(report.steps[0].id, "shipping_saver");
+  assert.equal(report.steps[0].outcome, "skipped");
+  assert.match(report.steps[0].reason, /listing health data is unavailable/i);
+  assert.match(report.steps[0].reason, /buys nothing/i);
 });
 
 test("a missing or refused eBay connection is a plain skip, never raw connector text", async () => {

@@ -9,6 +9,11 @@
 //   CRASHED <step> — <error>
 // Usage: node scripts/health-pass.js
 // Exit code 0 when nothing crashed, 1 otherwise.
+// Load .env.local by itself the way the other scripts in scripts/ do, so
+// plain `node scripts/health-pass.js` works with no extra flags.
+const { loadEnvConfig } = require("@next/env");
+loadEnvConfig(process.cwd());
+
 const { runHealthPass, healthPassLines, noWriteDb, REQUIRED_ENV } = require("../lib/buddy/healthPass");
 const { loadTsModule } = require("./helpers/load-ts");
 const { localDateKey } = require("../lib/readOnlyFeed");

@@ -256,6 +256,44 @@ test("review stores pending plans and reports skips honestly", async () => {
   ]);
 });
 
+test("shipping saver skips with plain words when listing health data is unavailable, and buys nothing", async () => {
+  const inserted = [];
+  const db = {
+    from(table) {
+      const builder = {
+        select() {
+          return builder;
+        },
+        eq() {
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        range() {
+          if (table === "products")
+            return { data: null, error: { message: 'relation "products" does not exist' } };
+          return { data: [] };
+        },
+        upsert(rows) {
+          inserted.push(...rows);
+          return { data: rows };
+        },
+      };
+      return builder;
+    },
+  };
+  const out = await review(db, "owner", "2026-12-12", [order()], {
+    token: undefined,
+    request: fetch,
+  });
+  assert.equal(out.status, "skipped");
+  assert.match(out.detail, /listing health data is unavailable/i);
+  assert.match(out.detail, /products table/i);
+  assert.match(out.detail, /buys nothing/i);
+  assert.equal(inserted.length, 0);
+});
+
 test("a failed label history read keeps the step honest without proposals", async () => {
   const db = {
     from(table) {

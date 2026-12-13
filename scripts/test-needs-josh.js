@@ -4,11 +4,13 @@ const assert = require("node:assert/strict");
 const { collectNeedsJosh } = require("../lib/buddy/needsJosh");
 const { shelflineConfig } = require("../lib/readOnlyFeed");
 
-/** Supabase-shaped fake: fixed rows per table, chainable reads. */
-function fakeDb({ tables = {} } = {}) {
+/** Supabase-shaped fake: fixed rows per table, chainable reads. `failing`
+ * tables answer their reads with an error instead of rows. */
+function fakeDb({ tables = {}, failing = [] } = {}) {
   return {
     from(table) {
       const data = tables[table] || [];
+      const broken = failing.includes(table);
       const builder = {
         select() {
           return builder;
@@ -20,10 +22,16 @@ function fakeDb({ tables = {} } = {}) {
           return builder;
         },
         maybeSingle() {
-          return { data: data[0] || null, error: null };
+          return {
+            data: broken ? null : data[0] || null,
+            error: broken ? { message: "down" } : null,
+          };
         },
         then(resolve) {
-          resolve({ data: data.map((row) => ({ ...row })), error: null });
+          resolve({
+            data: broken ? null : data.map((row) => ({ ...row })),
+            error: broken ? { message: 'relation "products" does not exist' } : null,
+          });
         },
       };
       return builder;
@@ -214,6 +222,28 @@ test("a storage failure says the settings could not be read instead of crashing"
   const out = await collectNeedsJosh({ db, env: EMPTY_ENV });
   const storage = out.items.find((item) => item.id === "storage");
   assert.match(storage.why, /SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/);
+});
+
+test("readable products mean no listing-health item", async () => {
+  const out = await collectNeedsJosh({ db: fakeDb({ tables: COMPLETE_TABLES }), env: EMPTY_ENV });
+  assert.equal(out.items.find((item) => item.id === "setting-listing-health"), undefined);
+  assert.deepEqual(out.counts, { connection: 0, key: 0, setting: 0 });
+});
+
+test("unreadable products (listing health) names the migration as a Josh item", async () => {
+  const out = await collectNeedsJosh({
+    db: fakeDb({ tables: COMPLETE_TABLES, failing: ["products"] }),
+    env: EMPTY_ENV,
+  });
+  const byId = new Map(out.items.map((item) => [item.id, item]));
+  const item = byId.get("setting-listing-health");
+  assert.ok(item, "expected a listing-health migration item");
+  assert.equal(item.kind, "setting");
+  assert.match(item.title, /listing health migration/);
+  assert.match(item.why, /products table/);
+  assert.match(item.why, /shipping saver/);
+  assert.deepEqual(out.counts, { connection: 0, key: 0, setting: 1 });
+  for (const entry of out.items) assert.equal(typeof entry.why, "string");
 });
 
 test("the feed and Buddy Live both surface the same list", () => {
