@@ -110,7 +110,7 @@ test("plans pick the cheapest connected-carrier label and show the saving", () =
   ]);
   assert.match(plan.reason, /Cheapest label on record for 2 lb is USPS at \$6\.50/);
   assert.match(plan.reason, /your other carrier runs UPS \$9\.75/);
-  assert.match(plan.reason, /Buddy never buys one/);
+  assert.match(plan.reason, /estimate, not a buyable rate — connect Shippo/);
 });
 
 test("orders already decided are not re-proposed", () => {

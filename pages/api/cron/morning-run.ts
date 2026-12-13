@@ -353,7 +353,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     },
     shipping_saver: async () => {
       const { review } = require("../../../lib/buddy/shippingSaver");
-      return review(db, tenantId, runDate, await history());
+      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
+      const token = await api._getAccessToken(tenantId);
+      return review(db, tenantId, runDate, await history(), { token, request: fetch, shippoRequest: fetch });
     },
     bundle_offers: async () => {
       const { review } = require("../../../lib/buddy/bundleOffers");
@@ -427,18 +429,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const approvals: any[] = [];
       for (const match of matches) {
         const message = draftRepeatBuyerMessage(match);
-        const { error } = await db
-          .from("repeat_buyer_outreach")
-          .insert({
-            tenant_id: tenantId,
-            buyer_key_hash: match.keyHash,
-            marketplace: match.marketplace,
-            week_start: weekStart,
-            product_sku: match.product.sku,
-            product_title: match.product.title || match.product.sku,
-            draft_text: message,
-            status: "drafted",
-          });
+        const { error } = await db.from("repeat_buyer_outreach").insert({
+          tenant_id: tenantId,
+          buyer_key_hash: match.keyHash,
+          marketplace: match.marketplace,
+          week_start: weekStart,
+          product_sku: match.product.sku,
+          product_title: match.product.title || match.product.sku,
+          draft_text: message,
+          status: "drafted",
+        });
         if (error?.code === "23505") continue;
         if (error) throw new Error("A repeat-buyer draft could not be safely queued.");
         approvals.push({
@@ -490,16 +490,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             title: candidate.title,
             soldTitles,
             soldComps: result.soldComps,
-            offers: (result.offers || [])
-              .slice(0, 3)
-              .map((offer: any) => ({
-                source: offer.source,
-                title: offer.title,
-                url: offer.url,
-                price: offer.price,
-                shippingCost: offer.shippingCost,
-                estimatedProfit: offer.estimatedProfit,
-              })),
+            offers: (result.offers || []).slice(0, 3).map((offer: any) => ({
+              source: offer.source,
+              title: offer.title,
+              url: offer.url,
+              price: offer.price,
+              shippingCost: offer.shippingCost,
+              estimatedProfit: offer.estimatedProfit,
+            })),
           };
         }),
       );

@@ -1,6 +1,7 @@
 const { checkEditKey } = require("../../../../lib/readOnlyFeed");
 const { createClient } = require("@supabase/supabase-js");
 const shippingSaver = require("../../../../lib/buddy/shippingSaver");
+const labelBuyer = require("../../../../lib/buddy/labelBuyer");
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
   const check = checkEditKey(req.headers);
@@ -15,15 +16,19 @@ export default async function handler(req, res) {
       new Date(),
       process.env.MORNING_RUN_TIMEZONE || "America/New_York",
     );
-    const state = await shippingSaver.decide(db, owner, today, req.body.id, req.query.decision === "approve");
-    return res.json({
-      ok: true,
-      ...state,
-      message:
-        state.state === "acknowledged"
-          ? "Marked reviewed. The label is bought by hand; Buddy never buys one."
-          : "Plan declined.",
-    });
+    if (req.query.decision === "approve") {
+      // The explicit approve IS the owner's tap: buy the chosen Shippo rate,
+      // upload tracking to the eBay order and record the label cost.
+      const api = new (require("../../../../lib/channels/apiConnectors").EbayConnector)();
+      const token = await api._getAccessToken(owner);
+      const outcome = await labelBuyer.approveAndBuy(db, owner, today, req.body.id, {
+        token,
+        request: fetch,
+      });
+      return res.json({ ok: outcome.state === "purchased", ...outcome });
+    }
+    const state = await shippingSaver.decide(db, owner, today, req.body.id, false);
+    return res.json({ ok: true, ...state, message: "Plan declined. Nothing was bought." });
   } catch {
     return res.status(409).json({ ok: false, error: "Check the stored plan before retrying." });
   }

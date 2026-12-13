@@ -70,8 +70,8 @@ test("the new-listing content step runs before inbox work and only posts through
   assert.match(api, /draftListedSocialContent/);
   assert.doesNotMatch(api, /postPhotoByUrl|createListing\(/);
   const confirm = require("node:fs").readFileSync(require("node:path").join(__dirname, "../pages/api/buddy/confirm.ts"), "utf8");
-  assert.match(confirm, /requireOwnerSession\(req,res\)/);
-  assert.match(confirm, /expected\.imageUrl&&expected\.imageUrl!==imageUrl/);
+  assert.match(confirm, /requireOwnerSession\(req,\s*res\)/);
+  assert.match(confirm, /expected\.imageUrl\s*&&\s*expected\.imageUrl\s*!==\s*imageUrl/);
   assert.match(confirm, /ads\.postDaily\(/);
   const posting = require("node:fs").readFileSync(require("node:path").join(__dirname, "../lib/ads/service.js"), "utf8");
   assert.match(posting, /postPhotoByUrl\(\s*platform/);
