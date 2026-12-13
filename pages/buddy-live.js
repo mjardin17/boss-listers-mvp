@@ -8,6 +8,7 @@ import BuddyOffers from "../components/BuddyOffers";
 import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import BuddyBuyerReplies from "../components/BuddyBuyerReplies";
+import BuddyBrowser from "../components/BuddyBrowser";
 
 export default function BuddyLive() {
   const [messages, setMessages] = useState([]),
@@ -236,6 +237,7 @@ export default function BuddyLive() {
         Turn on browser notifications
       </button>
       <BuddyReconnect cards={whatNeedsMe} />
+      <BuddyBrowser />
       <section aria-label="eBay Best Offers" style={{ marginTop: 24 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h2>eBay Best Offers</h2>

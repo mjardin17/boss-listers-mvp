@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 
 const KIND_LABEL = { connection: "reconnect", key: "missing key", setting: "setting" };
@@ -9,19 +9,21 @@ export default function BuddyNeedsJosh() {
   const [items, setItems] = useState(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let alive = true;
-    authedFetch("/api/buddy/needs-josh")
-      .then((data) => {
-        if (!alive) return;
-        if (data?.ok) setItems(data.items || []);
-        else setError(data?.error || "Could not load the needs-you list.");
-      })
-      .catch(() => alive && setError("Could not load the needs-you list."));
-    return () => {
-      alive = false;
-    };
+  const refresh = useCallback(async () => {
+    try {
+      const data = await authedFetch("/api/buddy/needs-josh").then((response) => response.json());
+      if (data?.ok) { setItems(data.items || []); setError(""); }
+      else setError(data?.error || "Could not load the needs-you list.");
+    } catch {
+      setError("Could not load the needs-you list.");
+    }
   }, []);
+
+  useEffect(() => {
+    refresh();
+    window.addEventListener("buddy-needs-josh-refresh", refresh);
+    return () => window.removeEventListener("buddy-needs-josh-refresh", refresh);
+  }, [refresh]);
 
   return (
     <section
@@ -43,6 +45,15 @@ export default function BuddyNeedsJosh() {
                 ({KIND_LABEL[item.kind] || item.kind})
               </span>
               <div style={{ color: "#555" }}>{item.why}</div>
+              {item.kind === "connection" && item.id === "connection-ebay" ? (
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent("buddy-browser-start"))}
+                  style={{ marginRight: 10, padding: "5px 9px", borderRadius: 6, cursor: "pointer" }}
+                >
+                  Let Buddy do it
+                </button>
+              ) : null}
               {item.actionUrl ? <a href={item.actionUrl}>Open</a> : null}
             </li>
           ))}

@@ -285,6 +285,13 @@ test("the feed and Buddy Live both surface the same list", () => {
     "utf8",
   );
   assert.match(live, /BuddyNeedsJosh/);
+  assert.match(live, /BuddyBrowser/);
+  const needsJoshUi = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "../components/BuddyNeedsJosh.js"),
+    "utf8",
+  );
+  assert.match(needsJoshUi, /Let Buddy do it/);
+  assert.match(needsJoshUi, /buddy-browser-start/);
   const endpoint = require("node:fs").readFileSync(
     require("node:path").join(__dirname, "../pages/api/buddy/needs-josh.js"),
     "utf8",

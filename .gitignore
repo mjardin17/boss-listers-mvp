@@ -1,4 +1,5 @@
 node_modules
+.buddy-browser-profile/
 .next
 .venv
 .recovery-backups
