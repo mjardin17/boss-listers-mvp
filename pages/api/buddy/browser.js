@@ -1,5 +1,17 @@
 const { requireOwnerSession } = require("../../../lib/requireSession");
 const { browser, buildEbayAuthorizeUrl, finishEbayReconnect } = require("../../../lib/buddy/browser");
+const { startBrowserTask, resumeBrowserTask, lastSuccessfulBrowserTask, activeBrowserTask } = require("../../../lib/buddy/browserAgent");
+const { listSkills, saveSkill, updateSchedule, startScheduler } = require("../../../lib/buddy/browserSkills");
+
+export const config = { maxDuration: 180 };
+
+// The in-process scheduler is for the local BossListers server, where the saved
+// browser profile and Ollama daemon live together. It never runs on a request
+// that is already waiting for a user at a safety gate.
+startScheduler({
+  runSkill: (skill) => startBrowserTask(skill.task, { forcedStartUrl: skill.startUrl }),
+  isBusy: () => ["opening", "running", "paused", "callback"].includes(browser.snapshot().stage) || ["opening", "running", "paused", "callback"].includes(activeBrowserTask()?.stage),
+});
 
 export default async function handler(req, res) {
   if (!["GET", "POST"].includes(req.method)) {
@@ -9,7 +21,7 @@ export default async function handler(req, res) {
   const session = await requireOwnerSession(req, res);
   if (!session) return;
 
-  if (req.method === "GET") return res.status(200).json({ ok: true, ...(await browser.getSnapshot()) });
+  if (req.method === "GET") return res.status(200).json({ ok: true, ...(await browser.getSnapshot()), skills: listSkills() });
 
   const { action } = req.body || {};
   try {
@@ -17,15 +29,39 @@ export default async function handler(req, res) {
       const state = String(req.body.state || "");
       const url = buildEbayAuthorizeUrl({ state });
       const result = await browser.start({ task: "reconnect-ebay", state, url });
-      return res.status(200).json({ ok: true, ...result });
+      return res.status(200).json({ ok: true, ...result, skills: listSkills() });
     }
-    if (action === "click") return res.status(200).json({ ok: true, ...(await browser.click(req.body)) });
-    if (action === "type") return res.status(200).json({ ok: true, ...(await browser.type(req.body.text)) });
-    if (action === "takeover") return res.status(200).json({ ok: true, ...(await browser.setMode("human")) });
-    if (action === "giveback") return res.status(200).json({ ok: true, ...(await browser.setMode("buddy")) });
+    if (action === "run-task") {
+      const result = await startBrowserTask(req.body.task);
+      return res.status(200).json({ ok: true, ...result, skills: listSkills() });
+    }
+    if (action === "run-skill") {
+      const skill = listSkills().find((item) => item.id === req.body.skillId);
+      if (!skill) throw new Error("Saved skill not found.");
+      const result = await startBrowserTask(skill.task, { forcedStartUrl: skill.startUrl });
+      return res.status(200).json({ ok: true, ...result, skills: listSkills() });
+    }
+    if (action === "save-skill") {
+      const current = browser.snapshot();
+      if (current.stage !== "done" || !current.task || current.task === "Reconnect eBay") throw new Error("Finish a successful browser task before saving a skill.");
+      const skill = saveSkill({ completed: lastSuccessfulBrowserTask(), title: req.body.title, schedule: req.body.schedule || "off" });
+      return res.status(200).json({ ok: true, skill, ...current, skills: listSkills() });
+    }
+    if (action === "schedule-skill") {
+      const skill = updateSchedule({ id: req.body.skillId, schedule: req.body.schedule });
+      return res.status(200).json({ ok: true, skill, ...browser.snapshot(), skills: listSkills() });
+    }
+    if (action === "click") return res.status(200).json({ ok: true, ...(await browser.click(req.body)), skills: listSkills() });
+    if (action === "type") return res.status(200).json({ ok: true, ...(await browser.type(req.body.text)), skills: listSkills() });
+    if (action === "takeover") return res.status(200).json({ ok: true, ...(await browser.setMode("human")), skills: listSkills() });
+    if (action === "giveback") {
+      await browser.setMode("buddy");
+      const result = await resumeBrowserTask();
+      return res.status(200).json({ ok: true, ...result, skills: listSkills() });
+    }
     if (action === "cancel") {
       await browser.stop();
-      return res.status(200).json({ ok: true, active: false, stage: "idle", message: "Buddy's browser is closed." });
+      return res.status(200).json({ ok: true, active: false, stage: "idle", message: "Buddy's browser is closed.", skills: listSkills() });
     }
     if (action === "complete") {
       const { EbayConnector } = require("../../../lib/channels/apiConnectors");
@@ -41,7 +77,7 @@ export default async function handler(req, res) {
           if (error) throw new Error("eBay passed its live check, but the reconnect reminder could not be cleared.");
         },
       });
-      return res.status(200).json({ ok: true, ...result, live: { status: check.status, detail: "Your eBay account passed the live check." } });
+      return res.status(200).json({ ok: true, ...result, live: { status: check.status, detail: "Your eBay account passed the live check." }, skills: listSkills() });
     }
     return res.status(400).json({ ok: false, error: "Unknown browser action." });
   } catch (error) {

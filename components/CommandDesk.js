@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 import { processPhotoChunks } from "../lib/buddy/photoBatch";
+import BuddyBrowser from "./BuddyBrowser";
 
 const C = { bg: "#0c121c", panel: "#141a24", raised: "#1b2330", ink: "#eef2f7", muted: "#98a6b8", amber: "#f2b632", green: "#6fbf8e", red: "#e8917f" };
 const button = { minHeight: 52, border: 0, borderRadius: 12, padding: "12px 16px", fontSize: 16, fontWeight: 700, touchAction: "manipulation", cursor: "pointer" };
@@ -228,6 +229,7 @@ export default function CommandDesk() {
         ) : <p style={{ margin: "8px 0 0", color: C.muted }}>Loading Lounge…</p>}
       </div>
 
+      <BuddyBrowser />
       <label htmlFor="command-model" style={{ display: "block", color: C.muted, fontSize: 13, marginBottom: 5 }}>Model · {modelNote || "checking local Ollama…"}</label>
       <select id="command-model" value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ width: "100%", minHeight: 52, padding: 10, marginBottom: 10, borderRadius: 10, border: "1px solid #334155", background: C.bg, color: C.ink, fontSize: 16 }}>
         <option value="">Auto · free model chain</option>
