@@ -88,6 +88,7 @@ const COMPLETE_TABLES = {
   shipping_settings: [{ tenant_id: "owner-1", daily_label_cap: 40 }],
   offer_rules: [{ sku: "mug", enabled: true }],
   connection_keeper_status: [{ id: "ebay", status: "ok", checked_at: "2026-12-13T00:00:00Z" }],
+  products: [{ sku: "a", cost: 4, tenant_id: "owner-1" }, { sku: "b", cost: 9, tenant_id: "owner-1" }],
 };
 
 test("a complete setup answers that nothing needs Josh", async () => {
@@ -244,6 +245,32 @@ test("unreadable products (listing health) names the migration as a Josh item", 
   assert.match(item.why, /shipping saver/);
   assert.deepEqual(out.counts, { connection: 0, key: 0, setting: 1 });
   for (const entry of out.items) assert.equal(typeof entry.why, "string");
+});
+
+test("products that already have a cost add no Josh item", async () => {
+  const out = await collectNeedsJosh({ db: fakeDb({ tables: COMPLETE_TABLES }), env: EMPTY_ENV });
+  assert.equal(out.items.find((item) => item.id === "setting-missing-costs"), undefined);
+  assert.deepEqual(out.counts, { connection: 0, key: 0, setting: 0 });
+});
+
+test("products missing a cost become one Josh item with the count and a link", async () => {
+  const out = await collectNeedsJosh({
+    db: fakeDb({
+      tables: { ...COMPLETE_TABLES, products: [
+        { sku: "a", cost: 4, tenant_id: "owner-1" },
+        { sku: "b", cost: null, tenant_id: "owner-1" },
+        { sku: "c", cost: "", tenant_id: "owner-1" },
+      ] },
+    }),
+    env: EMPTY_ENV,
+  });
+  const item = out.items.find((i) => i.id === "setting-missing-costs");
+  assert.ok(item, "expected a fill-in-costs Josh item");
+  assert.equal(item.kind, "setting");
+  assert.match(item.title, /Fill in item costs \(2\)/);
+  assert.match(item.why, /cost/);
+  assert.equal(item.actionUrl, "/costs");
+  assert.deepEqual(out.counts, { connection: 0, key: 0, setting: 1 });
 });
 
 test("the feed and Buddy Live both surface the same list", () => {
