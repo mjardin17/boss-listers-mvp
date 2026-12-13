@@ -45,3 +45,6 @@ data/whatnot-sync-state.json
 orchestra.db
 public/commercials/
 .next-check/
+
+# rendered videos and other build output
+out/
