@@ -46,6 +46,33 @@ export function saveLesson(input: { kind?: string; text: unknown }, now = new Da
   return { lessons, added };
 }
 
+/** Remove one owner-approved/corrected entry from the existing lesson ledger. */
+export function deleteLesson(text: unknown): boolean {
+  const target = cleanLessonText(text).toLowerCase();
+  if (!target) return false;
+  const current = loadLessons();
+  const next = current.filter((lesson) => lesson.text.toLowerCase() !== target);
+  if (next.length === current.length) return false;
+  fs.mkdirSync(path.dirname(filePath()), { recursive: true });
+  fs.writeFileSync(filePath(), JSON.stringify(next, null, 2));
+  return true;
+}
+
+/** Edit a rule in the existing lesson ledger without creating a parallel copy. */
+export function updateLesson(oldText: unknown, newText: unknown): Lesson | null {
+  const oldValue = cleanLessonText(oldText).toLowerCase();
+  const value = cleanLessonText(newText);
+  if (!oldValue || !value) return null;
+  const lessons = loadLessons();
+  const index = lessons.findIndex((lesson) => lesson.text.toLowerCase() === oldValue);
+  if (index < 0) return null;
+  if (lessons.some((lesson, i) => i !== index && lesson.text.toLowerCase() === value.toLowerCase())) throw new Error("That lesson already exists.");
+  lessons[index] = { ...lessons[index], text: value, at: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(filePath()), { recursive: true });
+  fs.writeFileSync(filePath(), JSON.stringify(lessons, null, 2));
+  return lessons[index];
+}
+
 /** The lessons written into the system prompt so the next answer uses them. */
 export function lessonsForPrompt(lessons: Lesson[]): string {
   if (!lessons.length) return "";

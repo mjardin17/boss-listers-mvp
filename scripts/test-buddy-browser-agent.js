@@ -50,8 +50,27 @@ test("Buddy's task planner passes local-first, free-only options to the existing
   assert.equal(ollamaStarted, true);
   assert.equal(calls[0].options.freeOnly, true);
   assert.equal(calls[0].options.allowPaid, false);
+  assert.equal(calls[0].options.hold("gemini"), "not enabled in Buddy's free-only model chain");
   assert.equal(calls[0].options.localModel, "qwen2.5:7b");
   assert.equal(calls[1].request.prompt.includes(OK_TASK), true);
+});
+
+test("a browser task retrieves relevant tenant memory before its local-only planner answer", async () => {
+  const browser = fakeBrowser();
+  const prompts = [];
+  let lookedUp = "";
+  await agent.startBrowserTask(OK_TASK, {
+    browser,
+    tenantId: "tenant-memory-test",
+    findRelevantMemory: async (query, options) => { lookedUp = `${options.tenantId}:${query}`; return [{ kind: "fact", content: "Josh prefers sold listings only" }]; },
+    memoryPrompt: (rows) => rows.map((row) => row.content).join("\\n"),
+    ollama: { probe: async () => ({ reachable: true, models: [] }) },
+    listLocalModels: async () => ["qwen2.5:7b"],
+    providerOptions: { generateText: async (request) => { prompts.push(request.prompt); return aiResponse(PLAN); } },
+  });
+  await agent.waitForBrowserTask();
+  assert.match(lookedUp, /^tenant-memory-test:/);
+  assert.match(prompts[0], /Josh prefers sold listings only/);
 });
 
 test("each browser step sends its screenshot to vision before the local planner chooses a safe next action", async () => {

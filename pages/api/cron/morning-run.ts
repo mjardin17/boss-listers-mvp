@@ -96,11 +96,8 @@ export function buildMorningSteps({
   }
   // One eBay token for the watching steps; a missing or refused connection is
   // a plain skip, never a crash.
-  const token = () =>
-    ebayTokenOrSkip(async () => {
-      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
-      return api._getAccessToken(tenantId);
-    });
+  const ebayApi = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
+  const token = () => ebayTokenOrSkip(() => ebayApi._getAccessToken(tenantId));
   const steps: Record<string, (ctx: any) => Promise<any>> = {
     inventory_sync: async () => {
       if (dryRun)
@@ -351,7 +348,7 @@ export function buildMorningSteps({
           status: "skipped",
           detail: `Returns, cases and feedback are not watched this run. ${t.skip}`,
         };
-      return review(db, tenantId, runDate, { token: t.token, request: fetch });
+      return review(db, tenantId, runDate, { token: t.token, refreshToken: () => ebayApi._getAccessToken(tenantId, false, true), request: fetch });
     },
     shipping_saver: async () => {
       const { review } = require("../../../lib/buddy/shippingSaver");
@@ -691,6 +688,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     const report = await executeMorningRun({ db, tenantId, runDate, timezone });
+    try {
+      const { reviewSkillUpgrades } = await import("../../../lib/buddy/skillReview");
+      const learning = await reviewSkillUpgrades({ tenantId, db });
+      report.steps.push({ id: "buddy_skill_learning", status: learning.skipped ? "skipped" : "completed", detail: learning.skipped ? learning.reason : `${learning.proposals.length} skill upgrade proposal(s) saved for Josh to approve.` });
+    } catch {
+      report.steps.push({ id: "buddy_skill_learning", status: "skipped", detail: "Local Ollama or Buddy memory storage was unavailable; no skill was changed." });
+    }
     const { error } = await db
       .from("morning_run_reports")
       .update({

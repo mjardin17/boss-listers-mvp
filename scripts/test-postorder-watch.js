@@ -157,6 +157,21 @@ function fakeDb({ known = [] } = {}) {
   };
 }
 
+test("a stale eBay access token is force-refreshed once after a 401 before returns/cases are marked unavailable", async () => {
+  const calls = [];
+  const result = await fetchReturns({
+    token: "stale-token",
+    refreshToken: async () => "fresh-token",
+    request: async (_url, init) => {
+      calls.push(init.headers.Authorization);
+      if (calls.length === 1) return { ok: false, status: 401, clone: () => ({ json: async () => ({ errors: [{ errorId: 1001, message: "token expired" }] }) }) };
+      return { ok: true, status: 200, json: async () => ({ members: [returnMember] }) };
+    },
+  });
+  assert.equal(result.length, 1);
+  assert.deepEqual(calls, ["Bearer stale-token", "Bearer fresh-token"]);
+});
+
 test("review flags each new issue once with an approval, and never re-flags", async () => {
   const options = {
     token: "tok",

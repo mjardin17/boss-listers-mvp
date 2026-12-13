@@ -229,6 +229,7 @@ export default function BuddyLive() {
     >
       <h1>Buddy Live</h1>
       <p>Keep this page open. Alerts refresh every minute.</p>
+      <p><a href="/buddy-memory" style={{ color: "#ffca76" }}>Buddy’s Memory →</a></p>
       <button
         onClick={() => {
           if ("Notification" in window) Notification.requestPermission();

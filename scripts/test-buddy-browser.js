@@ -28,7 +28,7 @@ test("eBay reconnect builds the existing full-scope authorize link and checks th
   assert.equal(parsed.origin, "https://auth.ebay.com");
   assert.equal(parsed.searchParams.get("state"), state);
   assert.equal(parsed.searchParams.get("scope"), EBAY_SCOPES);
-  for (const scope of ["sell.fulfillment", "sell.inventory", "sell.account", "sell.order", "commerce.message", "sell.analytics.readonly"])
+  for (const scope of ["sell.fulfillment", "sell.finance", "sell.negotiation", "sell.inventory", "sell.account", "sell.order", "commerce.message", "sell.analytics.readonly"])
     assert.ok(parsed.searchParams.get("scope").includes(scope));
   assert.throws(() => buildEbayAuthorizeUrl({ state: "bad", env: {} }), /Invalid browser OAuth state/);
 });
