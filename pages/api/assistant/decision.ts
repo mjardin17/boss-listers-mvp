@@ -10,8 +10,23 @@
 
 import type { NextApiRequest, NextApiResponse } from "next";
 import { fail, ok, requireOwner } from "../../../lib/assistant/apiHelpers";
-import { APPROVE_CONFIRMATION, SEND_CONFIRMATION, checkApproveAllowed, checkSendAllowed } from "../../../lib/assistant/approval";
-import { addAudit, addVoiceSample, getDraft, loadPromises, makeId, savePromise, saveVoiceProfile, updateDraft } from "../../../lib/assistant/store";
+import {
+  APPROVE_CONFIRMATION,
+  SEND_CONFIRMATION,
+  checkApproveAllowed,
+  checkSendAllowed,
+  sameWords,
+} from "../../../lib/assistant/approval";
+import {
+  addAudit,
+  addVoiceSample,
+  getDraft,
+  loadPromises,
+  makeId,
+  savePromise,
+  saveVoiceProfile,
+  updateDraft,
+} from "../../../lib/assistant/store";
 import { learnVoiceProfile } from "../../../lib/assistant/voiceProfile";
 import { extractPromises } from "../../../lib/assistant/promiseTracker";
 import { getEbayAccessToken } from "../../../lib/assistant/sources/ebay";
@@ -53,6 +68,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ok: true,
       });
       return ok(res, { draft: updated, message: "Thrown away. Nothing was sent." });
+    }
+
+    // Saving edited words keeps the reply a draft: it still needs Approve and
+    // then the OK to send. Nothing leaves the app here.
+    if (action === "save") {
+      if (!text.trim()) return fail(res, 400, "There is nothing to save.");
+      const updated = await updateDraft(draftId, {
+        status: "draft",
+        body: text,
+        editedByUser: !sameWords(text, draft.body),
+        approvedBody: null,
+        approvedAt: null,
+        sendError: null,
+      });
+      return ok(res, { draft: updated, message: "Saved. Approve it, then press OK to send." });
     }
 
     if (action === "approve") {

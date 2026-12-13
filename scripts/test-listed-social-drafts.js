@@ -77,7 +77,7 @@ test("the new-listing content step runs before inbox work and only posts through
   assert.match(posting, /postPhotoByUrl\(\s*platform/);
   assert.match(posting, /connector\.createListing\(/);
   const buddy = require("node:fs").readFileSync(require("node:path").join(__dirname, "../pages/buddy-live.js"), "utf8");
-  assert.match(buddy, /item\.type==="new_listing_content"/);
+  assert.match(buddy, /item\.type\s*===\s*"new_listing_content"/);
   assert.match(buddy, /Yes — Post to Pinterest, Facebook & Instagram/);
   assert.match(buddy, /src=\{item\.photo\}/);
 });

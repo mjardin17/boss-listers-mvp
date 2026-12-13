@@ -14,14 +14,16 @@ Morning Run reuses the existing seller workflows and stores one tenant-scoped re
 4. Smart pricing and relist review
 5. Missing-channel drafts for review
 6. Draft Pinterest, Facebook, and Instagram content for newly listed items
-7. Existing inbox read and reply-draft composer (never sends)
-8. Shipping saver label plans (estimates only; never buys a label)
-9. Bundle offers for eBay interested buyers (sends only on an explicit yes)
-10. Repeat-buyer matching from real order history and newly listed stock (copy-only drafts)
-11. Existing Connection Keeper snapshot and health check
-12. [Ads](ads.md) planning, free promotions and prior-day lessons
-13. Weekly profit (Mondays only)
-14. Existing `morning_money` read/report
+7. Inbox read and reply-draft composer, enriched with order status and listing details (never sends)
+8. Returns, cases and negative feedback watch (flags only; never answers or refunds)
+9. Shipping saver label plans (estimates only; never buys a label)
+10. Bundle offers for eBay interested buyers (sends only on an explicit yes)
+11. Best Offer auto-responder (acts only on rules the owner turned on)
+12. Repeat-buyer matching from real order history and newly listed stock (copy-only drafts)
+13. Existing Connection Keeper snapshot and health check
+14. [Ads](ads.md) planning, free promotions and prior-day lessons
+15. Weekly profit (Mondays only)
+16. Existing `morning_money` read/report
 
 Before each configured step (including a retry), Morning Run reloads the recent Buddy lessons and applies recognized step-scoped fixes. For Sourcing Finder, a correction such as `Morning Run sourcing_finder fix: skip source Walmart; use fallback SearXNG` skips that source and ranks the named fallback first; the report records the applied fix. Lessons older than 30 days are ignored. Each step retries once. A final failure is recorded in the durable Morning Run report, saved with Buddy's lesson helper, and forwarded to Buddy Lounge when configured; later steps still run. Price changes and cross-posts remain explicit approval actions. Repeat-buyer drafts require two completed distinct orders and an exact category, brand, or size match on stock listed in the last seven days; they are capped at one queued draft per pseudonymous buyer per Monday-to-Sunday UTC week. Raw-order opt-outs, explicit STOP/unsubscribe inbox messages, and owner-marked opt-outs suppress drafts. Buyer identities are HMAC-pseudonymized with `REPEAT_BUYER_HASH_SECRET` plus the tenant ID. Buddy Live shows one combined report with approval/review links and direct confirmation buttons for supported actions.
 
@@ -68,3 +70,23 @@ Approving a plan only marks it reviewed (`acknowledged`); a decline suppresses r
 The daily step asks eBay’s Negotiation API which listings have interested buyers (watched, viewed or cart-abandoned — eBay’s own interest definition). Eligible listings map to stock through `marketplace_listings`, drop any whose cost cannot clear the margin floor even at eBay’s 5% minimum, and group 2+ survivors by category: one bundle per group, up to six per run. The discount is the largest whole percent in eBay’s 5–25% band that keeps every listing’s discounted price at or above the saved margin floor; without a configured margin nothing is drafted. A listing already approved, sent, failed or declined on an earlier day is never re-proposed, so a buyer cannot be offered twice.
 
 Approval performs the real `send_offer_to_interested_buyers` call per listing — eBay sends it to every buyer interested in that listing (buyer names are masked by eBay) with the prepared plain-text message (titles only; no contact details or links, per eBay policy). An eBay failure stores the offer as `failed` with the prepared message and the Seller Hub **Send offers – eligible** page for a manual send. eBay does not expose which buyer watched which item, so per-buyer bundles are not possible; the bundle covers every interested buyer of each included listing. Reconnect eBay once so the token carries `sell.negotiation`. Shelfline: `GET /api/empire/overview` returns `bundles`, and `POST /api/empire/bundles/approve` or `/decline` with the distinct `X-Edit-Key` and `{"id":"…"}` decides a stored offer; approving sends.
+
+## Buyer messages
+
+The reply step now pulls unanswered buyer messages from eBay and every other connected message channel (Facebook Page, Instagram, TikTok Shop, Bonanza, email — the existing unified inbox). A conversation still awaiting a reply with no draft yet gets one, drafted politely from real facts only: the item title and listing id, the matched order from 120 days of order history (paid and waiting to ship, ship-by date, tracking, item count) and the saved stock facts (listed price, condition, quantity, buyer-paid shipping). A conversation that already has a draft or an approved send is skipped, not re-drafted.
+
+Drafts land in Buddy Live → **Buyer messages** and in the Shelfline `messages` object, one tap to Send or Edit. **Nothing is ever sent without the owner's tap.** Send approves and posts exactly the shown words through the existing outbound path — the approved words are re-checked server-side, and a caller-supplied body that differs from them is rejected. Edit saves new words as a still-unapproved draft, so edited text must be approved again before it can go. Discard never sends. Stores with no buyer-message API show copy-ready drafts with Send disabled instead of pretending.
+
+Privacy: the Shelfline `messages` projection drops buyer names — buyers stay visible only to the owner in Buddy Live. `POST /api/empire/messages/send` or `/discard` with `{"id":"…"}` and the distinct `X-Edit-Key` decides a stored draft; the read key cannot decide (a shared read+edit key is refused with 503).
+
+## Returns, cases and negative feedback
+
+Apply `supabase/migrations/202612120010_offers_postorder.sql` after 009 (`postorder_issues`). The daily watch reads three eBay sources the same day: the Post-Order return search (all open returns), the Post-Order case search (open cases) and the Trading API's feedback for the seller (Negative only, 8-day lookback, three 200-entry pages). Each new issue is flagged the day it appears with what to do in plain words and the deadline eBay reported — "eBay's response window ends …", or an honest note when eBay returned no due date. Returns point at Seller Hub → Returns, cases at Seller Hub → Cases (reply before the deadline or eBay can decide for you), negative feedback at Seller Hub with the 30-day buyer-revision note.
+
+Issues are stored once (`first_seen`) and never re-flagged on later days. Buyer names are stripped before anything is stored or shown on a screen. A source that fails to read is named in that day's summary ("Unavailable: cases: HTTP 403") and never hides the others. **The watch only flags — it never answers a case, refunds, or contacts a buyer.** Seller Hub is the action path. Buddy Live → **Issues**; Shelfline `GET /api/empire/overview` returns `issues`.
+
+## Best Offer auto-responder
+
+Apply `supabase/migrations/202612120010_offers_postorder.sql` after 009 (`offer_rules`, `offer_actions`). In Buddy Live → **Best Offers** the owner adds one rule per store SKU: the accept price, and whether the rule is on. **Rules are born OFF** — nothing is answered until the owner turns a rule on. Once on, the daily step reads that SKU's pending Best Offers and acts inside the rule: at or above the accept price → accept; below the saved margin floor (Pricing & relists, a percentage of the selling price — no default, so nothing is answered until one is set) → decline with the reason; in between → one counter at the midpoint of the buyer's offer and the accept price, never below the floor (a counter within a cent or two of the accept price is accepted instead). A rule whose accept price sits at or below the floor is skipped and named so the owner can fix it, and SKUs without a live eBay listing are counted honestly. If eBay's pending offers cannot be read, nothing is answered and the failure is reported.
+
+Every accept, counter and decline is logged in `offer_actions` with the buyer's price, the counter price and a plain-words reason ("accepted — offer meets your accept price"; "countered at $22.50 — above the $20.34 margin floor"; "declined — below your margin floor"). An eBay rejection is logged as `failed` with the Seller Hub Best Offers page for a manual answer. An offer already answered on an earlier day (same offer and price) is never touched again. Turning a rule on is the owner's authorization for these actions; rules can be turned off at any time from the same screen. The responder uses the same eBay token and Trading call as the existing Best Offers page.
