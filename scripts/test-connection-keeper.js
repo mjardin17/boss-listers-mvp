@@ -41,7 +41,10 @@ test("eBay consent and token refresh retain sell.fulfillment for order reads", (
   const connectors = fs.readFileSync(path.join(__dirname, "../lib/channels/apiConnectors.js"), "utf8");
   const sync = fs.readFileSync(path.join(__dirname, "../pages/api/channels/ebay/sync.js"), "utf8");
   assert.match(oauth, /sell\.fulfillment/);
-  assert.match(connectors, /scope: "[^\"]*sell\.fulfillment/);
+  // The full refresh sends no scope, so eBay keeps every approved scope
+  // (sell.fulfillment included) instead of failing with invalid_scope.
+  assert.match(connectors, /analyticsOnly \? \{ scope: "[^"]*sell\.analytics\.readonly" \} : \{\}\)/);
+  assert.doesNotMatch(connectors, /sell\.negotiation https:\/\/api\.ebay\.com\/oauth\/api_scope\/commerce\.message" \}/);
   assert.match(sync, /scope: "[^\"]*sell\.fulfillment/);
 });
 
