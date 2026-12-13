@@ -521,6 +521,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       };
     },
     connection_keeper: async () => {
+      // Auto-reconnect first: refresh tokens before they expire overnight and
+      // report what was fixed; consent-needed platforms land in the snapshot
+      // as broken and surface below as one reconnect card each.
+      let auto: any = null;
+      try {
+        const { refresh, morningLine } = require("../../../lib/buddy/autoReconnect");
+        auto = morningLine(await refresh(db, tenantId, { request: fetch }));
+      } catch {
+        auto = "";
+      }
       const snapshot = await fetch(`${process.env.SUPABASE_URL}/functions/v1/connection-keeper`, {
         method: "POST",
         headers: {
@@ -534,7 +544,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const health = await getConnectionHealth(tenantId, process.env, undefined as any);
       const needsYou = health?.whatNeedsMe || [];
       return {
-        detail: `${needsYou.length ? `${needsYou.length} connection issue${needsYou.length === 1 ? "" : "s"} need attention.` : "Connection Keeper refreshed account health."}`,
+        detail: `${auto ? `${auto} ` : ""}${
+          needsYou.length
+            ? `${needsYou.length} connection issue${needsYou.length === 1 ? "" : "s"} need attention.`
+            : "Connection Keeper refreshed account health."
+        }`.trim(),
         ...(needsYou.length
           ? {
               approvals: needsYou.map((item: any) => ({

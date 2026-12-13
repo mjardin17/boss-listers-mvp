@@ -8,6 +8,7 @@ const {
   mergeFeedOrders,
   localDateKey,
   morningRunSummary,
+  shelflineConfig,
 } = require("../../../lib/readOnlyFeed");
 const { listStock } = require("../../../lib/supabaseInventory");
 const { STAGES, stockStage, summarize } = require("../../../lib/stockList");
@@ -174,22 +175,22 @@ export default async function handler(req, res) {
     : products;
   const sales = mergeFeedOrders(orders, storefronts, events);
   res.setHeader("Cache-Control", "no-store");
-  return res
-    .status(200)
-    .json({
-      ok: true,
-      readAt: new Date().toISOString(),
-      storefronts,
-      stock,
-      orders: sales,
-      sales,
-      morningRun,
-      connections,
-      ads,
-      repricing,
-      shipping,
-      bundles,
-      messages,
-      issues,
-    });
+  return res.status(200).json({
+    ok: true,
+    readAt: new Date().toISOString(),
+    storefronts,
+    stock,
+    orders: sales,
+    sales,
+    morningRun,
+    connections,
+    ads,
+    repricing,
+    shipping,
+    bundles,
+    messages,
+    issues,
+    // Everything a Shelfline copy needs with just the feed key; no secrets.
+    shelfline: shelflineConfig(process.env),
+  });
 }
