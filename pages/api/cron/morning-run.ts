@@ -22,6 +22,8 @@ import {
 
 const { createClient } = require("@supabase/supabase-js");
 const { runMorningRun } = require("../../../lib/morningRun");
+const { noWriteDb } = require("../../../lib/buddy/healthPass");
+const { ebayTokenOrSkip } = require("../../../lib/buddy/ebayAccess");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const {
@@ -39,59 +41,27 @@ function constantTimeEqual(a: string, b: string) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  // Vercel cron sends GET; the existing command-line scheduler sends POST.
-  if (req.method !== "POST" && req.method !== "GET") {
-    res.setHeader("Allow", "GET, POST");
-    return res.status(405).json({ ok: false, error: "Method not allowed" });
-  }
-  const secret = process.env.CRON_SECRET || process.env.MORNING_RUN_SECRET;
-  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-  if (!secret || !constantTimeEqual(supplied, secret))
-    return res.status(401).json({ ok: false, error: "Unauthorized" });
-  const timezone = process.env.MORNING_RUN_TIMEZONE || "America/New_York";
-  const localParts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date());
-  const local = Object.fromEntries(localParts.map((part) => [part.type, part.value]));
-  if (local.hour !== "06")
-    return res
-      .status(200)
-      .json({ ok: true, skipped: true, reason: "Outside the configured local 6 a.m. run window." });
-  const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
-  if (!tenantId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
-    return res
-      .status(503)
-      .json({ ok: false, error: "Morning Run storage or owner tenant is not configured." });
+/** Everything one Morning Run needs, shared by the scheduled route and the health pass. */
+type RunContext = {
+  db: any;
+  tenantId: string;
+  runDate: string;
+  timezone: string;
+  dryRun?: boolean;
+  deps?: any;
+  recordLesson?: any;
+};
 
-  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const runDate = `${local.year}-${local.month}-${local.day}`;
-  const { data: claim, error: claimError } = await db
-    .from("morning_run_reports")
-    .insert({ tenant_id: tenantId, run_date: runDate, status: "running", report: {} })
-    .select("id")
-    .single();
-  if (claimError) {
-    if (claimError.code === "23505") {
-      const { data } = await db
-        .from("morning_run_reports")
-        .select("report,status,run_date")
-        .eq("tenant_id", tenantId)
-        .eq("run_date", runDate)
-        .maybeSingle();
-      return res
-        .status(200)
-        .json({ ok: true, duplicate: true, report: data?.report || null, status: data?.status || "running" });
-    }
-    return res.status(503).json({ ok: false, error: "Could not claim the daily Morning Run." });
-  }
-
-  const deps = depsForTenant(tenantId);
+/** The scheduled steps, once each. `dryRun` skips the write-y and send-y parts. */
+export function buildMorningSteps({
+  db,
+  tenantId,
+  runDate,
+  timezone,
+  dryRun = false,
+  deps,
+  recordLesson,
+}: RunContext) {
   const inboxOptOutHashes = new Set<string>();
   let inboxForRepeat: any = null;
   const recordInboxOptOuts = (inbox: any) => {
@@ -111,11 +81,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (hash) inboxOptOutHashes.add(hash);
     }
   };
-  const recordLesson = async (lesson: any) => {
-    const saved = saveLesson(lesson);
-    if (saved.added) await forwardLesson(saved.added);
-    return saved;
-  };
   const { review, proposeGaps } = require("../../../lib/buddy/listingReview");
   let scanned: Awaited<ReturnType<typeof review>>;
   async function listingScan() {
@@ -129,8 +94,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   async function history() {
     return (sales ??= await recentOrders(db, tenantId));
   }
+  // One eBay token for the watching steps; a missing or refused connection is
+  // a plain skip, never a crash.
+  const token = () =>
+    ebayTokenOrSkip(async () => {
+      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
+      return api._getAccessToken(tenantId);
+    });
   const steps: Record<string, (ctx: any) => Promise<any>> = {
     inventory_sync: async () => {
+      if (dryRun)
+        return {
+          status: "skipped",
+          detail:
+            "Dry run: stock counts left untouched (the real run does the confirmed safe-auto inventory sync).",
+        };
       // The existing unattended script is the sole write path; it requires its explicit safety flag.
       try {
         await execFileAsync(
@@ -303,7 +281,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           .filter(Boolean)
           .join("\n");
         if (order || stockItem) withFacts += 1;
-        const composed = await composeDraft({ message, order, voice, extraFacts: facts });
+        let composed;
+        try {
+          composed = await composeDraft({ message, order, voice, extraFacts: facts });
+        } catch (error: any) {
+          return {
+            status: created ? "done" : "skipped",
+            detail: `${created} reply draft${created === 1 ? "" : "s"} prepared before drafting stopped. Needs an AI provider key (${String(error?.message || error).slice(0, 120)}) — reply drafting pauses until one is configured. Nothing was sent.`,
+            ...(created
+              ? {
+                  approvals: [
+                    {
+                      type: "buyer_replies",
+                      title: "Review buyer replies",
+                      summary: `${created} new draft${created === 1 ? "" : "s"}; reply drafting then needs an AI provider key`,
+                      href: "/buddy-live#messages",
+                    },
+                  ],
+                }
+              : {}),
+          };
+        }
         const recipient = recipientForConversation(conversation);
         const now = new Date().toISOString();
         await saveDraft({
@@ -347,33 +345,46 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     },
     postorder_watch: async () => {
       const { review } = require("../../../lib/buddy/postOrderWatch");
-      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
-      const token = await api._getAccessToken(tenantId);
-      return review(db, tenantId, runDate, { token, request: fetch });
+      const t = await token();
+      if (t.skip)
+        return {
+          status: "skipped",
+          detail: `Returns, cases and feedback are not watched this run. ${t.skip}`,
+        };
+      return review(db, tenantId, runDate, { token: t.token, request: fetch });
     },
     shipping_saver: async () => {
       const { review } = require("../../../lib/buddy/shippingSaver");
-      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
-      const token = await api._getAccessToken(tenantId);
-      return review(db, tenantId, runDate, await history(), { token, request: fetch, shippoRequest: fetch });
+      const t = await token();
+      // Shippo rates do not need eBay; only the label-book comparison does.
+      return review(db, tenantId, runDate, await history(), {
+        token: t.skip ? undefined : t.token,
+        request: fetch,
+        shippoRequest: fetch,
+      });
     },
     bundle_offers: async () => {
       const { review } = require("../../../lib/buddy/bundleOffers");
-      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
-      const token = await api._getAccessToken(tenantId);
-      return review(db, tenantId, runDate, (await listingScan()).rows, { token, request: fetch });
+      const t = await token();
+      if (t.skip) return { status: "skipped", detail: `Bundle offers are not drafted this run. ${t.skip}` };
+      return review(db, tenantId, runDate, (await listingScan()).rows, { token: t.token, request: fetch });
     },
     offer_responder: async () => {
       const { runCheck } = require("../../../lib/buddy/offerResponder");
-      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
-      const token = await api._getAccessToken(tenantId);
-      return runCheck(db, tenantId, { token, request: fetch });
+      const t = await token();
+      if (t.skip) return { status: "skipped", detail: `Best Offers are not checked this run. ${t.skip}` };
+      return runCheck(db, tenantId, { token: t.token, request: fetch, dryRun });
     },
     repeat_buyers: async () => {
       const baseBuyerHashSecret =
         process.env.REPEAT_BUYER_HASH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
       const buyerHashSecret = baseBuyerHashSecret ? `${baseBuyerHashSecret}:${tenantId}` : "";
-      if (!buyerHashSecret) throw new Error("Repeat-buyer identity hashing is not configured.");
+      if (!buyerHashSecret)
+        return {
+          status: "skipped",
+          detail:
+            "Needs REPEAT_BUYER_HASH_SECRET set — repeat-buyer drafts pause until then. Nothing was drafted.",
+        };
       if (!inboxForRepeat) inboxForRepeat = await loadInboxContext();
       recordInboxOptOuts(inboxForRepeat);
       const { data: orders, error: ordersError } = await db
@@ -565,7 +576,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const { service } = require("../../../lib/ads/service");
       const { generateText } = require("../../../lib/assistant/providerRouter");
       const orders = await deps.listOrders(new Date(Date.now() - 400 * 86400000).toISOString());
-      return service(tenantId, db).morning(orders, generateText, recordLesson);
+      return service(tenantId, db).morning(orders, generateText, recordLesson, { dryRun });
     },
     weekly_profit: async () => weeklyStep(db, tenantId, runDate, timezone, history),
     morning_message: async () => {
@@ -576,13 +587,110 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       };
     },
   };
+  return { steps };
+}
+
+/** One full run over the scheduled steps. Dry-run: no writes, no sends, no spend. */
+export async function executeMorningRun({
+  db,
+  tenantId,
+  runDate,
+  timezone,
+  dryRun = false,
+  deps = null,
+}: RunContext) {
+  const recordLesson = dryRun
+    ? async () => ({ added: null })
+    : async (lesson: any) => {
+        const saved = saveLesson(lesson);
+        if (saved.added) await forwardLesson(saved.added);
+        return saved;
+      };
+  const { steps } = buildMorningSteps({
+    db: dryRun ? noWriteDb(db) : db,
+    tenantId,
+    runDate,
+    timezone,
+    dryRun,
+    deps: deps || depsForTenant(tenantId),
+    recordLesson,
+  });
+  return runMorningRun({
+    steps,
+    loadLessons: async () => loadLessons(),
+    saveLesson: recordLesson,
+  });
+}
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Vercel cron sends GET; the existing command-line scheduler sends POST.
+  if (req.method !== "POST" && req.method !== "GET") {
+    res.setHeader("Allow", "GET, POST");
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+  const secret = process.env.CRON_SECRET || process.env.MORNING_RUN_SECRET;
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (!secret || !constantTimeEqual(supplied, secret))
+    return res.status(401).json({ ok: false, error: "Unauthorized" });
+  const timezone = process.env.MORNING_RUN_TIMEZONE || "America/New_York";
+  const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
+  if (!tenantId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
+    return res
+      .status(503)
+      .json({ ok: false, error: "Morning Run storage or owner tenant is not configured." });
+  const localParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const local = Object.fromEntries(localParts.map((part) => [part.type, part.value]));
+  const runDate = `${local.year}-${local.month}-${local.day}`;
+
+  // Dry-run: the same steps, zero writes, zero sends, zero spend, zero label
+  // buys. Bypasses the 6 a.m. gate so it can be checked any time, and claims
+  // nothing — it changes no stored report.
+  if (req.query?.dryRun === "1" || process.env.MORNING_RUN_DRY_RUN === "1") {
+    const report = await executeMorningRun({
+      db: createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY),
+      tenantId,
+      runDate,
+      timezone,
+      dryRun: true,
+    });
+    return res.status(200).json({ ok: true, dryRun: true, report });
+  }
+
+  if (local.hour !== "06")
+    return res
+      .status(200)
+      .json({ ok: true, skipped: true, reason: "Outside the configured local 6 a.m. run window." });
+
+  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const { data: claim, error: claimError } = await db
+    .from("morning_run_reports")
+    .insert({ tenant_id: tenantId, run_date: runDate, status: "running", report: {} })
+    .select("id")
+    .single();
+  if (claimError) {
+    if (claimError.code === "23505") {
+      const { data } = await db
+        .from("morning_run_reports")
+        .select("report,status,run_date")
+        .eq("tenant_id", tenantId)
+        .eq("run_date", runDate)
+        .maybeSingle();
+      return res
+        .status(200)
+        .json({ ok: true, duplicate: true, report: data?.report || null, status: data?.status || "running" });
+    }
+    return res.status(503).json({ ok: false, error: "Could not claim the daily Morning Run." });
+  }
 
   try {
-    const report = await runMorningRun({
-      steps,
-      loadLessons: async () => loadLessons(),
-      saveLesson: recordLesson,
-    });
+    const report = await executeMorningRun({ db, tenantId, runDate, timezone });
     const { error } = await db
       .from("morning_run_reports")
       .update({

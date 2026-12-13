@@ -10,6 +10,7 @@ const {
   morningRunSummary,
   shelflineConfig,
 } = require("../../../lib/readOnlyFeed");
+const { collectNeedsJosh } = require("../../../lib/buddy/needsJosh");
 const { listStock } = require("../../../lib/supabaseInventory");
 const { STAGES, stockStage, summarize } = require("../../../lib/stockList");
 const { digitalSkus: DIGITAL_SKUS = [] } = require("../../../config/inventory-sync.json");
@@ -101,6 +102,7 @@ export default async function handler(req, res) {
     bundles,
     messages,
     issues,
+    needsJosh,
   ] = await Promise.all([
     settle(readAllStorefronts(), "Storefronts"),
     settle(listStock(tenantId), "Stock"),
@@ -148,6 +150,13 @@ export default async function handler(req, res) {
       }),
       "Post-order issues",
     ),
+    settle(
+      Promise.resolve().then(async () => {
+        const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+        return collectNeedsJosh({ db });
+      }),
+      "Needs-you list",
+    ),
   ]);
   // eBay offers carry only a SKU: add the title and photo from the stock list so a screen can show them.
   if (Array.isArray(products) && storefronts && storefronts.ebay && Array.isArray(storefronts.ebay.active)) {
@@ -190,6 +199,8 @@ export default async function handler(req, res) {
     bundles,
     messages,
     issues,
+    // The one "what still needs Josh" list: keys, reconnects, settings.
+    needsJosh,
     // Everything a Shelfline copy needs with just the feed key; no secrets.
     shelfline: shelflineConfig(process.env),
   });

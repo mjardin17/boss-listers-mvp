@@ -450,3 +450,79 @@ test("past profit surprises change channel preference with identical Thompson dr
   assert.ok(ranked[1].learned.channel < 1);
   assert.ok(ranked.every((row) => row.budget <= 4));
 });
+
+test("ads morning dry run posts nothing, saves nothing, and says so", async () => {
+  const { service } = require("../lib/ads/service");
+  process.env.PLATFORM_OWNER_TENANT_ID = "owner-1";
+  process.env.PLATFORM_OWNER_TENANT_ID = "owner-1";
+  const savedLessons = [];
+  const inserts = [];
+  const chain = {
+    select() {
+      return chain;
+    },
+    eq() {
+      return chain;
+    },
+    order() {
+      return chain;
+    },
+    limit() {
+      return chain;
+    },
+    contains() {
+      return chain;
+    },
+    range() {
+      return { data: [], error: null };
+    },
+    single() {
+      return { data: null, error: null };
+    },
+    then(resolve) {
+      resolve({ data: [], error: null });
+    },
+  };
+  const db = {
+    from(table) {
+      return new Proxy(
+        {},
+        {
+          get(_t, prop) {
+            if (prop === "insert")
+              return (row) => {
+                inserts.push({ table, row });
+                return { data: row, error: null };
+              };
+            if (prop === "upsert" || prop === "update") return () => ({ data: [], error: null });
+            if (prop === "then") return undefined;
+            return () => chain;
+          },
+        },
+      );
+    },
+  };
+  const generate = async () => "fixture hook";
+  const dry = await service("owner-1", db).morning(
+    [],
+    generate,
+    async (lesson) => {
+      savedLessons.push(lesson);
+      return { added: null };
+    },
+    { dryRun: true },
+  );
+  assert.match(dry.detail, /Dry run: no daily posts and no catalog pushes/);
+  assert.deepEqual(savedLessons, []);
+  assert.deepEqual(inserts, []);
+  const wet = await service("owner-1", db).morning(
+    [],
+    generate,
+    async (lesson) => {
+      savedLessons.push(lesson);
+      return { added: null };
+    },
+    { dryRun: false },
+  );
+  assert.doesNotMatch(wet.detail, /Dry run: no daily posts/);
+});

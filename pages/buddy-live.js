@@ -1,6 +1,7 @@
 import BuddyPricing, { WeeklyProfit } from "../components/BuddyPricing";
 import BuddyReconnect from "../components/BuddyReconnect";
 import BuddyAds from "../components/BuddyAds";
+import BuddyNeedsJosh from "../components/BuddyNeedsJosh";
 import BuddyMessages from "../components/BuddyMessages";
 import BuddyIssues from "../components/BuddyIssues";
 import BuddyOffers from "../components/BuddyOffers";
@@ -339,6 +340,7 @@ export default function BuddyLive() {
           </article>
         ))}
       </section>
+      <BuddyNeedsJosh />
       <BuddyPricing />
       <BuddyAds />
       <BuddyMessages />

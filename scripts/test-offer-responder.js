@@ -234,6 +234,67 @@ test("runCheck accepts, counters, declines and logs every action with its reason
   assert.match(replay.detail, /0 actions taken/);
 });
 
+test("dry run decides every offer but never touches eBay or the log", async () => {
+  const sent = [];
+  const db = fakeDb({ rules: [{ sku: "car-blue", accept_price: 23, enabled: true }] });
+  const out = await runCheck(db, "owner", {
+    token: "tok",
+    dryRun: true,
+    request: async (url, init) => {
+      if (String(init?.headers?.["X-EBAY-API-CALL-NAME"]) === "RespondToBestOffer") {
+        sent.push(String(init.body));
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            `<?xml version="1.0"?><RespondToBestOfferResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack></RespondToBestOfferResponse>`,
+        };
+      }
+      return { ok: true, status: 200, text: async () => offersXmlFixture() };
+    },
+  });
+  assert.deepEqual(sent, []);
+  assert.deepEqual(db.inserted, []);
+  assert.equal(out.performed, 0);
+  assert.match(
+    out.detail,
+    /Dry run — would have accepted 1, countered 1, declined 1; nothing was sent and nothing was logged/,
+  );
+  // The live run over the same state still answers the same three offers.
+  const live = await runCheck(
+    fakeDb({ rules: [{ sku: "car-blue", accept_price: 23, enabled: true }] }),
+    "owner",
+    {
+      token: "tok",
+      request: async (url, init) => {
+        if (String(init?.headers?.["X-EBAY-API-CALL-NAME"]) === "RespondToBestOffer") {
+          sent.push(String(init.body));
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              `<?xml version="1.0"?><RespondToBestOfferResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack></RespondToBestOfferResponse>`,
+          };
+        }
+        return { ok: true, status: 200, text: async () => offersXmlFixture() };
+      },
+    },
+  );
+  assert.equal(live.performed, 3);
+  assert.equal(sent.length, 3);
+});
+
+function offersXmlFixture() {
+  return `<?xml version="1.0" encoding="utf-8"?><GetBestOffersResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack><PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages></PaginationResult><BestOfferArray>${[
+    19, 22, 23,
+  ]
+    .map(
+      (price) =>
+        `<BestOffer><BestOfferID>5${price}</BestOfferID><ItemID>111111111111</ItemID><Price currencyID="USD">${price}.00</Price><Quantity>1</Quantity><Status>Pending</Status><Buyer><UserID>buyer1</UserID></Buyer><Item><Title>Blue Racer</Title></Item></BestOffer>`,
+    )
+    .join("")}</BestOfferArray></GetBestOffersResponse>`;
+}
+
 test("a failed eBay response is logged as failed, not hidden", async () => {
   const db = fakeDb({ rules: [{ sku: "car-blue", accept_price: 23, enabled: true }] });
   const out = await runCheck(db, "owner", {
