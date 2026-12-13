@@ -9,7 +9,11 @@ export const config = { maxDuration: 180 };
 // browser profile and Ollama daemon live together. It never runs on a request
 // that is already waiting for a user at a safety gate.
 startScheduler({
-  runSkill: (skill) => startBrowserTask(skill.task, { forcedStartUrl: skill.startUrl }),
+  runSkill: (skill) => {
+    const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
+    if (!tenantId) throw new Error("Scheduled Buddy skills need the owner tenant configured.");
+    return startBrowserTask(skill.task, { forcedStartUrl: skill.startUrl, tenantId, skillId: skill.id, source: "scheduled-skill" });
+  },
   isBusy: () => ["opening", "running", "paused", "callback"].includes(browser.snapshot().stage) || ["opening", "running", "paused", "callback"].includes(activeBrowserTask()?.stage),
 });
 
@@ -32,13 +36,13 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, ...result, skills: listSkills() });
     }
     if (action === "run-task") {
-      const result = await startBrowserTask(req.body.task);
+      const result = await startBrowserTask(req.body.task, { tenantId: session.tenantId });
       return res.status(200).json({ ok: true, ...result, skills: listSkills() });
     }
     if (action === "run-skill") {
       const skill = listSkills().find((item) => item.id === req.body.skillId);
       if (!skill) throw new Error("Saved skill not found.");
-      const result = await startBrowserTask(skill.task, { forcedStartUrl: skill.startUrl });
+      const result = await startBrowserTask(skill.task, { forcedStartUrl: skill.startUrl, tenantId: session.tenantId, skillId: skill.id, source: "saved-skill" });
       return res.status(200).json({ ok: true, ...result, skills: listSkills() });
     }
     if (action === "save-skill") {

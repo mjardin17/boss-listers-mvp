@@ -18,6 +18,7 @@ import { fetchSoldComps } from "../../../lib/compsIntelligence";
 import { validMargin } from "../../../lib/buddy/repricing";
 
 const { requireSession } = require("../../../lib/requireSession");
+const { recordOutcome, recordFailureRule } = require("../../../lib/buddy/memory");
 const {
   getStockItem,
   updateStockItem,
@@ -696,15 +697,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (action.type === "set_price") {
-      if (action.from != null && Number(action.from) !== Number(item.price))
+      if (action.from != null && Number(action.from) !== Number(item.price)) {
+        await recordOutcome({ tenantId: session.tenantId, task: `Price change for SKU ${sku}`, result: "The saved price had changed, so the stale proposal was refused.", status: "failed", source: "price-change", metadata: { sku } }).catch(() => {});
+        await recordFailureRule({ tenantId: session.tenantId, task: `price change for SKU ${sku}`, result: "The saved price had changed; refresh the proposal before confirming." }).catch(() => {});
         return res.status(409).json({ ok: false, error: "The saved price changed. Review it again." });
+      }
       const edit = editableFields(item, { price: action.to });
-      if (!edit.ok) return res.status(400).json({ ok: false, error: edit.error });
+      if (!edit.ok) {
+        await recordOutcome({ tenantId: session.tenantId, task: `Price change for SKU ${sku}`, result: edit.error, status: "failed", source: "price-change", metadata: { sku } }).catch(() => {});
+        await recordFailureRule({ tenantId: session.tenantId, task: `price change for SKU ${sku}`, result: edit.error }).catch(() => {});
+        return res.status(400).json({ ok: false, error: edit.error });
+      }
       const updated = await updateStockItem(session.tenantId, sku, edit.changes, item.updated_at);
-      if (!updated)
+      if (!updated) {
+        await recordOutcome({ tenantId: session.tenantId, task: `Price change for SKU ${sku}`, result: "The item changed before the confirmed update could be saved.", status: "failed", source: "price-change", metadata: { sku } }).catch(() => {});
+        await recordFailureRule({ tenantId: session.tenantId, task: `price change for SKU ${sku}`, result: "The inventory item changed while confirming; reread current price and propose again." }).catch(() => {});
         return res
           .status(409)
           .json({ ok: false, error: "That item changed while you were deciding. Ask me again." });
+      }
+      await recordOutcome({ tenantId: session.tenantId, task: `Price changed for SKU ${sku}`, result: `Saved inventory price ${Number(item.price).toFixed(2)} to ${Number(updated.price).toFixed(2)} after Josh confirmed.`, source: "price-change", metadata: { sku, from: item.price, to: updated.price } }).catch(() => {});
       return res
         .status(200)
         .json({
