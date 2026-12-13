@@ -8,13 +8,14 @@
 //   1. Local        — Ollama on the owner's own machine
 //   2. Gemini       — free tier
 //   3. Groq         — free tier, very fast
-//   4. Mistral      — free tier
-//   5. GitHub       — free GitHub Models
-//   6. NVIDIA       — free starter credits
-//   7. HuggingFace  — free router
-//   8. DeepSeek     — paid but very cheap, first paid backup
-//   9. OpenAI       — paid, only as a backup
-//  10. Anthropic    — paid, only as a backup
+//   4. OpenRouter   — free-model router only (validated :free model IDs)
+//   5. Mistral      — free tier
+//   6. GitHub       — free GitHub Models
+//   7. NVIDIA       — free starter credits
+//   8. HuggingFace  — free router
+//   9. DeepSeek     — paid but very cheap, first paid backup
+//  10. OpenAI       — paid, only as a backup
+//  11. Anthropic    — paid, only as a backup
 //
 // Every key is read from the server environment at call time. A key is never
 // written into a file, returned to the browser, or printed in a log line.
@@ -25,6 +26,7 @@ import { AiReplySchema, type AiReply } from "./types";
 export type AiProviderId =
   | "gemini"
   | "groq"
+  | "openrouter"
   | "mistral"
   | "github"
   | "nvidia"
@@ -38,6 +40,7 @@ export const PROVIDER_ORDER: AiProviderId[] = [
   "local",
   "gemini",
   "groq",
+  "openrouter",
   "mistral",
   "github",
   "nvidia",
@@ -50,6 +53,7 @@ export const PROVIDER_ORDER: AiProviderId[] = [
 export const PROVIDER_LABELS: Record<AiProviderId, string> = {
   gemini: "Gemini",
   groq: "Groq",
+  openrouter: "OpenRouter free models",
   mistral: "Mistral",
   github: "GitHub Models",
   nvidia: "NVIDIA",
@@ -61,14 +65,21 @@ export const PROVIDER_LABELS: Record<AiProviderId, string> = {
 };
 
 /** Free OpenAI-compatible providers: one table, one caller. */
-type FreeProviderId = "groq" | "mistral" | "github" | "nvidia" | "huggingface";
+type FreeProviderId = "groq" | "openrouter" | "mistral" | "github" | "nvidia" | "huggingface";
 const FREE_PROVIDERS: Record<FreeProviderId, { url: string; keyVar: string; modelVar: string; model: string; jsonMode: boolean }> = {
   groq: { url: "https://api.groq.com/openai/v1/chat/completions", keyVar: "GROQ_API_KEY", modelVar: "ASSISTANT_GROQ_MODEL", model: "openai/gpt-oss-120b", jsonMode: true },
+  openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", keyVar: "OPENROUTER_API_KEY", modelVar: "ASSISTANT_OPENROUTER_MODEL", model: "openrouter/free", jsonMode: true },
   mistral: { url: "https://api.mistral.ai/v1/chat/completions", keyVar: "MISTRAL_API_KEY", modelVar: "ASSISTANT_MISTRAL_MODEL", model: "mistral-small-latest", jsonMode: true },
   github: { url: "https://models.github.ai/inference/chat/completions", keyVar: "GITHUB_MODELS_TOKEN", modelVar: "ASSISTANT_GITHUB_MODEL", model: "openai/gpt-4.1-mini", jsonMode: true },
   nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", keyVar: "NVIDIA_API_KEY", modelVar: "ASSISTANT_NVIDIA_MODEL", model: "nvidia/nemotron-3.5-lightning-30b-a3b", jsonMode: false },
   huggingface: { url: "https://router.huggingface.co/v1/chat/completions", keyVar: "HF_TOKEN", modelVar: "ASSISTANT_HF_MODEL", model: "meta-llama/Llama-3.1-8B-Instruct", jsonMode: false },
 };
+
+const FREE_GEMINI_MODELS = new Set(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"]);
+
+function isFreeOpenRouterModel(model: string) {
+  return model === "openrouter/free" || /:free$/i.test(model);
+}
 
 function isFreeProvider(provider: AiProviderId): provider is FreeProviderId {
   return provider in FREE_PROVIDERS;
@@ -114,6 +125,8 @@ export type ProviderOptions = {
   hold?: (provider: AiProviderId) => string | null | undefined;
   /** Paid providers are fail-closed and require an explicit owner/Lounge allow decision. */
   allowPaid?: boolean;
+  /** Restrict this request to the router's vetted free-tier model choices. */
+  freeOnly?: boolean;
   /** Optional output validation; a rejection makes the router fall through to the next provider. */
   validateText?: (text: string) => unknown;
   /** Per-provider request timeout. Defaults to 12 seconds. */
@@ -207,7 +220,10 @@ async function callGemini(request: AiRequest, options: ProviderOptions): Promise
   const env = envOf(options);
   const apiKey = trimmed(env.GEMINI_API_KEY);
   if (!apiKey) throw new Error("GEMINI_API_KEY is not set.");
-  const model = trimmed(env.ASSISTANT_GEMINI_MODEL) || trimmed(env.GEMINI_SEARCH_MODEL) || "gemini-2.5-flash";
+  const configuredModel = trimmed(env.ASSISTANT_GEMINI_MODEL) || trimmed(env.GEMINI_SEARCH_MODEL);
+  const model = options.freeOnly
+    ? (configuredModel && FREE_GEMINI_MODELS.has(configuredModel) ? configuredModel : "gemini-2.5-flash")
+    : configuredModel || "gemini-2.5-flash";
   const fetchImpl = fetchFor(options);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const res = await fetchImpl(url, {
@@ -431,7 +447,11 @@ function isPaidProvider(provider: AiProviderId): boolean {
 }
 
 function providerHoldReason(provider: AiProviderId, options: ProviderOptions): string | null {
-  if (isPaidProvider(provider) && options.allowPaid !== true) return "paid provider not explicitly allowed";
+  if (isPaidProvider(provider) && (options.freeOnly === true || options.allowPaid !== true)) return "paid provider not explicitly allowed";
+  if (provider === "openrouter") {
+    const model = trimmed(envOf(options).ASSISTANT_OPENROUTER_MODEL) || FREE_PROVIDERS.openrouter.model;
+    if (!isFreeOpenRouterModel(model)) return "OpenRouter model is not on the free-only allowlist";
+  }
   return options.hold?.(provider) || null;
 }
 
@@ -515,7 +535,7 @@ export function providerStatus(options: ProviderOptions = {}) {
       provider === "gemini"
         ? Boolean(trimmed(env.GEMINI_API_KEY))
         : isFreeProvider(provider)
-          ? Boolean(trimmed(env[FREE_PROVIDERS[provider].keyVar]))
+          ? Boolean(trimmed(env[FREE_PROVIDERS[provider].keyVar])) && (provider !== "openrouter" || isFreeOpenRouterModel(trimmed(env.ASSISTANT_OPENROUTER_MODEL) || FREE_PROVIDERS.openrouter.model))
         : provider === "deepseek"
           ? Boolean(trimmed(env.DEEPSEEK_API_KEY))
           : provider === "openai"

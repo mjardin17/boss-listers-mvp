@@ -26,7 +26,7 @@ function failingFetch(status, body) {
 
 test("the one provider chain runs local first, all free tiers in order, then paid backups", () => {
   assert.deepStrictEqual(PROVIDER_ORDER, [
-    "local", "gemini", "groq", "mistral", "github", "nvidia", "huggingface", "deepseek", "openai", "anthropic",
+    "local", "gemini", "groq", "openrouter", "mistral", "github", "nvidia", "huggingface", "deepseek", "openai", "anthropic",
   ]);
 });
 
@@ -101,7 +101,7 @@ test("a paid model is only used after the free ones are tried", async () => {
   assert.equal(result.provider, "openai");
   assert.deepStrictEqual(
     result.skipped.map((entry) => entry.provider),
-    ["local", "gemini", "groq", "mistral", "github", "nvidia", "huggingface", "deepseek"],
+    ["local", "gemini", "groq", "openrouter", "mistral", "github", "nvidia", "huggingface", "deepseek"],
   );
 });
 
@@ -256,6 +256,32 @@ test("an explicitly allowed paid vision provider remains in the image chain", as
   assert.equal(result.provider, "anthropic");
   assert.equal(body.messages[0].content[1].source.data, "AQID");
   assert.equal(result.skipped.some((item) => item.provider === "deepseek"), true);
+});
+
+test("OpenRouter fallback defaults to the free router model and never calls a paid model name", async () => {
+  const calls = [];
+  const result = await generateText({ prompt: "hello" }, {
+    env: { OPENROUTER_API_KEY: "mock-free-key" },
+    freeOnly: true,
+    allowPaid: false,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (url.endsWith("/api/tags")) return { ok: false, status: 503, json: async () => ({}), text: async () => "" };
+      assert.ok(url.includes("openrouter.ai"));
+      assert.equal(JSON.parse(init.body).model, "openrouter/free");
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '{"ok":true}' } }] }) };
+    },
+  });
+  assert.equal(result.provider, "openrouter");
+  assert.equal(calls.filter((call) => call.url.includes("openrouter.ai")).length, 1);
+  const paidCalls = [];
+  await assert.rejects(() => generateText({ prompt: "no paid models" }, {
+    env: { OPENROUTER_API_KEY: "mock-key", ASSISTANT_OPENROUTER_MODEL: "openai/gpt-4o" },
+    freeOnly: true,
+    allowPaid: true,
+    fetchImpl: async (url) => { paidCalls.push(url); throw new Error("should not reach paid OpenRouter"); },
+  }), (error) => { assert.equal(error.attempted.find((row) => row.provider === "openrouter").reason, "OpenRouter model is not on the free-only allowlist"); return true; });
+  assert.equal(paidCalls.some((url) => url.includes("openrouter.ai")), false);
 });
 
 test("the page is told which models could be used without spending anything", () => {

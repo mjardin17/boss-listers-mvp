@@ -52,6 +52,9 @@ test("Command stays same-origin, is login-gated, speech-enabled, and the install
   const page = fs.readFileSync(path.join(ROOT, "pages/command.js"), "utf8");
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "public/manifest.json"), "utf8"));
   assert.match(ui, /\/api\/buddy\/chat/);
+  assert.match(ui, /BuddyBrowser/);
+  const browserUi = fs.readFileSync(path.join(ROOT, "components/BuddyBrowser.js"), "utf8");
+  assert.match(browserUi, /Do it/);
   assert.match(ui, /\/api\/buddy\/lounge/);
   assert.match(ui, /SpeechRecognition|webkitSpeechRecognition/);
   assert.match(ui, /speechSynthesis/);
