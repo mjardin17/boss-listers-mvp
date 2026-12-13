@@ -8,15 +8,17 @@ import { buildCrossListDrafts } from "../../../lib/crossListEngine/adaptListing"
 import type { NextApiRequest, NextApiResponse } from "next";
 import { buildKdpPackage } from "../../../lib/kdp/metadata";
 import { persistKdpPackage } from "../../../lib/kdp/repository";
-import { normalizePlatforms } from "../../../lib/buddy/tools";
+import { normalizePlatforms, POST_PLATFORMS } from "../../../lib/buddy/tools";
 import { isPhoneCommandAction } from "../../../lib/assistant/phoneCommand";
 import { applyLoungeAction, type LoungeProposal } from "../../../lib/buddy/lounge";
 import { getItem, updateItem } from "../../../lib/intake/store";
 import { runQueue } from "../../../lib/intake/pipeline";
 import { depsForIntake } from "../../../lib/intake/server";
+import { fetchSoldComps } from "../../../lib/compsIntelligence";
+import { validMargin } from "../../../lib/buddy/repricing";
 
 const { requireSession } = require("../../../lib/requireSession");
-const { getStockItem, updateStockItem, listStock } = require("../../../lib/supabaseInventory");
+const { getStockItem, updateStockItem, listStock, publishToInventory } = require("../../../lib/supabaseInventory");
 const { editableFields } = require("../../../lib/stockList");
 const { MultiPlatformPoster } = require("../../../lib/multiPlatformPoster");
 const { postSavedProduct } = require("../../../lib/postSavedProduct");
@@ -30,10 +32,33 @@ const { uploadPublicImage } = require("../../../lib/supabaseStorage");
 const { getTikTokAccessToken } = require("../../../lib/tiktokAccount");
 const { getProductForCommercial } = require("../../../lib/supabaseInventory");
 const { buildLowContentBook } = require("../../../lib/kdp/bookEngine");
+const { completeListing } = require("../../../lib/buddy/photo");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const poster = new MultiPlatformPoster();
-export const config = { maxDuration: 600 };
+export const config = { api: { bodyParser: { sizeLimit: "8mb" } }, maxDuration: 600 };
+
+/** The tenant's saved minimum margin, or null when none is configured. */
+async function savedMargin(tenantId: string): Promise<number | null> {
+  try {
+    const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const { data, error } = await db.from("pricing_settings").select("margin_pct").eq("tenant_id", tenantId).maybeSingle();
+    if (error) return null;
+    const pct = data ? Number(data.margin_pct) : null;
+    return validMargin(pct) ? pct : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fresh sold comps for a title; unavailable comps never block honesty. */
+async function soldCompsFor(query: string, stage: string) {
+  try {
+    return await fetchSoldComps({ query, source: "buddy_photo_confirm", stage });
+  } catch {
+    return null;
+  }
+}
 function promotionDb(){if(!process.env.SUPABASE_URL||!process.env.SUPABASE_SERVICE_ROLE_KEY)throw new Error("Promotion logging is not configured.");return createClient(process.env.SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY);}
 async function claimDailyPromotion(tenantId:string,kind:string,sku:string){const date=new Date().toISOString().slice(0,10);const {data,error}=await promotionDb().from("store_promotion_runs").insert({tenant_id:tenantId,run_date:date,kind,sku,status:"processing"}).select("id").single();if(error){if(error.code==="23505")return{ok:false,date};throw error;}return{ok:true,date,id:data.id};}
 async function finishPromotion(tenantId:string,id:string,status:string,results:any){await promotionDb().from("store_promotion_runs").update({status,results}).eq("tenant_id",tenantId).eq("id",id);}
@@ -79,6 +104,103 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.json({ ok: true, ...result });
     } catch {
       return res.status(409).json({ok:false,error:action.type === "pricing_decision" ? "Review the current proposal, stock, price and margin floor." : "Check the current proposal, budget, live configuration and platform status before retrying."});
+    }
+  }
+  if (action?.type === "shipping_decision" || action?.type === "bundle_decision") {
+    const owner = await requireOwnerSession(req, res);
+    if (!owner) return;
+    if (!["approve", "decline"].includes(action.decision) || typeof action.id !== "string") {
+      return res.status(400).json({ ok: false, error: "Nothing to decide." });
+    }
+    try {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const today = require("../../../lib/readOnlyFeed").localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
+      if (action.type === "shipping_decision") {
+        const { decide } = require("../../../lib/buddy/shippingSaver");
+        const result = await decide(db, owner.tenantId, today, action.id, action.decision === "approve");
+        return res.json({
+          ok: true,
+          ...result,
+          message: result.state === "acknowledged" ? "Marked reviewed. Buy the label yourself in Seller Hub; Buddy never buys one." : "Plan declined.",
+        });
+      }
+      const { decide } = require("../../../lib/buddy/bundleOffers");
+      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
+      const token = await api._getAccessToken(owner.tenantId);
+      const result = await decide(db, owner.tenantId, today, action.id, action.decision, { token, request: fetch });
+      return res.json({
+        ok: result.state !== "failed",
+        ...result,
+        message:
+          result.state === "sent"
+            ? `Offer sent to the interested buyers of eBay listing ${result.offers?.[0]?.offerId || ""}.`
+            : result.state === "declined"
+              ? "Offer declined. Nothing was sent."
+              : result.error || "The eBay send did not go through.",
+      });
+    } catch {
+      return res.status(409).json({ ok: false, error: "Review the stored proposal, connection and margin before retrying." });
+    }
+  }
+  if (action?.type === "photo_listing") {
+    const draft = action?.draft || {};
+    const sku = String(draft.sku || "");
+    const title = String(draft.title || "").trim();
+    if (!SKU_RULE.test(sku) || !title || title.length > 80) {
+      return res.status(400).json({ ok: false, error: "The photo draft is missing a usable SKU or title." });
+    }
+    const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64 : "";
+    const bytes = Buffer.from(imageBase64, "base64");
+    if (!bytes.length || bytes.length > 6 * 1024 * 1024) {
+      return res.status(400).json({ ok: false, error: "Reattach the photo; it must be under 6 MB." });
+    }
+    const fields = action?.fields && typeof action.fields === "object" ? action.fields : {};
+    // A blank cost must stay null; Number(null) is 0 and would fake a zero-cost floor.
+    const cost = action?.cost == null || action.cost === "" ? null : Number(action.cost);
+    const marginPct = await savedMargin(session.tenantId);
+    if (marginPct != null && (cost == null || !Number.isFinite(cost) || cost < 0)) {
+      return res.status(409).json({ ok: false, error: `Add what the item cost you so the ${marginPct}% margin floor can hold.` });
+    }
+    try {
+      const comps = await soldCompsFor(title, "photo_listing");
+      const listing = completeListing({ draft: { ...draft, sku, title }, fields, comps, marginPct, cost: cost != null && Number.isFinite(cost) && cost >= 0 ? cost : null });
+      if (!(listing.price > 0)) {
+        return res.status(409).json({ ok: false, error: listing.reason || "No sold comps and no cost, so there is no safe price. Nothing was saved." });
+      }
+      await publishToInventory(
+        {
+          sku,
+          title,
+          description: draft.description || title,
+          price: listing.price,
+          quantity: 1,
+          condition: draft.condition || "",
+          category: draft.category || "",
+          cardDetails: draft.cardDetails,
+          imageBase64,
+          imageMediaType: typeof req.body?.imageMediaType === "string" ? req.body.imageMediaType : "image/jpeg",
+          imageFilename: "photo.jpg",
+        },
+        session.tenantId,
+      );
+      const item = await getStockItem(session.tenantId, sku);
+      const { status, json } = await postSavedProduct({
+        tenantId: session.tenantId,
+        body: { productSKU: sku, platforms: [...POST_PLATFORMS], confirmLive: LIVE_CONFIRM },
+        poster,
+        loadProduct: async () => item,
+      });
+      const results = json.results || {};
+      const lines = Object.entries(results).map(([p, r]: [string, any]) => `${p}: ${r?.success ? "live" : r?.error || "did not post"}`);
+      return res.status(status).json({
+        ...json,
+        listing: { price: listing.price, floor: listing.floor, reason: listing.reason },
+        channelDrafts: require("../../../lib/crossListEngine/adaptListing").buildCrossListDrafts(listing.crossListInput),
+        message: `Saved ${sku} at $${Number(listing.price).toFixed(2)}. ${listing.reason} Channels: ${lines.join("; ") || "none attempted"}.`,
+      });
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : "";
+      return res.status(502).json({ ok: false, error: detail.startsWith("publishToInventory") || detail.includes("SKU") ? detail : "The photo listing did not save. Nothing was posted." });
     }
   }
   if(action?.type==="kdp_book_draft") { const owner=await requireOwnerSession(req,res);if(!owner)return;const kinds=["ornament_checklist","diecast_checklist","reseller_logbook","inventory_tracker"];if(!kinds.includes(action.kind))return res.status(400).json({ok:false,error:"Choose a supported low-content book type."});try{const inventory=await listStock(owner.tenantId);const source=inventory.filter((p:any)=>p.status==="active"&&p.published===true).map((p:any)=>({title:p.title,sku:p.sku,category:p.category,condition:p.condition,quantity:p.quantity}));const draft=buildLowContentBook(action.kind,source);const trimSize: "6x9" | "8.5x11"=action.trimSize==="8.5x11"?"8.5x11":"6x9";const input={author:{penName:"Jardins Outpost"},book:{title:draft.title,subtitle:draft.subtitle,language:"en",genre:"Nonfiction",audience:"Collectors and resellers",manuscript:draft.manuscript,trimSize}};const pkg=buildKdpPackage(input);pkg.metadata.keywords=draft.keywords;pkg.metadata.descriptionPlain=draft.description;pkg.metadata.descriptionHtml=`<p>${draft.description}</p>`;const persisted=await persistKdpPackage(owner.userId,pkg,{reviewDraft:true});return res.status(persisted?200:503).json({ok:Boolean(persisted),draftStatus:"review_draft",uploadToKdp:false,persisted,metadata:pkg.metadata,input:pkg.input,error:persisted?undefined:"KDP draft storage is unavailable; configure Supabase KDP tables and service credentials."});}catch(error:any){return res.status(500).json({ok:false,error:error.message||"Could not save the KDP draft."});}}

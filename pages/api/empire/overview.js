@@ -59,7 +59,8 @@ export default async function handler(req, res) {
   const tenantId = process.env.PLATFORM_OWNER_TENANT_ID;
   if (!tenantId) return res.status(503).json({ ok: false, error: "Owner tenant is not set in Boss Listers" });
 
-  const [storefronts, products, orders, events, morningRun, connections, ads, repricing] = await Promise.all([
+  const today = localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
+  const [storefronts, products, orders, events, morningRun, connections, ads, repricing, shipping, bundles] = await Promise.all([
     settle(readAllStorefronts(), "Storefronts"),
     settle(listStock(tenantId), "Stock"),
     settle(readOrders(tenantId), "Orders"),
@@ -68,6 +69,14 @@ export default async function handler(req, res) {
     settle(readConnections(), "Connections"),
     settle(Promise.resolve().then(async () => (await require("../../../lib/ads/service").service(tenantId).snapshot()).feed), "Ads"),
     settle(Promise.resolve().then(() => require("../../../lib/buddy/pricingReview").pricing(tenantId).snapshot()), "Repricing"),
+    settle(Promise.resolve().then(async () => {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      return require("../../../lib/buddy/shippingSaver").snapshot(db, tenantId, today);
+    }), "Shipping saver"),
+    settle(Promise.resolve().then(async () => {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      return require("../../../lib/buddy/bundleOffers").snapshot(db, tenantId, today);
+    }), "Bundle offers"),
   ]);
   // eBay offers carry only a SKU: add the title and photo from the stock list so a screen can show them.
   if (Array.isArray(products) && storefronts && storefronts.ebay && Array.isArray(storefronts.ebay.active)) {
@@ -83,5 +92,5 @@ export default async function handler(req, res) {
     : products;
   const sales = mergeFeedOrders(orders, storefronts, events);
   res.setHeader("Cache-Control", "no-store");
-  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders: sales, sales, morningRun, connections, ads, repricing });
+  return res.status(200).json({ ok: true, readAt: new Date().toISOString(), storefronts, stock, orders: sales, sales, morningRun, connections, ads, repricing, shipping, bundles });
 }

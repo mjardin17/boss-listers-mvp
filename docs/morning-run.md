@@ -15,11 +15,13 @@ Morning Run reuses the existing seller workflows and stores one tenant-scoped re
 5. Missing-channel drafts for review
 6. Draft Pinterest, Facebook, and Instagram content for newly listed items
 7. Existing inbox read and reply-draft composer (never sends)
-8. Repeat-buyer matching from real order history and newly listed stock (copy-only drafts)
-9. Existing Connection Keeper snapshot and health check
-10. [Ads](ads.md) planning, free promotions and prior-day lessons
-11. Weekly profit (Mondays only)
-12. Existing `morning_money` read/report
+8. Shipping saver label plans (estimates only; never buys a label)
+9. Bundle offers for eBay interested buyers (sends only on an explicit yes)
+10. Repeat-buyer matching from real order history and newly listed stock (copy-only drafts)
+11. Existing Connection Keeper snapshot and health check
+12. [Ads](ads.md) planning, free promotions and prior-day lessons
+13. Weekly profit (Mondays only)
+14. Existing `morning_money` read/report
 
 Before each configured step (including a retry), Morning Run reloads the recent Buddy lessons and applies recognized step-scoped fixes. For Sourcing Finder, a correction such as `Morning Run sourcing_finder fix: skip source Walmart; use fallback SearXNG` skips that source and ranks the named fallback first; the report records the applied fix. Lessons older than 30 days are ignored. Each step retries once. A final failure is recorded in the durable Morning Run report, saved with Buddy's lesson helper, and forwarded to Buddy Lounge when configured; later steps still run. Price changes and cross-posts remain explicit approval actions. Repeat-buyer drafts require two completed distinct orders and an exact category, brand, or size match on stock listed in the last seven days; they are capped at one queued draft per pseudonymous buyer per Monday-to-Sunday UTC week. Raw-order opt-outs, explicit STOP/unsubscribe inbox messages, and owner-marked opt-outs suppress drafts. Buyer identities are HMAC-pseudonymized with `REPEAT_BUYER_HASH_SECRET` plus the tenant ID. Buddy Live shows one combined report with approval/review links and direct confirmation buttons for supported actions.
 
@@ -48,3 +50,21 @@ Shelfline: `GET /api/empire/overview` with `X-Read-Key` returns `repricing` with
 The `weekly_profit` step stores `weeklyProfit` in Monday's Morning Run and displays it in Buddy Live. The period is the previous Monday through Sunday in `MORNING_RUN_TIMEZONE`, including daylight-saving weeks. It uses paid USD order lines, preferring the sold date, then recognized platform dates, then receipt time. `order_items.unit_cost` is per unit; `seller_fees` and `seller_shipping_cost` are **line totals**, net of buyer shipping. If not supplied, the report labels estimates using current product cost and the existing fee/postage calculator. Missing revenue/cost, currencies other than USD and missing lines are excluded and counted.
 
 Channel, category and best/worst SKU contributions are before ads. Overall profit subtracts tracked spend once. Ads return uses Ads Brain’s attributed margin minus spend; ROI divides this by spend and is unavailable at zero spend. Matched sales use order dates, other ad events use recorded dates. This covers tracked events only, not an all-platform accounting statement.
+
+## Photo listing in Buddy chat
+
+Uploading one photo in the Buddy chat now drafts a complete listing instead of a bare item. The draft carries title, category, condition, the item specifics the model could actually see (brand, color, size, model — never guessed), a description, and per-channel drafts for every connected channel. The price comes from verified eBay sold comps for the recognized title; when pricing_settings has a saved margin, the price never drops below the margin floor computed with the seller’s own cost and the fee/postage calculator (a missing weight keeps the one-pound assumption). A missing cost leaves the floor unchecked and the card asks for it. No verified comps and no cost means no price — nothing is invented.
+
+**One Approve** saves the product with the photo and posts it live to every connected API channel in one confirmation, re-fetching comps and re-checking the floor server-side first; the browser payload is never trusted. Manual channels (Mercari, Poshmark, Pinterest, …) get copy-ready drafts shown in the chat afterwards. The old “save to stock only” button is unchanged for listing-screen workflows. Comps come from the same sold-comps provider as Sourcing Finder; unavailable comps are reported, not simulated.
+
+## Shipping saver
+
+Apply `supabase/migrations/202612120009_shipping_bundles.sql` after 008. The daily step lists paid eBay orders that have not shipped yet and, for each, the cheapest label option among the carriers this account has actually bought labels from. Prices come only from the seller’s real eBay Finances `SHIPPING_LABEL` transactions (120-day lookback) joined to recorded carriers and catalog weights; no published rate tables, no invented rates. The plan shows the weight bucket, every carrier option on record, the buyer-paid shipping when every line ships at a flat catalog rate, the saving against it, and the saving against the most expensive carrier for that weight. Estimates are labeled; orders with unknown weights or no label history are skipped and counted.
+
+Approving a plan only marks it reviewed (`acknowledged`); a decline suppresses re-proposals. **Buddy never buys, prints or uploads a label.** Buy labels in Seller Hub by hand. Reconnect eBay once so the token carries `sell.finance`. Shelfline: `GET /api/empire/overview` with `X-Read-Key` returns `shipping` (`date`, `href`, `items[]` with `id`, `state` and the plan), and `POST /api/empire/shipping/approve` or `/decline` with the distinct `X-Edit-Key` and `{"id":"…"}` decides a stored plan.
+
+## Bundle offers
+
+The daily step asks eBay’s Negotiation API which listings have interested buyers (watched, viewed or cart-abandoned — eBay’s own interest definition). Eligible listings map to stock through `marketplace_listings`, drop any whose cost cannot clear the margin floor even at eBay’s 5% minimum, and group 2+ survivors by category: one bundle per group, up to six per run. The discount is the largest whole percent in eBay’s 5–25% band that keeps every listing’s discounted price at or above the saved margin floor; without a configured margin nothing is drafted. A listing already approved, sent, failed or declined on an earlier day is never re-proposed, so a buyer cannot be offered twice.
+
+Approval performs the real `send_offer_to_interested_buyers` call per listing — eBay sends it to every buyer interested in that listing (buyer names are masked by eBay) with the prepared plain-text message (titles only; no contact details or links, per eBay policy). An eBay failure stores the offer as `failed` with the prepared message and the Seller Hub **Send offers – eligible** page for a manual send. eBay does not expose which buyer watched which item, so per-buyer bundles are not possible; the bundle covers every interested buyer of each included listing. Reconnect eBay once so the token carries `sell.negotiation`. Shelfline: `GET /api/empire/overview` returns `bundles`, and `POST /api/empire/bundles/approve` or `/decline` with the distinct `X-Edit-Key` and `{"id":"…"}` decides a stored offer; approving sends.

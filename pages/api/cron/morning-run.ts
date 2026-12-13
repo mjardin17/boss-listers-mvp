@@ -160,6 +160,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return { detail: `${waiting.length} buyer conversation${waiting.length === 1 ? "" : "s"} checked; ${created} reply draft${created === 1 ? "" : "s"} prepared. Nothing was sent.`, ...(waiting.length ? { approvals: [{ type: "buyer_replies", title: "Review buyer replies", summary: `${created} new draft${created === 1 ? "" : "s"}; ${waiting.length} buyer conversation${waiting.length === 1 ? "" : "s"} checked`, href: "/inbox" }] } : {}) };
     },
+    shipping_saver: async () => {
+      const { review } = require("../../../lib/buddy/shippingSaver");
+      return review(db, tenantId, runDate, await history());
+    },
+    bundle_offers: async () => {
+      const { review } = require("../../../lib/buddy/bundleOffers");
+      const api = new (require("../../../lib/channels/apiConnectors").EbayConnector)();
+      const token = await api._getAccessToken(tenantId);
+      return review(db, tenantId, runDate, (await listingScan()).rows, { token, request: fetch });
+    },
     repeat_buyers: async () => {
       const baseBuyerHashSecret = process.env.REPEAT_BUYER_HASH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
       const buyerHashSecret = baseBuyerHashSecret ? `${baseBuyerHashSecret}:${tenantId}` : "";
