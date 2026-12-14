@@ -11,9 +11,11 @@ import { loadLessons, looksLikeCorrection, saveLesson } from "../../../lib/buddy
 import { AiUnavailableError, listLocalModels } from "../../../lib/assistant/providerRouter";
 const { findRelevantMemory, memoryPrompt, recordOutcome, persistLesson, recordFailureRule } = require("../../../lib/buddy/memory");
 const { ensureOllama } = require("../../../lib/buddy/ollama");
+const { parseBuilderCommand } = require("../../../lib/buddy/builderIntent");
+const { runBuilderPrompt } = require("../../../lib/buddy/builderRunner");
 
 const { requireSession } = require("../../../lib/requireSession");
-export const config = { maxDuration: 180 };
+export const config = { maxDuration: 300 };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {
@@ -31,13 +33,38 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   if (!lastUser) return res.status(400).json({ ok: false, error: "Say something first." });
 
-  let relevantMemory: any[] = [];
-  try {
-    await ensureOllama();
-    relevantMemory = await findRelevantMemory(lastUser.text, { tenantId: session.tenantId });
-  } catch {
-    return res.status(503).json({ ok: false, error: "Buddy memory is unavailable. Check local Ollama and apply the additive Buddy memory migration." });
+  const lastIndex = history.lastIndexOf(lastUser);
+  const previousUser = history.slice(0, lastIndex).reverse().find((turn) => turn.role === "user");
+  const builderCommand = parseBuilderCommand(lastUser.text, { previousText: previousUser?.text || "" });
+  if (builderCommand) {
+    const ownerTenantId = String(process.env.PLATFORM_OWNER_TENANT_ID || "").trim();
+    if (!ownerTenantId || String(session.tenantId).toLowerCase() !== ownerTenantId.toLowerCase()) {
+      return res.status(403).json({ ok: false, error: "Josh's saved builder chats are only available to the BossListers owner account." });
+    }
+    if (builderCommand.needsText) {
+      return res.status(200).json({ ok: true, reply: `What would you like me to send to ${builderCommand.chat.name}? Tell me the prompt, then say “send this to ${builderCommand.chat.name}.”`, actions: [], workflow: "builder-chat" });
+    }
+    if (builderCommand.risk.tier !== "none") {
+      return res.status(200).json({
+        ok: true,
+        reply: `${builderCommand.risk.reason} I have not sent this. Check the exact prompt below; Buddy will never click Upgrade.`,
+        actions: [],
+        workflow: "builder-chat",
+        builderApproval: {
+          chatId: builderCommand.chat.id,
+          chatName: builderCommand.chat.name,
+          prompt: builderCommand.prompt,
+          reason: builderCommand.risk.reason,
+        },
+      });
+    }
+    const result = await runBuilderPrompt({ chat: builderCommand.chat, prompt: builderCommand.prompt, tenantId: session.tenantId, source: "buddy-chat" });
+    return res.status(200).json({ ...result, ok: true, builderOk: result.ok, reply: result.message || result.error, builder: result, actions: [], workflow: "builder-chat", provider: result.provider || "" });
   }
+
+  let relevantMemory: any[] = [];
+  try { await ensureOllama(); } catch { /* Free cloud providers can take over when local Ollama is offline. */ }
+  try { relevantMemory = await findRelevantMemory(lastUser.text, { tenantId: session.tenantId }); } catch { relevantMemory = []; }
 
   if (req.body?.mode === "morning_money") {
     try {
@@ -58,30 +85,33 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (added) { savedLesson = added.text; await persistLesson({ tenantId: session.tenantId, lesson: added }).catch(() => {}); }
   }
 
-  let requestedModel = typeof req.body?.localModel === "string" ? req.body.localModel.trim().slice(0, 120) : "";
+  const requestedModel = typeof req.body?.localModel === "string" ? req.body.localModel.trim().slice(0, 120) : "";
   try {
-    await ensureOllama();
-    const installed = await listLocalModels();
-    if (requestedModel && !installed.includes(requestedModel)) return res.status(400).json({ ok: false, error: "That Ollama model is not installed on this server." });
-    const localModel = requestedModel || installed.find((name) => /^qwen2\.5:7b(?::latest)?$/i.test(name)) || installed.find((name) => !/(embed|vision|\bvl\b)/i.test(name));
-    if (!localModel) return res.status(503).json({ ok: false, error: "Install a local Ollama chat model before asking Buddy. No cloud AI will be used." });
+    let localModel: string | undefined;
+    try {
+      const installed = await listLocalModels();
+      if (requestedModel && !installed.includes(requestedModel)) return res.status(400).json({ ok: false, error: "That Ollama model is not installed on this server." });
+      localModel = requestedModel || installed.find((name) => /^qwen2\.5:7b(?::latest)?$/i.test(name)) || installed.find((name) => !/(embed|vision|\bvl\b)/i.test(name));
+    } catch {
+      // Let the shared provider router try local Ollama, then every eligible free cloud provider.
+    }
     const answer = await buddyTurn(
       history,
       { page: String(req.body?.page || "").slice(0, 120), lessons: loadLessons(), memories: memoryPrompt(relevantMemory), allowPaid: false },
       depsForTenant(session.tenantId),
-      { localModel, freeOnly: true, allowPaid: false, hold: (provider) => provider === "local" ? null : "Buddy uses local AI only" },
+      { ...(localModel ? { localModel } : {}), freeOnly: true, allowPaid: false, hold: (provider) => provider === "local" ? null : undefined },
     );
     await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: answer.reply, source: "buddy-answer" }).catch(() => {});
-    return res.status(200).json({ ok: true, ...answer, provider: "local", savedLesson, memoryCount: relevantMemory.length });
+    return res.status(200).json({ ok: true, ...answer, savedLesson, memoryCount: relevantMemory.length });
   } catch (error: unknown) {
     if (error instanceof AiUnavailableError) {
-      await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: "No local model answered this task.", status: "failed", source: "buddy-answer" }).catch(() => {});
-      await recordFailureRule({ tenantId: session.tenantId, task: lastUser.text, result: "No local Ollama model answered this turn." }).catch(() => {});
-      return res.status(503).json({ ok: false, error: "No local model answered just now. Check Ollama and try again." });
+      await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: "No local or free cloud model answered this task.", status: "failed", source: "buddy-answer" }).catch(() => {});
+      await recordFailureRule({ tenantId: session.tenantId, task: lastUser.text, result: "No local Ollama or eligible free cloud model answered this turn." }).catch(() => {});
+      return res.status(503).json({ ok: false, error: "No free AI model answered just now. Check Ollama or connect an eligible free provider and try again." });
     }
-    await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: "Buddy could not complete this request because the local model failed.", status: "failed", source: "buddy-answer" }).catch(() => {});
-    await recordFailureRule({ tenantId: session.tenantId, task: lastUser.text, result: "The local model failed; check Ollama and the selected model before repeating." }).catch(() => {});
+    await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: "Buddy could not complete this request using the free AI chain.", status: "failed", source: "buddy-answer" }).catch(() => {});
+    await recordFailureRule({ tenantId: session.tenantId, task: lastUser.text, result: "The free AI chain failed; check Ollama and eligible free-provider settings before repeating." }).catch(() => {});
     if (requestedModel) return res.status(503).json({ ok: false, error: "The selected local model could not be reached. Check Ollama on the BossListers PC or choose another installed local model." });
-    return res.status(500).json({ ok: false, error: "Buddy could not finish using local AI. Try again after checking Ollama." });
+    return res.status(500).json({ ok: false, error: "Buddy could not finish using the free AI chain. Try again after checking Ollama and free provider settings." });
   }
 }

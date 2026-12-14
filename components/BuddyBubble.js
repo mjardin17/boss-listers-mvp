@@ -11,6 +11,7 @@ import { useRouter } from "next/router";
 import { authedFetch, getSession } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 import { processPhotoChunks } from "../lib/buddy/photoBatch";
+import BuddyBuilderApproval from "./BuddyBuilderApproval";
 
 const GROUND = "#0e1522";
 const PANEL = "#151e2d";
@@ -23,7 +24,7 @@ const RED = "#e8917f";
 const STORE_KEY = "boss_buddy_chat";
 const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy", "/command"];
 
-const hello = { role: "buddy", text: "Hi Josh. Ask what's in the Buddy Lounge, look up an item by name, or ask me to approve, reject, move, or price one. I'll show the exact change and wait for your confirmation. I can also help with stock, sales, and your item photos." };
+const hello = { role: "buddy", text: "Hi Josh. Ask what’s in the Buddy Lounge, look up stock or sales, or tell me ‘send this to Arena’ or ‘ask AI Studio to fix X’ to run your builders. I’ll use your saved browser sign-in and free AI only. I’ll ask before money, upgrades, merges, or deletes." };
 
 export default function BuddyBubble() {
   const router = useRouter();
@@ -110,7 +111,7 @@ export default function BuddyBubble() {
       });
       const json = await res.json();
       if (!json.ok) { add({ role: "buddy", text: json.error || "Something went wrong.", tone: "error" }); return; }
-      add({ role: "buddy", text: json.reply, note: json.savedLesson ? "Got it, I saved that lesson." : null, via: json.provider });
+      add({ role: "buddy", text: json.reply, note: json.savedLesson ? "Got it, I saved that lesson." : null, via: json.provider, builderApproval: json.builderApproval || null });
       if (typeof json.navigate === "string" && json.navigate.startsWith("/") && !json.navigate.startsWith("//")) router.push(json.navigate);
       if (json.actions?.length) setCards((list) => [...list, ...json.actions.map((a, i) => ({ ...a, id: `${Date.now()}-${i}`, state: "ask" }))]);
     } catch {
@@ -400,6 +401,7 @@ export default function BuddyBubble() {
               <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
                 <div style={{ background: m.role === "user" ? AMBER : RAISED, color: m.role === "user" ? GROUND : m.tone === "error" ? RED : INK, borderRadius: 14, padding: "9px 13px", fontSize: 15, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{m.text}</div>
                 {m.note && <div style={{ fontSize: 13, color: GREEN, marginTop: 4 }}>{m.note}</div>}
+                {m.builderApproval && <BuddyBuilderApproval approval={m.builderApproval} />}
               </div>
             ))}
             {cards.filter((c) => c.state !== "cancelled").map((card) => (

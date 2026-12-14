@@ -50,12 +50,37 @@ test("Buddy's task planner passes local-first, free-only options to the existing
   assert.equal(ollamaStarted, true);
   assert.equal(calls[0].options.freeOnly, true);
   assert.equal(calls[0].options.allowPaid, false);
-  assert.equal(calls[0].options.hold("gemini"), "not enabled in Buddy's free-only model chain");
+  assert.equal(calls[0].options.hold("gemini"), null);
+  assert.ok(calls[0].options.hold("openai"));
   assert.equal(calls[0].options.localModel, "qwen2.5:7b");
   assert.equal(calls[1].request.prompt.includes(OK_TASK), true);
 });
 
-test("a browser task retrieves relevant tenant memory before its local-only planner answer", async () => {
+test("a browser task can use free cloud fallback when no local model is installed", async () => {
+  const browser = fakeBrowser();
+  const responses = [
+    PLAN,
+    { description: "A sold listing result is visible", needsHuman: false, reason: "", facts: ["Sold for $24"] },
+    { action: { type: "done", summary: "The sold result is $24." }, reason: "The sold result is visible." },
+  ];
+  const calls = [];
+  await agent.startBrowserTask(OK_TASK, {
+    browser,
+    ollama: { probe: async () => ({ reachable: false }), installed: () => false },
+    listLocalModels: async () => { throw new Error("Ollama is offline"); },
+    providerOptions: { generateText: async (request, options) => { calls.push({ request, options }); return aiResponse(responses.shift(), "gemini"); } },
+  });
+  await agent.waitForBrowserTask();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].options.localModel, "qwen2.5:7b");
+  assert.equal(calls[0].options.freeOnly, true);
+  assert.equal(calls[0].options.allowPaid, false);
+  assert.equal(calls[0].options.hold("gemini"), null);
+  assert.equal(calls[0].options.hold("openai"), "not enabled in Buddy's free-only model chain");
+  assert.equal(browser.snapshot().stage, "done");
+});
+
+test("a browser task retrieves relevant tenant memory before its free-model planner answer", async () => {
   const browser = fakeBrowser();
   const prompts = [];
   let lookedUp = "";

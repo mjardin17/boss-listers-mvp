@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import BuddyBuyerReplies from "../components/BuddyBuyerReplies";
 import BuddyBrowser from "../components/BuddyBrowser";
+import BuddyBuilders from "../components/BuddyBuilders";
+import BuddyBuilderApproval from "../components/BuddyBuilderApproval";
 
 export default function BuddyLive() {
   const [messages, setMessages] = useState([]),
@@ -198,7 +200,7 @@ export default function BuddyLive() {
       });
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
-      setMessages([...next, { role: "buddy", text: j.reply }]);
+      setMessages([...next, { role: "buddy", text: j.reply, builderApproval: j.builderApproval || null }]);
       if (j.workflow === "variation" || j.workflow === "photo_listing") window.location.assign("/command");
       else if (typeof j.navigate === "string" && j.navigate.startsWith("/") && !j.navigate.startsWith("//"))
         window.location.assign(j.navigate);
@@ -239,6 +241,7 @@ export default function BuddyLive() {
       </button>
       <BuddyReconnect cards={whatNeedsMe} />
       <BuddyBrowser />
+      <BuddyBuilders />
       <section aria-label="eBay Best Offers" style={{ marginTop: 24 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h2>eBay Best Offers</h2>
@@ -613,9 +616,10 @@ export default function BuddyLive() {
       </section>
       <section aria-label="Buddy chat" style={{ marginTop: 20 }}>
         {messages.map((m, i) => (
-          <p key={i}>
-            <b>{m.role === "user" ? "You" : "Buddy"}:</b> {m.text}
-          </p>
+          <div key={i} style={{ marginBottom: 10 }}>
+            <p><b>{m.role === "user" ? "You" : "Buddy"}:</b> {m.text}</p>
+            {m.builderApproval && <BuddyBuilderApproval approval={m.builderApproval} />}
+          </div>
         ))}
         <form onSubmit={send} style={{ display: "flex", gap: 8 }}>
           <input

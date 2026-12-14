@@ -3,7 +3,7 @@ const { assertPublicHttpsUrl } = require("./browser");
 const { ensureOllama } = require("./ollama");
 const { browser } = require("./browser");
 
-const BUDDY_FREE_PROVIDERS = new Set<AiProviderId>(["local"]);
+const BUDDY_FREE_PROVIDERS = new Set<AiProviderId>(["local", "gemini", "groq", "openrouter", "mistral", "github", "nvidia", "huggingface"]);
 const { findRelevantMemory, memoryPrompt, recordOutcome, recordFailureRule } = require("./memory");
 const { loadLessons, lessonsForPrompt } = require("./lessons");
 const { recordSkillRun } = require("./browserSkills");
@@ -144,7 +144,7 @@ async function loop() {
       taskBrowser.setResult({ stage: "paused", result: "", message: "Your turn: Buddy reached its safe step limit. Review the browser and continue yourself." });
     } catch (error: any) {
       if (taskBrowser.snapshot().stage === "paused") return;
-      const message = String(error?.message || "The local AI chain could not finish this task.").slice(0, 260);
+      const message = String(error?.message || "The free AI chain could not finish this task.").slice(0, 260);
       taskBrowser.setResult({ stage: "failed", result: "", message: `Buddy stopped without making another change: ${message}` });
       await recordFailureRule({ tenantId: runtime.tenantId, task: runtime.task, result: message }).catch(() => {});
       if (runtime.tenantId) await recordOutcome({ tenantId: runtime.tenantId, task: runtime.task, result: message, status: "failed", source: runtime.source || "browser-task", metadata: { skillId: runtime.skillId || null } }).catch(() => {});
@@ -163,7 +163,8 @@ async function startBrowserTask(task: string, options: any = {}) {
   await ensureOllama(options.ollama || {});
   const memories = options.memories || (options.tenantId ? await (options.findRelevantMemory || findRelevantMemory)(prompt, { tenantId: options.tenantId, ...(options.memoryOptions || {}) }) : []);
   memoryContext = [(options.memoryPrompt || memoryPrompt)(memories), lessonsForPrompt(loadLessons())].filter(Boolean).join("\n");
-  const models = await (options.listLocalModels || listLocalModels)(options.providerOptions || {});
+  let models: string[] = [];
+  try { models = await (options.listLocalModels || listLocalModels)(options.providerOptions || {}); } catch { /* Free cloud providers remain available if Ollama is offline. */ }
   const thinkingModel = preferredModel(models, ["qwen2.5:7b"], "qwen2.5:7b");
   const visionModel = preferredModel(models, ["qwen2.5vl:3b", "qwen2.5-vl:3b"], "qwen2.5vl:3b");
   dependencies = options.providerOptions || {};
