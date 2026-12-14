@@ -45,7 +45,8 @@ test("eBay consent and token refresh retain sell.fulfillment for order reads", (
   // (sell.fulfillment included) instead of failing with invalid_scope.
   assert.match(connectors, /analyticsOnly \? \{ scope: "[^"]*sell\.analytics\.readonly" \} : \{\}\)/);
   assert.doesNotMatch(connectors, /sell\.negotiation https:\/\/api\.ebay\.com\/oauth\/api_scope\/commerce\.message" \}/);
-  assert.match(sync, /scope: "[^\"]*sell\.fulfillment/);
+  // Stock sync refresh also sends no scope, so unapproved scopes cannot break it.
+  assert.doesNotMatch(sync, /refresh_token: refreshToken,\s*scope:/);
 });
 
 test('Buddy reconnect prioritizes eBay, merges scheduled and live alerts and sends only supported accounts to OAuth',()=>{

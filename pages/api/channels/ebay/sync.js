@@ -83,7 +83,8 @@ async function getAccessToken(userAccessToken) {
     body: new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: refreshToken,
-      scope: "https://api.ebay.com/oauth/api_scope/sell.inventory https://api.ebay.com/oauth/api_scope/sell.account https://api.ebay.com/oauth/api_scope/sell.fulfillment https://api.ebay.com/oauth/api_scope/sell.order https://api.ebay.com/oauth/api_scope/commerce.message",
+      // No scope: eBay returns every scope the seller granted. Asking for one
+      // not granted (sell.order, commerce.message) gives invalid_scope.
     }),
     signal: AbortSignal.timeout(10_000),
   });
