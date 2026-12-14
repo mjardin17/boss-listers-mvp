@@ -88,6 +88,8 @@ export function buildMorningSteps({
     return scanned;
   }
   const { recentOrders, weeklyStep } = require("../../../lib/buddy/weeklyProfit");
+  const { syncEbayFinances } = require("../../../lib/ebayFinances");
+  const { loadTrueProfit, groupByWeek } = require("../../../lib/trueProfit");
   let sales: any[],
     sources: any[] = [],
     skipSold = false;
@@ -574,6 +576,37 @@ export function buildMorningSteps({
       const { generateText } = require("../../../lib/assistant/providerRouter");
       const orders = await deps.listOrders(new Date(Date.now() - 400 * 86400000).toISOString());
       return service(tenantId, db).morning(orders, generateText, recordLesson, { dryRun });
+    },
+    // Daily read of eBay Finances (fees, label costs, refunds) into the cache, plus sold-row matching.
+    // A missing permission is a plain skip with a one-tap reconnect on the needs-you list.
+    ebay_finances: async () => {
+      const t: any = await token();
+      return syncEbayFinances({ db, tenantId, token: t.token, skipReason: t.skip, dryRun });
+    },
+    // True profit from cached data only (no eBay call): last completed week and the last 7 days.
+    true_profit: async () => {
+      const now = Date.now();
+      const truth = await loadTrueProfit(db, tenantId, { now });
+      const weeks = groupByWeek(truth.rows, timezone);
+      const lastFull = weeks.find((w: any) => w.end <= runDate) || null;
+      const cutoff = now - 7 * 86400000;
+      const week7 = truth.rows.filter((r: any) => Date.parse(r.soldAt || "") >= cutoff);
+      const net7 = Math.round(week7.reduce((sum: number, r: any) => sum + r.net, 0) * 100) / 100;
+      const incomplete = week7.filter((r: any) => !r.complete).length;
+      const money = (n: number) => `$${Number(n || 0).toFixed(2)}`;
+      const parts = [];
+      parts.push(
+        lastFull
+          ? `Week of ${lastFull.start}: ${money(lastFull.net)} true profit on ${lastFull.orders} sale${lastFull.orders === 1 ? "" : "s"} (${lastFull.incomplete} still missing a fee or cost).`
+          : "No completed week of true profit yet.",
+      );
+      parts.push(`Last 7 days: ${money(net7)} on ${week7.length} sale${week7.length === 1 ? "" : "s"} (${incomplete} incomplete).`);
+      if (truth.financeStatus !== "ok")
+        parts.push("eBay fees are not current: the Finances read has not succeeded yet.");
+      return {
+        detail: parts.join(" "),
+        trueProfit: { lastFullWeek: lastFull, last7Days: { net: net7, sales: week7.length, incomplete }, weeks: weeks.slice(0, 8), financeStatus: truth.financeStatus },
+      };
     },
     weekly_profit: async () => weeklyStep(db, tenantId, runDate, timezone, history),
     morning_message: async () => {

@@ -11,6 +11,7 @@ const {
   shelflineConfig,
 } = require("../../../lib/readOnlyFeed");
 const { collectNeedsJosh } = require("../../../lib/buddy/needsJosh");
+const { loadTrueProfit, feedProfit, groupByWeek, orderKey } = require("../../../lib/trueProfit");
 const { listStock } = require("../../../lib/supabaseInventory");
 const { STAGES, stockStage, summarize } = require("../../../lib/stockList");
 const { digitalSkus: DIGITAL_SKUS = [] } = require("../../../config/inventory-sync.json");
@@ -103,6 +104,7 @@ export default async function handler(req, res) {
     messages,
     issues,
     needsJosh,
+    trueProfit,
   ] = await Promise.all([
     settle(readAllStorefronts(), "Storefronts"),
     settle(listStock(tenantId), "Stock"),
@@ -157,6 +159,13 @@ export default async function handler(req, res) {
       }),
       "Needs-you list",
     ),
+    settle(
+      Promise.resolve().then(async () => {
+        const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+        return loadTrueProfit(db, tenantId, { now: Date.now() });
+      }),
+      "True profit",
+    ),
   ]);
   // eBay offers carry only a SKU: add the title and photo from the stock list so a screen can show them.
   if (Array.isArray(products) && storefronts && storefronts.ebay && Array.isArray(storefronts.ebay.active)) {
@@ -182,7 +191,24 @@ export default async function handler(req, res) {
         items: products.map((p) => stockItem(p, stockStage(p))),
       }
     : products;
-  const sales = mergeFeedOrders(orders, storefronts, events);
+  // Attach each stored sale's true profit (cached Finances fees, label costs, item cost).
+  const profitByKey = trueProfit && trueProfit.byKey ? trueProfit.byKey : null;
+  const withProfit =
+    Array.isArray(orders) && profitByKey
+      ? orders.map((o) => {
+          const r = profitByKey.get(orderKey(o.marketplace, o.marketplace_order_id || o.id));
+          return r ? { ...o, profit: feedProfit(r) } : o;
+        })
+      : orders;
+  const sales = mergeFeedOrders(withProfit, storefronts, events);
+  const trueProfitFeed =
+    trueProfit && trueProfit.rows
+      ? {
+          financeStatus: trueProfit.financeStatus,
+          financeDetail: trueProfit.financeDetail,
+          weeks: groupByWeek(trueProfit.rows, process.env.MORNING_RUN_TIMEZONE || "America/New_York").slice(0, 8),
+        }
+      : trueProfit;
   res.setHeader("Cache-Control", "no-store");
   return res.status(200).json({
     ok: true,
@@ -201,6 +227,8 @@ export default async function handler(req, res) {
     issues,
     // The one "what still needs Josh" list: keys, reconnects, settings.
     needsJosh,
+    // True profit per week (fees, label costs, buyer-paid shipping, item cost) from cached data.
+    trueProfit: trueProfitFeed,
     // Everything a Shelfline copy needs with just the feed key; no secrets.
     shelfline: shelflineConfig(process.env),
   });

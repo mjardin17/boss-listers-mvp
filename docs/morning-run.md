@@ -22,8 +22,10 @@ Morning Run reuses the existing seller workflows and stores one tenant-scoped re
 12. Repeat-buyer matching from real order history and newly listed stock (copy-only drafts)
 13. Existing Connection Keeper snapshot and health check, with auto-reconnect running first
 14. [Ads](ads.md) planning, free promotions and prior-day lessons
-15. Weekly profit (Mondays only)
-16. Existing `morning_money` read/report
+15. eBay Finances read (fees, eBay label costs, refunds) cached per transaction, plus matching of sold inventory rows with no order ID to eBay orders. Confident matches are automatic; unsure ones and a missing Finances permission go to the needs-you list. A missing permission is a skip, not a failure.
+16. True profit: last completed week and last 7 days, from cached data only
+17. Weekly profit (Mondays only)
+18. Existing `morning_money` read/report
 
 Before each configured step (including a retry), Morning Run reloads the recent Buddy lessons and applies recognized step-scoped fixes. For Sourcing Finder, a correction such as `Morning Run sourcing_finder fix: skip source Walmart; use fallback SearXNG` skips that source and ranks the named fallback first; the report records the applied fix. Lessons older than 30 days are ignored. Each step retries once. A final failure is recorded in the durable Morning Run report, saved with Buddy's lesson helper, and forwarded to Buddy Lounge when configured; later steps still run. Price changes and cross-posts remain explicit approval actions. Repeat-buyer drafts require two completed distinct orders and an exact category, brand, or size match on stock listed in the last seven days; they are capped at one queued draft per pseudonymous buyer per Monday-to-Sunday UTC week. Raw-order opt-outs, explicit STOP/unsubscribe inbox messages, and owner-marked opt-outs suppress drafts. Buyer identities are HMAC-pseudonymized with `REPEAT_BUYER_HASH_SECRET` plus the tenant ID. Buddy Live shows one combined report with approval/review links and direct confirmation buttons for supported actions.
 
@@ -58,6 +60,8 @@ Keep `marketplace_listings` statuses current. `ended` and `expired` destinations
 Shelfline: `GET /api/empire/overview` with `X-Read-Key` returns `repricing` with `date`, `marginPct`, `href` and `items[]` (including `id`, `state`, `kind`, `platform`, `sku`, `reason`, `manual`, price fields and, for relists, `newTitle`). After an explicit yes/no, POST `{"id":"<proposal UUID>"}` to `/api/empire/repricing/approve` or `/api/empire/repricing/decline` with a **distinct** `X-Edit-Key`. Keep that key server-side. Buddy Live uses owner confirmation. Decisions apply once to today's stored proposal, not caller-supplied amounts. A changed margin or stale stock requires a new review. Only an Outpost price approval changes the saved price (`applied`). External price edits and relists are approved drafts (`draft`), visible in the daily queue for manual completion, never an automatic marketplace write.
 
 ## Monday profit
+
+True profit per sale = sale price + buyer-paid shipping (order total minus item prices and eBay-collected tax) − refunds − item cost − eBay final value and other fees − shipping labels (eBay labels from Finances plus Shippo labels). Fees and eBay label costs come from eBay Finances `getTransactions` (sell.finance scope) and are cached in `ebay_finance_transactions`; any sale missing a fee or cost is marked incomplete, never guessed. The `weekly_profit` step uses the same cached numbers for orders it has, and keeps the estimate for the rest. Sales that have no `orders` row yet have no true profit until they are imported.
 
 The `weekly_profit` step stores `weeklyProfit` in Monday's Morning Run and displays it in Buddy Live. The period is the previous Monday through Sunday in `MORNING_RUN_TIMEZONE`, including daylight-saving weeks. It uses paid USD order lines, preferring the sold date, then recognized platform dates, then receipt time. `order_items.unit_cost` is per unit; `seller_fees` and `seller_shipping_cost` are **line totals**, net of buyer shipping. If not supplied, the report labels estimates using current product cost and the existing fee/postage calculator. Missing revenue/cost, currencies other than USD and missing lines are excluded and counted.
 

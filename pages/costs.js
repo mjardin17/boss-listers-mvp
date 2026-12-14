@@ -88,6 +88,110 @@ function useCsvFile(onText) {
   );
 }
 
+// True profit: per week and per sale, from eBay Finances fees and label costs.
+// Also the sold items that may match more than one eBay order, waiting for a yes or no.
+const usd = (n) => (n == null || !Number.isFinite(Number(n)) ? "—" : `${Number(n) < 0 ? "-" : ""}$${Math.abs(Number(n)).toFixed(2)}`);
+function TrueProfit() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [busyId, setBusyId] = useState("");
+
+  async function load() {
+    try {
+      const r = await authedFetch("/api/costs/profit");
+      const j = await r.json();
+      if (!r.ok || j.ok === false) throw new Error(j.error || "True profit could not be read.");
+      setData(j);
+      setErr("");
+    } catch (e) { setErr(e.message || "True profit could not be read."); }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function decide(id, action) {
+    setBusyId(id); setErr("");
+    try {
+      const r = await authedFetch("/api/costs/profit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action }) });
+      const j = await r.json();
+      if (!r.ok || j.ok === false) throw new Error(j.error || "That decision could not be saved.");
+      await load();
+    } catch (e) { setErr(e.message || "That decision could not be saved."); }
+    finally { setBusyId(""); }
+  }
+
+  if (!data) return <section className="costs-panel" aria-label="True profit"><h2>True profit</h2><p className="costs-note">{err || "Loading true profit…"}</p></section>;
+  const weeks = data.weeks || [];
+  const sales = data.sales || [];
+  const unsure = data.unsure || [];
+  return (
+    <>
+      <section className="costs-panel" aria-label="True profit">
+        <h2>True profit by week</h2>
+        <p className="costs-note">
+          Sale price, plus what the buyer paid for shipping, minus item cost, eBay fees, shipping labels (eBay and Shippo) and refunds. Fees and eBay label costs come from eBay Finances.
+          {data.financeStatus !== "ok" && <> <b>eBay fees are not current yet.</b> {data.financeDetail || ""}</>}
+        </p>
+        {weeks.length === 0 ? <p className="costs-empty">No sales in the last 120 days yet.</p> : (
+          <table className="costs-table" style={{ width: "100%" }}>
+            <thead><tr><th>Week of</th><th>Sales</th><th>Sales $</th><th>eBay fees</th><th>Labels</th><th>Item cost</th><th>True profit</th><th>Still missing</th></tr></thead>
+            <tbody>
+              {weeks.map((w) => (
+                <tr key={w.start}>
+                  <td>{w.start}</td><td>{w.orders}</td><td>{usd(w.revenue + w.buyerShipping)}</td><td>{usd(-w.fees)}</td><td>{usd(-w.labelCost)}</td><td>{usd(-w.itemCost)}</td>
+                  <td><b>{usd(w.net)}</b></td><td>{w.incomplete || "0"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="costs-panel" aria-label="Profit per sale">
+        <h2>True profit per sale</h2>
+        {sales.length === 0 ? <p className="costs-empty">No sales yet.</p> : (
+          <table className="costs-table" style={{ width: "100%" }}>
+            <thead><tr><th>Sold</th><th>Item</th><th>Sale + shipping paid</th><th>eBay fees</th><th>Labels</th><th>Item cost</th><th>True profit</th></tr></thead>
+            <tbody>
+              {sales.map((s) => (
+                <tr key={s.key}>
+                  <td>{s.soldAt ? String(s.soldAt).slice(0, 10) : "—"}</td>
+                  <td title={s.orderId}>{s.title || s.orderId}</td>
+                  <td>{usd(s.revenue + s.buyerShipping - (s.refundAmount || 0))}</td>
+                  <td>{usd(-(s.ebayFinalValueFee + s.ebayOtherFees))}</td>
+                  <td>{usd(-s.labelCost)}</td>
+                  <td>{usd(-s.itemCost)}</td>
+                  <td><b>{usd(s.net)}</b>{!s.complete && <span className="costs-note" title={(s.missing || []).join(", ")}> · incomplete</span>}{s.refunded ? " · refunded" : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="costs-panel" aria-label="Sale matches" id="sale-matches">
+        <h2>Confirm sale matches</h2>
+        <p className="costs-note">These sold items fit more than one eBay order, or fit one loosely. Confirm the right order, or reject it so it is not counted.</p>
+        {unsure.length === 0 ? <p className="costs-empty">Nothing waiting for you.</p> : (
+          <table className="costs-table" style={{ width: "100%" }}>
+            <thead><tr><th>SKU</th><th>eBay order</th><th>Why unsure</th><th>Decide</th></tr></thead>
+            <tbody>
+              {unsure.map((u) => (
+                <tr key={u.id}>
+                  <td>{u.sku}</td><td>{u.orderId}</td><td>{(u.reasons || []).join("; ")}</td>
+                  <td>
+                    <button className="costs-btn primary tiny" disabled={busyId === u.id} onClick={() => decide(u.id, "confirm")}>Yes, it matches</button>{" "}
+                    <button className="costs-btn quiet tiny" disabled={busyId === u.id} onClick={() => decide(u.id, "reject")}>No</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {err && <p className="costs-err" role="alert">{err}</p>}
+      </section>
+    </>
+  );
+}
+
 export default function CostsPage() {
   const [ready, setReady] = useState(false);
   const [items, setItems] = useState([]);
@@ -259,11 +363,13 @@ export default function CostsPage() {
       </header>
 
       <div className="costs-body">
+        <TrueProfit />
+
         <section className="costs-panel" aria-label="Import costs">
           <h2>Import costs from a CSV</h2>
           <p className="costs-note">A row per item: sku,cost. Matching SKUs are updated; anything that does not match a product is reported as unmatched.</p>
           <form onSubmit={(e) => { e.preventDefault(); const el = e.target.elements.csv; importCsv(el.value); el.value = ""; }}>
-            <textarea name="csv" rows={4} placeholder="sku,cost&#10;CARD-001,4.50&#10;BOOK-002,12.00" style={{width:"100%",font:13px ui-monospace,SFMono-Regular,Menlo,monospace,padding:8px,borderRadius:8px,border:"1px solid #33425a",background:"#0c121c",color:"#f1e9d6"}} required /></textarea>
+            <textarea name="csv" rows={4} placeholder="sku,cost&#10;CARD-001,4.50&#10;BOOK-002,12.00" style={{width:"100%",font:"13px ui-monospace,SFMono-Regular,Menlo,monospace",padding:"8px",borderRadius:"8px",border:"1px solid #33425a",background:"#0c121c",color:"#f1e9d6"}} required></textarea>
             <div style={{display:"flex",gap:8,alignItems:"center",marginTop:10}}>
               <button className="costs-btn primary" disabled={busy}>Import CSV</button>
               <button type="button" className="costs-btn quiet" disabled={busy} onClick={() => importCsv("sku,cost\nEXAMPLE-SKU,9.99\n")}>Try the example</button>
