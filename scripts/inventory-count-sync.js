@@ -10,6 +10,7 @@
 // Automatic mode only changes the BossListers count, and only where eBay is the proof: a sold
 // or ended listing goes to 0, a changed eBay quantity is copied. It never writes to a selling
 // site. Anything else is held and reported. Each run adds one line to logs/inventory-sync.log.
+// It also saves listings that are new on eBay (lib/ebayNewListings.js), so nobody has to import them.
 //
 // Whatnot (automatic mode, when WHATNOT_API_TOKEN is set), quantities only:
 //   - a new Whatnot order for an eBay-synced item lowers that eBay listing (config
@@ -37,6 +38,8 @@ const { XMLParser } = require("fast-xml-parser");
 const fs = require("fs");
 const path = require("path");
 const { planCounts, classifyEbayItem, autoSteps, groupModesFor } = require("../lib/inventoryCountPlan");
+const { planNewListings, newListingsStep } = require("../lib/ebayNewListings");
+const { EtsyConnector, TikTokShopConnector } = require("../lib/channels/apiConnectors");
 
 const CONFIRM_WORD = "SYNC_ONE_ITEM";
 const AUTO_CONFIRM_WORD = "SYNC_ALL_SAFE";
@@ -65,7 +68,7 @@ async function readEbay(tenantId) {
       variations.set(String(l.ebayListingId), bySku);
     }
   }
-  return { map, variations, fetcher };
+  return { map, variations, fetcher, listings };
 }
 
 async function readShopify() {
@@ -211,7 +214,7 @@ async function main() {
   console.log = () => {}; // the fetchers are chatty; keep the report readable
   let products, listings, ebay, shopify;
   try {
-    products = await rest(`products?select=id,sku,quantity,status,ebay_listing_id,last_ebay_quantity&tenant_id=eq.${tenantId}&limit=5000`);
+    products = await rest(`products?select=id,sku,title,quantity,status,ebay_listing_id,last_ebay_quantity&tenant_id=eq.${tenantId}&limit=5000`);
     listings = await rest(`marketplace_listings?select=id,product_id,listed_quantity&marketplace=eq.shopify&tenant_id=eq.${tenantId}&limit=5000`);
     ebay = await readEbay(tenantId);
     shopify = args.shopify ? await readShopify() : { map: new Map(), gql: null }; // default: eBay and the database only
@@ -240,11 +243,23 @@ async function main() {
     // Then the recorded Etsy/TikTok listings follow the count back down (and up).
     const etsyQty = await etsyQuantityStep({ tenantId, products });
     const tiktokQty = await tiktokQuantityStep({ products });
+    const added = await newListingsStep({ tenantId, listings: ebay.listings, products, blocked: plan.blocked });
+    if (added) {
+      result.newListings = added;
+      result.failed.push(...added.failed);
+      for (const a of added.added) console.log(`  NEW ${a.sku}: ${a.title} (${a.quantity})`);
+      for (const h of added.held) console.log(`  HELD ${h.sku}: ${h.reason}`);
+    }
     if (etsySales || etsyQty) result.etsy = { ...(etsySales ? { sales: etsySales.sales } : {}), ...(etsyQty || {}) };
     if (tiktokSales || tiktokQty) result.tiktok = { ...(tiktokSales ? { sales: tiktokSales.sales } : {}), ...(tiktokQty || {}) };
     logRun(result, ebay.map.size);
     if (result.blocked || result.failed.length) process.exitCode = 1;
     return;
+  }
+  if (!args.live) {
+    const fresh = planNewListings({ listings: ebay.listings, products });
+    for (const l of fresh.add) console.log(`  would add ${l.sku}: ${l.title} (${l.quantity})`);
+    for (const h of fresh.held) console.log(`  would hold ${h.sku}: ${h.reason}`);
   }
   if (!args.live) { console.log(`\nPREVIEW ONLY. Nothing was changed.`); return; }
 
@@ -566,7 +581,7 @@ async function tiktokSalesStep({ tenantId, products, config, rest = null, deps =
   }
   try {
     const connector = deps.tiktok || new TikTokShopConnector();
-    const orders = await connector.searchOrders({ createTimeGe: state.since || 0 });
+    const orders = await connector.searchOrders({ tenantId, createTimeGe: state.since || 0 });
     for (const order of orders) {
       const id = String(order.order_id);
       if ((state.seen || []).includes(id)) continue;
@@ -734,7 +749,7 @@ function logWhatnotChange(change) {
 
 /** One line per run, so anyone can see when it last ran and what it did. */
 function logRun(result, ebayLive) {
-  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
+  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.newListings ? { newListings: result.newListings } : {}), ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
 }
 
 module.exports = {
