@@ -60,6 +60,20 @@ test("an item with no cost recorded is left out of the cost, not counted as zero
   assert.equal(r.complete, false);
 });
 
+test("a sale marked refunded is not income even when eBay's fee records are missing", () => {
+  const r = T.trueOrderProfit({ order: { ...ebayOrder(), order_status: "refunded" }, finance: null });
+  assert.equal(r.refunded, true);
+  assert.equal(r.refundAmount, ebayOrder().total_price);
+  assert.equal(r.complete, false);
+  assert.ok(r.net <= 0);
+});
+
+test("a total is only called profit when nothing is missing", () => {
+  assert.equal(T.periodText("Last 7 days", { net: 12.5, sales: 1, incomplete: 0 }), "Last 7 days: $12.50 true profit on 1 sale.");
+  const unsure = T.periodText("Last 7 days", { net: 42.97, sales: 2, incomplete: 2 });
+  assert.match(unsure, /\$42\.97 from 2 sales before unknown fees and costs\. Not profit yet: 2 of 2/);
+});
+
 test("a refund takes the refunded amount off the sale", () => {
   const r = T.trueOrderProfit({ order: ebayOrder(), finance: { ...finance, refunded: true, refundAmount: 40 } });
   assert.equal(r.refunded, true);

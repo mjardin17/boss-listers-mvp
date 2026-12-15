@@ -89,7 +89,7 @@ export function buildMorningSteps({
   }
   const { recentOrders, weeklyStep } = require("../../../lib/buddy/weeklyProfit");
   const { syncEbayFinances } = require("../../../lib/ebayFinances");
-  const { loadTrueProfit, groupByWeek } = require("../../../lib/trueProfit");
+  const { loadTrueProfit, groupByWeek, periodText } = require("../../../lib/trueProfit");
   let sales: any[],
     sources: any[] = [],
     skipSold = false;
@@ -593,14 +593,13 @@ export function buildMorningSteps({
       const week7 = truth.rows.filter((r: any) => Date.parse(r.soldAt || "") >= cutoff);
       const net7 = Math.round(week7.reduce((sum: number, r: any) => sum + r.net, 0) * 100) / 100;
       const incomplete = week7.filter((r: any) => !r.complete).length;
-      const money = (n: number) => `$${Number(n || 0).toFixed(2)}`;
       const parts = [];
       parts.push(
         lastFull
-          ? `Week of ${lastFull.start}: ${money(lastFull.net)} true profit on ${lastFull.orders} sale${lastFull.orders === 1 ? "" : "s"} (${lastFull.incomplete} still missing a fee or cost).`
+          ? periodText(`Week of ${lastFull.start}`, { net: lastFull.net, sales: lastFull.orders, incomplete: lastFull.incomplete })
           : "No completed week of true profit yet.",
       );
-      parts.push(`Last 7 days: ${money(net7)} on ${week7.length} sale${week7.length === 1 ? "" : "s"} (${incomplete} incomplete).`);
+      parts.push(periodText("Last 7 days", { net: net7, sales: week7.length, incomplete }));
       if (truth.financeStatus !== "ok")
         parts.push("eBay fees are not current: the Finances read has not succeeded yet.");
       return {

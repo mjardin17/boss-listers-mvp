@@ -39,6 +39,7 @@ const fs = require("fs");
 const path = require("path");
 const { planCounts, classifyEbayItem, autoSteps, groupModesFor } = require("../lib/inventoryCountPlan");
 const { planNewListings, newListingsStep } = require("../lib/ebayNewListings");
+const { ordersStep } = require("../lib/ebayOrderSync");
 const { EtsyConnector, TikTokShopConnector } = require("../lib/channels/apiConnectors");
 
 const CONFIRM_WORD = "SYNC_ONE_ITEM";
@@ -250,6 +251,13 @@ async function main() {
       for (const a of added.added) console.log(`  NEW ${a.sku}: ${a.title} (${a.quantity})`);
       for (const h of added.held) console.log(`  HELD ${h.sku}: ${h.reason}`);
     }
+    // Orders last, with freshly read products, so a sale of an item saved a moment ago finds its SKU.
+    const orders = await ordersStep({ tenantId, rest, products: added?.added.length ? await rest(`products?select=sku,ebay_listing_id&tenant_id=eq.${tenantId}&limit=5000`).catch(() => products) : products });
+    if (orders) {
+      result.orders = orders;
+      result.failed.push(...orders.failed);
+      console.log(`  ORDERS: saved ${orders.saved.length}, changed ${orders.updated.length}, failed ${orders.failed.length}`);
+    }
     if (etsySales || etsyQty) result.etsy = { ...(etsySales ? { sales: etsySales.sales } : {}), ...(etsyQty || {}) };
     if (tiktokSales || tiktokQty) result.tiktok = { ...(tiktokSales ? { sales: tiktokSales.sales } : {}), ...(tiktokQty || {}) };
     logRun(result, ebay.map.size);
@@ -260,6 +268,10 @@ async function main() {
     const fresh = planNewListings({ listings: ebay.listings, products });
     for (const l of fresh.add) console.log(`  would add ${l.sku}: ${l.title} (${l.quantity})`);
     for (const h of fresh.held) console.log(`  would hold ${h.sku}: ${h.reason}`);
+    const orders = await ordersStep({ tenantId, rest, products, dryRun: true });
+    for (const o of orders?.saved || []) console.log(`  would save eBay order ${o.orderId} (${o.status})`);
+    for (const o of orders?.updated || []) console.log(`  would change eBay order ${o.orderId}: ${o.from} -> ${o.to}`);
+    for (const f of orders?.failed || []) console.log(`  ${f.reason}`);
   }
   if (!args.live) { console.log(`\nPREVIEW ONLY. Nothing was changed.`); return; }
 
@@ -749,7 +761,7 @@ function logWhatnotChange(change) {
 
 /** One line per run, so anyone can see when it last ran and what it did. */
 function logRun(result, ebayLive) {
-  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.newListings ? { newListings: result.newListings } : {}), ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
+  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.newListings ? { newListings: result.newListings } : {}), ...(result.orders ? { orders: result.orders } : {}), ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
 }
 
 module.exports = {

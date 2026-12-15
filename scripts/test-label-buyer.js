@@ -395,6 +395,18 @@ test("an order that already has tracking is refused before any money moves", asy
   assert.match(out.message, /already carries tracking \(1ZOLD\); nothing was bought/);
 });
 
+test("a canceled, refunded or already shipped order never buys a label", async () => {
+  for (const order_status of ["cancelled", "cancel_requested", "refunded", "shipped"]) {
+    const db = fakeDb({ orders: [orderRow({ order_status })] });
+    const fail = async () => {
+      throw new Error("must not call any API");
+    };
+    const out = await labelBuyer.approveAndBuy(db, OWNER, DATE, "plan-1", { token: "tok", shippoToken: "ship-tok", request: fail, shippoRequest: fail });
+    assert.equal(out.state, "failed");
+    assert.match(out.message, new RegExp(`already marked ${order_status}, so no label was bought`));
+  }
+});
+
 test("without a Shippo token the plan fails closed with a plain reason", async () => {
   const db = fakeDb();
   const saved = process.env.SHIPPO_API_TOKEN;

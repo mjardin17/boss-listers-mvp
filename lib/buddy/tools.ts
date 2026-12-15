@@ -26,6 +26,7 @@ export type Product = {
 import type { IntakeItem } from "../intake/store";
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
 import { buildBrokenListingRepairs } from "./brokenListings";
+import { paidOrder, waitsToShip } from "../ads/brain";
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
@@ -259,6 +260,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const orders = fetchedOrders.filter((o) => {
       const t = new Date(o.sold_at || "").getTime();
       return (
+        paidOrder(o) &&
         Number.isFinite(t) &&
         t >= new Date(since).getTime() &&
         (name !== "morning_money" || t < new Date(yesterdayStart.getTime() + 86400000).getTime())
@@ -270,9 +272,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         new Date((deps.now ? deps.now() : Date.now()) - 30 * 86400000).toISOString(),
       );
       const ship = pending
-        .filter(
-          (o) => !/shipped|fulfilled|delivered/i.test(String(o.fulfillment_status || o.order_status || "")),
-        )
+        .filter((o) => waitsToShip(o))
         .slice(0, 20)
         .map((o) => ({
           id: o.marketplace_order_id || o.id,

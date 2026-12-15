@@ -3,6 +3,7 @@
 const { createClient } = require("@supabase/supabase-js");
 const { EbayConnector, ShopifyConnector } = require("../lib/channels/apiConnectors");
 const { platformSoldAt } = require("../lib/orderDates");
+const ebayOrderSync = require("../lib/ebayOrderSync");
 
 function parseArgs(argv = []) {
   const options = { apply: false, limit: 500, days: 90 };
@@ -119,26 +120,7 @@ function normalizeMarketplaceEvent(event) {
 
 async function fetchRecentEbayOrders({ tenantId, clients, fetchImpl = fetch, days = 90, limit = 500 }) {
   if (!clients.ebayTokenPromise) clients.ebayTokenPromise = clients.ebay._getAccessToken(tenantId);
-  const token = await clients.ebayTokenPromise;
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86_400_000);
-  const rows = [];
-  for (let offset = 0; offset < limit; offset += 100) {
-    const filter = `creationdate:[${start.toISOString()}..${end.toISOString()}]`;
-    const pageLimit = Math.min(100, limit - offset);
-    const query = new URLSearchParams({ filter, limit: String(pageLimit), offset: String(offset) });
-    const response = await fetchImpl(`${EbayConnector.apiBase()}/sell/fulfillment/v1/order?${query}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) throw new Error(`eBay order list failed (HTTP ${response.status})`);
-    const body = await response.json();
-    const page = Array.isArray(body.orders) ? body.orders : [];
-    rows.push(...page);
-    const total = Number(body.total);
-    if (!page.length || page.length < pageLimit || (body.total != null && Number.isFinite(total) && rows.length >= total)) break;
-  }
-  return rows;
+  return ebayOrderSync.fetchRecentEbayOrders({ token: await clients.ebayTokenPromise, fetchImpl, days, limit });
 }
 
 async function fetchRecentShopifyOrders({ tenantId, clients, fetchImpl = fetch, days = 90, limit = 500 }) {
