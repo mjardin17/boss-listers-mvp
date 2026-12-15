@@ -12,7 +12,8 @@ import { AiUnavailableError, listLocalModels } from "../../../lib/assistant/prov
 const { findRelevantMemory, memoryPrompt, recordOutcome, persistLesson, recordFailureRule } = require("../../../lib/buddy/memory");
 const { ensureOllama } = require("../../../lib/buddy/ollama");
 const { parseBuilderCommand } = require("../../../lib/buddy/builderIntent");
-const { runBuilderPrompt } = require("../../../lib/buddy/builderRunner");
+import { runBuilderPrompt } from "../../../lib/buddy/builderRunner";
+const { browser } = require("../../../lib/buddy/browser");
 
 const { requireSession } = require("../../../lib/requireSession");
 export const config = { maxDuration: 300 };
@@ -40,6 +41,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const ownerTenantId = String(process.env.PLATFORM_OWNER_TENANT_ID || "").trim();
     if (!ownerTenantId || String(session.tenantId).toLowerCase() !== ownerTenantId.toLowerCase()) {
       return res.status(403).json({ ok: false, error: "Josh's saved builder chats are only available to the BossListers owner account." });
+    }
+    if (builderCommand.action === "open") {
+      const targets = Array.isArray(builderCommand.chats) && builderCommand.chats.length ? builderCommand.chats : [builderCommand.chat];
+      const opened = [];
+      for (const chat of targets) {
+        await browser.openBuilderTab({ id: chat.id, url: chat.url, label: chat.name });
+        opened.push(chat.name);
+      }
+      return res.status(200).json({
+        ok: true,
+        reply: `Opened ${opened.join(" and ")} in Buddy's saved browser profile. Use "Open for sign-in" under AI builder chats on /buddy-live to view and sign in if the page asks.`,
+        actions: [],
+        workflow: "builder-chat",
+        navigate: "/buddy-live",
+      });
     }
     if (builderCommand.needsText) {
       return res.status(200).json({ ok: true, reply: `What would you like me to send to ${builderCommand.chat.name}? Tell me the prompt, then say “send this to ${builderCommand.chat.name}.”`, actions: [], workflow: "builder-chat" });

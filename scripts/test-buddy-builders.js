@@ -45,6 +45,10 @@ test("natural commands route to the named builder and reuse the previous user me
   assert.equal(ask.prompt, "fix the broken mobile layout");
   assert.equal(parseBuilderCommand("could you ask AI Studio to update the title")?.prompt, "update the title");
   assert.equal(parseBuilderCommand("I watched an Arena demo", { previousText: "irrelevant" }), null);
+  const openBoth = parseBuilderCommand("get me to the sign in part for arena and google studios");
+  assert.equal(openBoth.action, "open");
+  assert.deepEqual(openBoth.chats.map((c) => c.name), ["Arena", "AI Studio"]);
+  assert.equal(parseBuilderCommand("pull up AI Studio")?.action, "open");
 });
 
 test("money, upgrades, merges and deletes wait for Josh; Buddy never clicks a spend control", () => {
