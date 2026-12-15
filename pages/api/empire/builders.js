@@ -3,6 +3,7 @@
 // runner and reads the answer back. Needs X-Empire-Key. Logic: lib/empireBuilders.js
 const { requireEmpireKey } = require("../../../lib/requireEmpireKey");
 const { handleEmpireBuilders } = require("../../../lib/empireBuilders");
+import { runBuilderPrompt, resumeBuilderRun } from "../../../lib/buddy/builderRunner";
 
 export const config = { maxDuration: 300 };
 
@@ -13,7 +14,7 @@ export default async function handler(req, res) {
   }
   if (!requireEmpireKey(req, res)) return;
   try {
-    const out = await handleEmpireBuilders({ method: req.method, body: req.body });
+    const out = await handleEmpireBuilders({ method: req.method, body: req.body, deps: { runBuilderPrompt, resumeBuilderRun } });
     return res.status(out.status).json(out.body);
   } catch (error) {
     console.error("[empire/builders]", error.message);
