@@ -179,3 +179,81 @@ test("spending and destructive prompts are not sent before a Josh approval", asy
   assert.equal(result.stage, "needs_approval");
   assert.equal(opened, false);
 });
+
+// ---- Long Arena chats and the review panel that hides the message box ------
+const control = (index, tag, label, extra = {}) => ({ index, tag, role: tag, label, placeholder: "", inputType: "", name: "", autocomplete: "", disabled: false, contenteditable: false, ...extra });
+
+function arenaWithReviewPanel({ closes = true } = {}) {
+  const state = { panel: true, closed: 0, sent: [], rated: 0 };
+  const page = {
+    getByRole: (_role, { name }) => ({ first: () => ({ click: async () => {
+      assert.ok(name.test("Close review panel"));
+      state.closed += 1;
+      if (closes) state.panel = false;
+    } }) }),
+    locator: () => ({ nth: (index) => ({
+      fill: async (text) => { assert.equal(index, 1); state.draft = text; },
+      press: async () => { state.sent.push(state.draft); state.panel = true; },
+      click: async () => { state.rated += 1; },
+    }) }),
+  };
+  const browser = {
+    openBuilderTab: async () => ({ reused: true }),
+    builderPage: () => page,
+    readBuilderTab: async () => ({
+      title: "Arena",
+      body: `Old answer${state.sent.map((text) => `\n\n${text}\n\nAdded the box.`).join("")}${state.panel ? "\nWas this task successful?\nYes\nNo\nKeep working" : ""}`,
+      controls: state.panel
+        ? [control(0, "button", "Create pull request"), control(1, "button", "Close review panel"), control(2, "button", "Yes"), control(3, "button", "No")]
+        : [control(0, "button", "Create pull request"), control(1, "div", "What would you like to do?", { contenteditable: true })],
+    }),
+  };
+  return { state, browser };
+}
+
+const reviewRun = (browser, prompt) => runner.runBuilderPrompt({
+  chat: { id: "arena", name: "Arena", url: "https://arena.ai/agent/123" }, prompt, browser,
+  ollama: { probe: async () => ({ reachable: true, models: [] }) },
+  generate: async () => ({ provider: "local", model: "m", text: "Arena added the box." }),
+  sleep: async () => {}, pollMs: 0,
+});
+
+test("Buddy closes Arena's review panel without rating, so a second message also sends", async () => {
+  const { state, browser } = arenaWithReviewPanel();
+  const first = await reviewRun(browser, "Add a search box.");
+  const second = await reviewRun(browser, "Add a filter box.");
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.deepEqual(state.sent, ["Add a search box.", "Add a filter box."]);
+  assert.equal(second.reply, "Added the box.", "the review question is not part of the answer");
+  assert.equal(state.closed, 2);
+  assert.equal(state.rated, 0);
+});
+
+test("a review panel that will not close fails plainly and sends nothing", async () => {
+  const { state, browser } = arenaWithReviewPanel({ closes: false });
+  const result = await reviewRun(browser, "Add a search box.");
+  assert.equal(result.ok, false);
+  assert.equal(result.sent, false);
+  assert.match(result.message, /could not find the message box/);
+  assert.deepEqual(state.sent, []);
+});
+
+test("file names in a coding chat are not mistaken for a sign-in page", () => {
+  assert.equal(runner.needsSignIn({ title: "Arena", body: "chat", controls: [control(0, "button", "pages/login.js")] }), false);
+  assert.equal(runner.needsSignIn({ title: "Arena", body: "chat", controls: [control(0, "button", "Continue with email")] }), true);
+});
+
+test("a builder tab reads the newest text and asks for controls past the first 100", async () => {
+  let limit = 0;
+  const page = fakePage("about:blank", "Arena");
+  page.locator = () => ({ innerText: async () => `START${"x".repeat(40000)}NEWEST ANSWER` });
+  page.evaluate = async (_fn, max) => { limit = max; return []; };
+  const browser = createBuddyBrowser({ launchPersistentContext: async () => ({ pages: () => [], newPage: async () => page, close: async () => {} }), profileDir: path.join(os.tmpdir(), "buddy-long-chat-test") });
+  await browser.openBuilderTab({ id: "arena", url: "https://arena.ai/agent/123", label: "Arena" });
+  const view = await browser.readBuilderTab("arena");
+  assert.ok(view.body.startsWith("START"));
+  assert.ok(view.body.endsWith("NEWEST ANSWER"));
+  assert.ok(view.body.length < 17000);
+  assert.ok(limit >= 1000);
+});

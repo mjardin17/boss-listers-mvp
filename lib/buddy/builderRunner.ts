@@ -102,9 +102,43 @@ function pickSendButton(controls: BuilderControl[], composerIndex = -1): Builder
   return pool[pool.length - 1] || null;
 }
 
+// Arena covers its message box with this question after every answer. Buddy
+// closes it without rating anything: the rating is Josh's to give.
+const REVIEW_PANEL_CLOSE = /^\s*close review panel\s*$/i;
+const REVIEW_PANEL_TEXT = /\n\s*Was this task successful\?[\s\S]*$/;
+const COMPOSER_ATTEMPTS = 20;
+const COMPOSER_POLL_MS = 500;
+
+/**
+ * Waits for the page to settle, closes a review panel that hides the message
+ * box, and returns the box only after two reads agree on where it is. A page
+ * that is still loading moves its controls, so one read is not enough.
+ */
+async function readyComposer({ read, page, sleep }: { read: () => Promise<any>; page: () => any; sleep: (ms: number) => Promise<void> }): Promise<{ view: any; composer: BuilderControl | null; signIn: boolean }> {
+  let view: any = null;
+  let lastSpot = "";
+  for (let attempt = 0; attempt < COMPOSER_ATTEMPTS; attempt += 1) {
+    if (attempt) await sleep(COMPOSER_POLL_MS);
+    view = await read();
+    if (needsSignIn(view)) return { view, composer: null, signIn: true };
+    const controls: BuilderControl[] = view.controls || [];
+    if (controls.some((control) => control.tag === "button" && REVIEW_PANEL_CLOSE.test(control.label))) {
+      // A failed click is retried on the next pass.
+      await page().getByRole("button", { name: REVIEW_PANEL_CLOSE }).first().click({ timeout: 3000 }).catch(() => {});
+      lastSpot = "";
+      continue;
+    }
+    const composer = pickComposer(controls);
+    const spot = composer ? `${composer.index}/${controls.length}` : "";
+    if (composer && spot === lastSpot) return { view, composer, signIn: false };
+    lastSpot = spot;
+  }
+  return { view, composer: null, signIn: false };
+}
+
 /** The builder's answer, taken from the transcript after the prompt we sent. */
 function extractReply(body: string, prompt: string): string {
-  const text = String(body || "");
+  const text = String(body || "").replace(REVIEW_PANEL_TEXT, "");
   const needle = String(prompt || "").trim();
   if (needle) {
     const index = text.lastIndexOf(needle);
@@ -142,7 +176,9 @@ async function waitForReply({ read, before, timeoutMs = 120000, pollMs = 1500, s
 /** True when the page is asking Josh to sign in. Buddy never fills that in. */
 function needsSignIn(view: { title?: string; body?: string; controls?: BuilderControl[] }): boolean {
   const controls = view?.controls || [];
-  if (controls.some((control) => SECRET_FIELD.test(`${control.inputType} ${control.name} ${control.autocomplete} ${control.label}`))) return true;
+  // File names in a coding chat ("pages/login.js") are not sign-in fields.
+  const isFileName = (control: BuilderControl) => control.tag === "button" && /[\\/]|\.[a-z]{1,5}$/i.test(String(control.label || "").trim());
+  if (controls.some((control) => !isFileName(control) && SECRET_FIELD.test(`${control.inputType} ${control.name} ${control.autocomplete} ${control.label}`))) return true;
   const title = String(view?.title || "");
   if (/sign\s?in|log\s?in|sign up|login/i.test(title)) return true;
   const body = String(view?.body || "").slice(0, 400);
@@ -266,14 +302,20 @@ async function runBuilderPrompt({
   log.push(tab.reused ? `Reused the ${shape.name} tab.` : `Opened ${shape.name} in its own tab.`);
 
   let view: any;
+  let composer: BuilderControl | null = null;
+  let signIn = false;
   try {
-    view = await taskBrowser.readBuilderTab(shape.id);
+    ({ view, composer, signIn } = await readyComposer({
+      read: () => taskBrowser.readBuilderTab(shape.id),
+      page: () => taskBrowser.builderPage(shape.id),
+      sleep,
+    }));
   } catch (error: any) {
     const message = String(error?.message || "Buddy could not read that builder page.").slice(0, 200);
     return finish({ ok: false, stage: "failed", run, message: `Buddy could not read the ${shape.name} page: ${message}`, error: message });
   }
 
-  if (needsSignIn(view)) {
+  if (signIn) {
     log.push("The page asks Josh to sign in. Buddy stopped.");
     return finish({
       ok: false,
@@ -284,7 +326,6 @@ async function runBuilderPrompt({
     });
   }
 
-  const composer = pickComposer(view.controls || []);
   if (!composer) {
     const message = `Buddy could not find the message box on the ${shape.name} page. Check the saved chat URL.`;
     await recordFailureRule({ tenantId, task: `builder ${shape.name}`, result: message }).catch(() => {});
