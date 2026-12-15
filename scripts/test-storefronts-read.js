@@ -102,7 +102,7 @@ test("readSold: returns orders when the read works", async () => {
   const { fetchImpl } = fakeEbay({ orderBody: body });
   const r = await readSold(BASE, {}, fetchImpl);
   assert.strictEqual(r.available, true);
-  assert.deepStrictEqual(r.orders, [{ orderId: "O1", soldAt: "2026-12-01T15:30:00Z", createdAt: "2026-12-01T15:30:00Z", total: "9.99", currency: "USD", status: "FULFILLED", items: ["Book"], lineItems: [{ itemId: "L1", sku: "BK-1", title: "Book", quantity: 2, total: null }] }]);
+  assert.deepStrictEqual(r.orders, [{ orderId: "O1", soldAt: "2026-12-01T15:30:00Z", createdAt: "2026-12-01T15:30:00Z", total: "9.99", currency: "USD", status: "FULFILLED", paymentStatus: null, cancelState: null, items: ["Book"], lineItems: [{ itemId: "L1", sku: "BK-1", title: "Book", quantity: 2, total: null }] }]);
 });
 
 test("readFacebook: token goes in headers and never in the URL", async () => {
