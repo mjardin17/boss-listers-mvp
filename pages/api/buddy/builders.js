@@ -11,7 +11,7 @@
 const { requireOwnerSession } = require("../../../lib/requireSession");
 const { browser } = require("../../../lib/buddy/browser");
 const { listBuilderChats, saveBuilderChat, deleteBuilderChat, findBuilderChat } = require("../../../lib/buddy/builderChats");
-const { runBuilderPrompt, resumeBuilderRun, listBuilderRuns } = require("../../../lib/buddy/builderRunner");
+import { runBuilderPrompt, resumeBuilderRun, listBuilderRuns } from "../../../lib/buddy/builderRunner";
 
 export const config = { maxDuration: 300 };
 

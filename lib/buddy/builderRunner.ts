@@ -417,7 +417,7 @@ async function resumeBuilderRun(runId: string, options: any = {}) {
   return runBuilderPrompt({ chat, prompt: run.prompt, approved: true, ...options });
 }
 
-module.exports = {
+export {
   runBuilderPrompt,
   resumeBuilderRun,
   listBuilderRuns,
