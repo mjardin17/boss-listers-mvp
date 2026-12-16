@@ -24,7 +24,7 @@ import sys
 from crop_card import (CARD_H, CARD_W, _edge_masks, _ratio_error, _sat_mask, crop_card, cv2,
                        load_bgr, np, refine_quad, skin_mask)
 from card_art import closest
-from card_fit import edge_map, missed, repair
+from card_fit import edge_map, missed, repair, settle
 
 WORK_SIZE = 1600
 MIN_CARD_AREA = 0.006   # of the photo: about 100 cards would still fit
@@ -158,9 +158,9 @@ def _is_square(q):
     """Right-angle corners and matching opposite sides, allowing for the camera angle."""
     sides = [q[(k + 1) % 4] - q[k] for k in range(4)]
     lengths = [float(np.linalg.norm(v)) for v in sides]
-    if min(lengths) < 8 or any(not 0.82 < lengths[k] / lengths[k + 2] < 1.22 for k in (0, 1)):
+    if min(lengths) < 8 or any(not 0.78 < lengths[k] / lengths[k + 2] < 1.28 for k in (0, 1)):
         return False
-    return all(abs(float(np.dot(sides[k], sides[(k + 1) % 4]))) < 0.2 * lengths[k] * lengths[(k + 1) % 4] for k in range(4))
+    return all(abs(float(np.dot(sides[k], sides[(k + 1) % 4]))) < 0.3 * lengths[k] * lengths[(k + 1) % 4] for k in range(4))
 
 
 def _clockwise(pts):
@@ -247,11 +247,15 @@ def _is_page(quad, others):
     return len(same) >= 3 and sum(same) > 0.45 * area
 
 
-def pick_cards(quads, strength):
+def pick_cards(quads, strength, edges):
     """Find the card size that explains most of the photo, then one outline per card."""
     merged = _merge(quads)
     plain = [q for q, _ in merged]
     merged = [(q, v) for q, v in merged if not _is_page(q, plain)]
+    # Straighten each outline before judging it. A leaning card in a close-up was thrown out because its
+    # rough outline was a little off, and the halves of its neighbour were taken for cards instead.
+    merged = [(settle(q, edges), v) for q, v in merged]
+    merged = [(q, v) for q, v in merged if _is_square(q)]
     trust = {id(q): _support(q, strength) - 2 * _ratio_error(q) + 0.02 * min(v, 8) for q, v in merged}
     merged = [(q, trust[id(q)]) for q, _ in merged if trust[id(q)] > 0.5]
     merged.sort(key=lambda m: -m[1])
@@ -283,6 +287,17 @@ def _tighten(small, quad, strength):
     return quad
 
 
+def _cut_off(rect, w, h, kept):
+    """A card that runs out of the photo. It would be saved as half a card, and again from the next photo."""
+    edge = 0.012 * max(w, h)
+    x, y = rect[:, 0], rect[:, 1]
+    at_edge = x.min() < edge or y.min() < edge or x.max() > w - edge or y.max() > h - edge
+    # Half a card is card shaped too, so whole cards in the same photo are the better measure.
+    if kept:
+        return at_edge and cv2.contourArea(rect) < 0.8 * float(np.median([cv2.contourArea(q) for q in kept]))
+    return at_edge and _ratio_error(rect) > MAX_RATIO_ERROR
+
+
 def _from_boxes(small, boxes, kept):
     h, w = small.shape[:2]
     added = []
@@ -293,6 +308,8 @@ def _from_boxes(small, boxes, kept):
             continue
         if any(_shared(rect, k) > SAME_CARD_OVERLAP for k in kept + [q for q, _ in added]):
             continue
+        if _cut_off(rect, w, h, kept):
+            continue
         pad = 0.08 * max(x1 - x0, y1 - y0)
         cx0, cy0 = int(max(0, (x0 - pad) * w)), int(max(0, (y0 - pad) * h))
         cx1, cy1 = int(min(w, (x1 + pad) * w)), int(min(h, (y1 + pad) * h))
@@ -302,7 +319,8 @@ def _from_boxes(small, boxes, kept):
             local += _quads(mask, patch.shape[0] * patch.shape[1], min_area=0.4)
         if local:
             best = max(local, key=cv2.contourArea) + np.float32([cx0, cy0])
-            added.append((best, "outline"))
+            if all(_shared(best, k) < SAME_CARD_OVERLAP for k in kept + [q for q, _ in added]):
+                added.append((best, "outline"))
         else:
             added.append((rect, "reader_box"))
     return added
@@ -333,13 +351,13 @@ def detect(path, out_dir, single=False, boxes=()):
     for mask, cut in _bridge_cuts(small):
         quads += _quads(mask, area, MIN_CARD_AREA * 0.6, cut)
     strength = _edge_strength(small)
-    kept = pick_cards(quads, strength)
+    edges = edge_map(strength, _table_distance(small))
+    kept = pick_cards(quads, strength, edges)
     if single:
         kept = sorted(kept, key=cv2.contourArea, reverse=True)[:1]
     if single and one:
         outlines = one
     else:
-        edges = edge_map(strength, _table_distance(small))
         outlines, size = repair([_tighten(small, q, strength) for q in kept], edges)
         if size is not None and not single:
             outlines = outlines + missed(outlines, size, edges, _shared)

@@ -295,3 +295,23 @@ test("the page is told which models could be used without spending anything", ()
   assert.equal(providerStatus({ env: { OPENAI_API_KEY: "paid-key" }, allowPaid: true }).find((row) => row.provider === "openai").allowed, true);
   assert.equal(local.ready, null);
 });
+
+test("photos fall back to Groq's free reader, two at a time", async () => {
+  const photo = { mediaType: "image/jpeg", base64: "YQ==" };
+  const sent = [];
+  const options = {
+    freeOnly: true,
+    env: { GROQ_API_KEY: "practice" },
+    hold: (provider) => (provider === "local" ? "off" : null),
+    fetchImpl: async (url, init) => {
+      sent.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '{"ok":true}' } }] }) };
+    },
+  };
+  const result = await generateText({ prompt: "Read these", images: [photo, photo] }, options);
+  assert.equal(result.provider, "groq");
+  assert.equal(sent[0].body.messages[0].content.filter((part) => part.type === "image_url").length, 2);
+  sent.length = 0;
+  await assert.rejects(generateText({ prompt: "Read these", images: [photo, photo, photo] }, options));
+  assert.equal(sent.length, 0, "three photos are never sent, because the free plan refuses them");
+});

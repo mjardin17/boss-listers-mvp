@@ -133,6 +133,11 @@ def _corners(quad, strength, reach):
     return best
 
 
+def settle(quad, strength):
+    """Move a rough outline's corners onto the card's edge."""
+    return _corners(quad, strength, 0.03 * float(np.sqrt(cv2.contourArea(quad) / CARD_RATIO)))
+
+
 def repair(quads, strength):
     """@return the same cards with every outline the shared size, and that size (None when unknown)."""
     if len(quads) < MIN_CARDS:

@@ -75,6 +75,10 @@ const FREE_PROVIDERS: Record<FreeProviderId, { url: string; keyVar: string; mode
   huggingface: { url: "https://router.huggingface.co/v1/chat/completions", keyVar: "HF_TOKEN", modelVar: "ASSISTANT_HF_MODEL", model: "meta-llama/Llama-3.1-8B-Instruct", jsonMode: false },
 };
 
+// Groq's free photo reader. Two card-sized photos already use most of its free minute.
+const GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+const GROQ_MAX_IMAGES = 2;
+
 const FREE_GEMINI_MODELS = new Set(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"]);
 
 function isFreeOpenRouterModel(model: string) {
@@ -92,7 +96,7 @@ export type AiRequest = {
   prompt: string;
   temperature?: number;
   maxTokens?: number;
-  /** Photos for the model to look at. Only vision-capable providers (local, Gemini, OpenAI, Anthropic) take part. */
+  /** Photos for the model to look at. Only vision-capable providers (local, Gemini, Groq, OpenAI, Anthropic) take part. */
   images?: { mediaType: string; base64: string }[];
 };
 
@@ -416,11 +420,19 @@ async function callFree(provider: FreeProviderId, request: AiRequest, options: P
   const spec = FREE_PROVIDERS[provider];
   const apiKey = trimmed(env[spec.keyVar]);
   if (!apiKey) throw new Error(`${spec.keyVar} is not set.`);
-  const model = trimmed(env[spec.modelVar]) || spec.model;
+  const images = request.images || [];
+  if (images.length > GROQ_MAX_IMAGES) throw new Error(`${PROVIDER_LABELS[provider]} takes ${GROQ_MAX_IMAGES} photos at a time.`);
+  const model = images.length ? GROQ_VISION_MODEL : trimmed(env[spec.modelVar]) || spec.model;
   const fetchImpl = fetchFor(options);
-  const messages: { role: string; content: string }[] = [];
+  const messages: { role: string; content: any }[] = [];
   if (request.system) messages.push({ role: "system", content: request.system });
-  messages.push({ role: "user", content: `${request.prompt}\n\nAnswer in JSON.` });
+  const prompt = `${request.prompt}\n\nAnswer in JSON.`;
+  messages.push({
+    role: "user",
+    content: images.length
+      ? [{ type: "text", text: prompt }, ...images.map((image) => ({ type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.base64}` } }))]
+      : prompt,
+  });
   const res = await fetchImpl(spec.url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -429,6 +441,7 @@ async function callFree(provider: FreeProviderId, request: AiRequest, options: P
       messages,
       temperature: request.temperature ?? 0.4,
       max_tokens: request.maxTokens ?? 1024,
+      ...(images.length ? { reasoning_effort: "none" } : {}),
       ...(spec.jsonMode ? { response_format: { type: "json_object" } } : {}),
     }),
   });
@@ -456,7 +469,7 @@ function providerHoldReason(provider: AiProviderId, options: ProviderOptions): s
 }
 
 function callProvider(provider: AiProviderId, request: AiRequest, options: ProviderOptions): Promise<AiResult> {
-  if (request.images?.length && !["gemini", "local", "openai", "anthropic"].includes(provider)) {
+  if (request.images?.length && !["gemini", "groq", "local", "openai", "anthropic"].includes(provider)) {
     return Promise.reject(new Error(`${PROVIDER_LABELS[provider]} cannot look at photos.`));
   }
   if (provider === "gemini") return callGemini(request, options);

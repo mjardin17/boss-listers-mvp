@@ -166,6 +166,23 @@ test("the photo reader is free only, retries when busy, and never invents a row"
   assert.deepEqual(count, { count: 2, boxes: [[0, 0, 500, 500]] });
 });
 
+test("when the main reader is busy the cards go to the backup in pairs, in the right order", async () => {
+  const sizes = [];
+  const onlyPairs = async (request) => {
+    sizes.push(request.images.length);
+    if (request.images.length > 2) throw new Error("503");
+    const cards = request.images.map((image, i) => ({ photo: i + 1, name: Buffer.from(image.base64, "base64").toString() }));
+    return { text: JSON.stringify({ cards }), provider: "groq", model: "backup" };
+  };
+  const crops = ["a", "b", "c", "d", "e"].map((name) => Buffer.from(name));
+  const rows = await readCards({ crops, generateText: onlyPairs, wait: noWait });
+  assert.deepEqual(rows.map((row) => row.seen.name), ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(sizes, [5, 5, 2, 2, 1]);
+  let holds = null;
+  await countCards({ photo: Buffer.from("a"), mediaType: "image/jpeg", generateText: async (_, opts) => { holds = opts.hold("groq"); return { text: '{"count":0,"boxes":[]}' }; }, wait: noWait });
+  assert.ok(holds, "the backup reads print only; it never draws card outlines");
+});
+
 /** A vault in a temp file, with every outside service replaced. */
 function workshop({ count = 1, found = { matches: [charizardEx], reprints: [] }, read = seen(), score = 300 } = {}) {
   const vault = vaultLib.createVault(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bl-batch-test-")), "vault.json"));
