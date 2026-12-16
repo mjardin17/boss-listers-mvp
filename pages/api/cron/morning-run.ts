@@ -607,6 +607,28 @@ export function buildMorningSteps({
         trueProfit: { lastFullWeek: lastFull, last7Days: { net: net7, sales: week7.length, incomplete }, weeks: weeks.slice(0, 8), financeStatus: truth.financeStatus },
       };
     },
+    card_value: async () => {
+      if (dryRun) return { status: "skipped", detail: "Dry run: no TCGCSV requests or Card Vault writes were made." };
+      try {
+        const { data: owner, error: ownerError } = await db.from("tenant_members")
+          .select("user_id")
+          .eq("tenant_id", tenantId)
+          .eq("role", "owner")
+          .limit(1)
+          .maybeSingle();
+        if (ownerError || !owner?.user_id) throw new Error("owner lookup unavailable");
+        const { syncCardValues } = require("../../../lib/cardValue/snapshot");
+        const { createTcgCsvClient } = require("../../../lib/cardValue/source");
+        const result = await syncCardValues({ db, userId: owner.user_id, tcgcsv: createTcgCsvClient(), snapshotDate: runDate });
+        if (result.status === "skipped") return { status: "skipped", detail: result.reason };
+        return {
+          detail: `TCGCSV Card Vault value sync ${result.status}: ${result.counted || 0} cards counted, ${result.notCounted || 0} not counted${result.failedGroups ? `; ${result.failedGroups} set group(s) unavailable` : ""}. Market values never change customer-entered prices.`,
+        };
+      } catch (error) {
+        // Do not let the existing runner's automatic retry create a second TCGCSV sync attempt today.
+        return { status: "skipped", detail: `Card value sync did not complete (${error instanceof Error ? error.message.slice(0, 120) : "unknown reason"}); other Morning Run steps continue.` };
+      }
+    },
     weekly_profit: async () => weeklyStep(db, tenantId, runDate, timezone, history),
     morning_message: async () => {
       const { result } = (await runTool("morning_money", {}, deps)) as any;
