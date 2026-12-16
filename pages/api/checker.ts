@@ -75,17 +75,7 @@ async function performChecker(tenantId: string, userId: string, manual: boolean)
       };
     } else if (entry.id.startsWith("morning:")) {
       probes[entry.id] = async () => {
-        const excludedSteps: Record<string,string> = {
-          connection_keeper:"This Morning Run step refreshes tokens and writes a connection snapshot, so it is excluded from the no-write pass.",
-          cross_post:"This step can generate listing drafts through the assistant tool chain; Checker does not run possible AI work.",
-          sourcing_finder:"This step can call external sourcing and trend services; Checker does not run unbounded discovery work.",
-          new_listing_content:"This step prepares new social-content drafts and may use text generation; Checker does not run it.",
-          buyer_replies:"This step can call AI and persist local reply drafts; Checker never creates or sends buyer replies.",
-          repeat_buyers:"This step can create buyer-targeted drafts and write outside the no-write database wrapper; Checker never runs it.",
-          ads:"This step may use a text-generation provider; Checker does not run it to guarantee no paid AI calls.",
-          morning_message:"This step can use a text-generation provider; Checker does not run it to guarantee no paid AI calls.",
-        };
-        if (excludedSteps[entry.step]) return {cannotCheck:true,detail:excludedSteps[entry.step]};
+        if (entry.checkType === "cannot_check") return {cannotCheck:true,detail:entry.reason};
         const step = context.steps?.[entry.step];
         if (typeof step !== "function") return {cannotCheck:true,detail:"The existing Morning Run did not provide a dry-run implementation for this step."};
         const report = await runHealthPass({ steps:{ [entry.step]:step }, order:[entry.step], label:"Checker read-only dry run", timeoutMs:20000 });
