@@ -39,3 +39,29 @@ test("saved social keys distinguish expired, missing permission, network failure
 test("settings-key probes use one official read-only GET for Facebook and Instagram",async()=>{const {FacebookConnector,InstagramConnector}=require("../lib/channels/apiConnectors");let fbCalls=0,igCalls=0;const good=body=>({ok:true,status:200,json:async()=>body});const facebook=await checkSocialAccount("facebook",{env:{FB_ACCESS_TOKEN:"fb-fixture",FB_PAGE_ID:"12345"},allowSharedSettings:true,connectors:{facebook:new FacebookConnector() ,instagram:new InstagramConnector() },fetchImpl:async(url,options)=>{fbCalls++;assert.match(String(url),/fields=id,name/);assert.equal(options.method,undefined);return good({id:"12345",name:"Page"});}});const instagram=await checkSocialAccount("instagram",{env:{IG_ACCESS_TOKEN:"ig-fixture"},allowSharedSettings:true,connectors:{facebook:new FacebookConnector(),instagram:new InstagramConnector()},fetchImpl:async(url,options)=>{igCalls++;assert.match(String(url),/\/me\?fields=username,id/);assert.equal(options.method,undefined);return good({id:"ig-id",username:"owner"});}});assert.equal(facebook.status,"working");assert.equal(instagram.status,"working");assert.equal(fbCalls,1);assert.equal(igCalls,1);assert.doesNotMatch(JSON.stringify([facebook,instagram]),/fb-fixture|ig-fixture/);});
 test("social status page and Checker share the same account resolver",()=>{for(const file of ["pages/api/social/status.js","pages/api/channels/facebook/status.js","pages/api/channels/instagram/status.js","pages/api/checker.ts"]){const text=fs.readFileSync(path.join(__dirname,"..",file),"utf8");assert.match(text,/checkSocialAccount/,`${file} must call the shared status resolver`);}});
 test("a saved social login that fails twice alerts even without a previous successful Checker result",async()=>{const id="social:facebook",first={status:"checking_again",consecutiveFailures:1,connectedBefore:true,checkedAt:new Date(Date.now()-2*60*60*1000).toISOString()};const transitions=[];const result=await runChecker({previous:{[id]:first},force:true,probes:{[id]:async()=>({ok:false,issue:"expired",connectedBefore:true,detail:"Facebook key expired. Reconnect Facebook and replace that key."})},onTransition:event=>transitions.push(event)});const row=result.results.find(item=>item.id===id);assert.equal(row.status,"broken");assert.equal(row.connectedBefore,true);assert.match(row.detail,/key expired/i);assert.deepEqual(transitions.map(event=>event.type),["broken"]);});
+
+test("resolveOwnerUserId handles one owner, no owner, and two owners clearly",async()=>{
+  const {resolveOwnerUserId}=require("../lib/checker/owner");
+  const mkDb=(rows)=>({from(t){assert.equal(t,"tenant_members");return{select(){return this;},eq(){return this;},limit(){return Promise.resolve({data:rows,error:null});}};}});
+  assert.deepEqual(await resolveOwnerUserId(mkDb([{user_id:"u-1"}]),"t-1"),{ok:true,userId:"u-1",reason:null});
+  const none=await resolveOwnerUserId(mkDb([]),"t-1");
+  assert.equal(none.ok,false);assert.equal(none.userId,null);assert.match(none.reason,/No owner/i);
+  const two=await resolveOwnerUserId(mkDb([{user_id:"u-1"},{user_id:"u-2"}]),"t-1");
+  assert.equal(two.ok,false);assert.equal(two.userId,null);assert.match(two.reason,/Multiple owner/i);
+});
+
+test("social login check covers working, expired-then-refreshed, failed-save, and no-login",async()=>{
+  const env={SUPABASE_URL:"https://db.example",SUPABASE_SERVICE_ROLE_KEY:"srv",SECRET_KEY:"sec"};
+  const noLogin=await checkSocialAccount("tiktok",{env,userId:"u-1",credentialStore:{getSocialMediaCredentials:async()=>null}});
+  assert.equal(noLogin.status,"not_connected");
+
+  const working=await checkSocialAccount("youtube",{env,userId:"u-1",credentialStore:{getSocialMediaCredentials:async()=>({accessToken:"ok-tok",scopes:[]})},profileFetchers:{youtube:async()=>({identifier:"yt-owner"})}});
+  assert.equal(working.status,"working");assert.equal(working.identifier,"yt-owner");
+
+  let savedToken=null;
+  const expiredRefreshed=await checkSocialAccount("pinterest",{env,userId:"u-1",credentialStore:{getSocialMediaCredentials:async()=>({accessToken:"old-tok",refreshToken:"ref-tok",scopes:[]}),storeSocialMediaCredentials:async(_e,_u,_p,m)=>{savedToken=m.accessToken;}},refreshTokenFn:async()=>({accessToken:"new-tok",refreshToken:"ref-2"}),profileFetchers:{pinterest:async(tok)=>{if(tok==="old-tok")throw Error("HTTP 401 expired");return{identifier:"pin-owner"};}}});
+  assert.equal(expiredRefreshed.status,"working");assert.equal(savedToken,"new-tok");
+
+  const failedSave=await checkSocialAccount("threads",{env,userId:"u-1",credentialStore:{getSocialMediaCredentials:async()=>({accessToken:"old-tok",refreshToken:"ref-tok",scopes:[]}),storeSocialMediaCredentials:async()=>{throw Error("db write failed");}},refreshTokenFn:async()=>({accessToken:"new-tok"}),profileFetchers:{threads:async()=>{throw Error("HTTP 401 expired");}}});
+  assert.equal(failedSave.status,"cannot_check");assert.match(failedSave.detail,/could not be saved safely/i);
+});

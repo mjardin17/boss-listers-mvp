@@ -2,7 +2,8 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { createClient } from "@supabase/supabase-js";
 const { requireSession } = require("../../lib/requireSession");
 const { getConnectionHealth } = require("../../lib/connectionKeeper");
-const { checkSocialAccount } = require("../../lib/socialAccountHealth");
+const { checkSocialAccount, savedSettingsToken } = require("../../lib/socialAccountHealth");
+const { resolveOwnerUserId } = require("../../lib/checker/owner");
 const { refresh } = require("../../lib/buddy/autoReconnect");
 const { runChecker, isVerifiedAccountTransition } = require("../../lib/checker/run");
 const { REGISTRY } = require("../../lib/checker/registry");
@@ -29,13 +30,8 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
   const db = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
     ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth:{ persistSession:false } })
     : null;
-  let socialUserId = userId || null;
-  if (!socialUserId && db) {
-    try {
-      const { data: owner } = await db.from("tenant_members").select("user_id").eq("tenant_id", tenantId).eq("role", "owner").limit(1).maybeSingle();
-      socialUserId = owner?.user_id || null;
-    } catch { socialUserId = null; }
-  }
+  const ownerResolution = userId ? { ok: true, userId, reason: null } : await resolveOwnerUserId(db, tenantId);
+  const socialUserId = ownerResolution.userId;
   const loaded = await loadResults(db,tenantId);
   const previous = loaded.results || {};
   const connectionIds = ["ebay","etsy","amazon","tiktok-shop"];
@@ -84,6 +80,9 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
       };
     } else if (entry.id.startsWith("social:")) {
       probes[entry.id] = async () => {
+        if (!socialUserId && !savedSettingsToken(entry.platform, process.env)) {
+          return { cannotCheck: true, detail: ownerResolution.reason || "Checker could not resolve the owner account." };
+        }
         const check = await checkSocialAccount(entry.platform, { env:process.env, userId:socialUserId, allowSharedSettings:true, live:true });
         checkedSocial.set(entry.platform, check);
         if (check.status === "working") return { ok:true, detail:check.detail, connectedBefore:true };
