@@ -10,98 +10,88 @@ const { rankDeals } = require("../lib/giftCards/rank");
 const { REFRESH_MS, updateGiftCardDeals } = require("../lib/giftCards/cache");
 
 const fixture = (name) => fs.readFileSync(path.join(__dirname, "fixtures", name), "utf8");
-const NOW = Date.parse("2026-07-01T12:00:00.000Z");
-const sampleDeals = [
-  ...parseFeed(fixture("gift-cards-slickdeals-search.rss"), { feedId: FEEDS[0].id, feedUrl: FEEDS[0].url, now: NOW }),
-  ...parseFeed(fixture("gift-cards-slickdeals-popular.rss"), { feedId: FEEDS[1].id, feedUrl: FEEDS[1].url, now: NOW }),
-  ...parseFeed(fixture("gift-cards-doctor-credit.rss"), { feedId: FEEDS[2].id, feedUrl: FEEDS[2].url, now: NOW }),
-];
+const NOW = Date.parse("2026-12-17T12:00:00.000Z");
+const sampleDeals = FEEDS.flatMap((feed) => parseFeed(fixture(`gift-cards-${feed.id}.rss`), {
+  feedId: feed.id, feedUrl: feed.url, sourceName: feed.label, now: NOW,
+}));
 
 function tempCache() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gift-card-deals-"));
   return { dir, file: path.join(dir, "cache.json"), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test("only the three requested free RSS sources are configured and read with fetchPageRetry", async () => {
+test("only the six approved general publisher feeds are read with fetchPageRetry", async () => {
   assert.deepEqual(FEEDS.map((feed) => feed.url), [
-    "https://slickdeals.net/newsearch.php?q=gift+card&searcharea=deals&searchin=first&rss=1",
-    "https://slickdeals.net/newsearch.php?q=gift+card&searcharea=deals&searchin=first&rss=1&mode=popdeals",
-    "https://www.doctorofcredit.com/category/gift-cards/feed/",
+    "https://dannydealguru.com/feed/",
+    "https://frequentmiler.com/feed/",
+    "https://milestomemories.com/feed/full",
+    "https://hip2save.com/feed/",
+    "https://www.dealnews.com/?rss=1",
+    "https://www.doctorofcredit.com/feed/",
   ]);
   let calls = 0;
   const result = await readFeed(FEEDS[0], { now: NOW, fetchPageRetry: async (url, options, retry) => {
     calls += 1; assert.equal(url, FEEDS[0].url); assert.equal(retry.tries, 1);
-    return { ok: true, text: fixture("gift-cards-slickdeals-search.rss"), url, status: 200 };
+    return { ok: true, text: fixture("gift-cards-danny-deal-guru.rss"), url, status: 200 };
   } });
   assert.equal(calls, 1);
   assert.equal(result.ok, true);
-  assert.equal(result.deals.length, 4);
+  assert.equal(result.deals.length, 2);
+  assert.equal(result.deals[0].sourceName, "Danny the Deal Guru");
 });
 
-test("the example dollar offers use the nearest gift-card value and explicit paid price", () => {
-  const byBrand = Object.fromEntries(sampleDeals.map((deal) => [deal.brand, deal]));
-  for (const brand of ["Sony PlayStation Store", "Lowe's"]) {
-    assert.equal(byBrand[brand].faceValue, 100);
-    assert.equal(byBrand[brand].price, 90);
-    assert.equal(byBrand[brand].discountPercent, 10);
-    assert.equal(byBrand[brand].seller, "Newegg");
-  }
-  assert.equal(byBrand["Tractor Supply Company"].faceValue, 100);
-  assert.equal(byBrand["Tractor Supply Company"].price, 85);
-  assert.equal(byBrand["Tractor Supply Company"].discountPercent, 15);
-  assert.equal(byBrand["Tractor Supply Company"].seller, "egifter");
-  assert.equal(byBrand.Amtrak.faceValue, 120);
-  assert.equal(byBrand.Amtrak.price, 100);
-  assert.equal(byBrand.Amtrak.moneyOff, 20);
+test("new price examples parse their stated values and discounts without guessing", () => {
+  const byTitle = Object.fromEntries(sampleDeals.map((deal) => [deal.title, deal]));
+  const inkind = byTitle["Costco: inKind $100 E-Gift Cards for $64.99 (Save 35% at Over 11,000 Restaurants)"];
+  assert.equal(inkind.brand, "inKind"); assert.equal(inkind.faceValue, 100); assert.equal(inkind.price, 64.99); assert.equal(inkind.discountPercent, 35);
+  const albertsons = byTitle["$100 Albertsons Companies eGift Card Just $90 - Today ONLY"];
+  assert.equal(albertsons.faceValue, 100); assert.equal(albertsons.price, 90); assert.equal(albertsons.discountPercent, 10);
+  const instacart = byTitle["[OOS] Amazon: $100 Instacart eGiftcard For $85 (Limit 5)"];
+  assert.equal(instacart.brand, "Instacart"); assert.equal(instacart.faceValue, 100); assert.equal(instacart.price, 85); assert.equal(instacart.discountPercent, 15); assert.equal(instacart.soldOut, true);
+  const office = byTitle["Office Depot/OfficeMax: Buy $300+ Visa Gift Cards, Save $15"];
+  assert.equal(office.type, "money-off"); assert.equal(office.minSpend, 300); assert.equal(office.fixedSavings, 15); assert.equal(office.discountPercent, 5); assert.equal(office.price, null);
+  const dollarGeneral = byTitle["Dollar General Gift Card Sale: 20% Off DoorDash, GameStop & More"];
+  assert.equal(dollarGeneral.brand, "Dollar General"); assert.equal(dollarGeneral.discountPercent, 20);
 });
 
-test("percent tiers, bonus cards, cash back, and non-deals stay distinct", () => {
-  const hotel = sampleDeals.find((deal) => deal.brand === "Hotels.com");
-  assert.equal(hotel.type, "money-off");
-  assert.equal(hotel.discountPercent, 15);
-  assert.equal(hotel.minSpend, 300);
-  assert.equal(hotel.price, null);
-  assert.equal(hotel.faceValue, null);
-  assert.equal(hotel.needsPostCheck, false);
-  const bonus = sampleDeals.find((deal) => deal.brand === "Duluth Trading");
-  assert.equal(bonus.type, "bonus-card");
-  assert.equal(bonus.bonusPercent, 25);
-  assert.equal(bonus.minSpend, 100);
-  assert.equal(bonus.discountPercent, null);
-  assert.equal(sampleDeals.some((deal) => /Settlement Survival|Stop&Shop/i.test(deal.title)), false);
-  assert.equal(sampleDeals.find((deal) => deal.brand === "Walmart").type, "points-cashback");
+test("cash back, bonuses, DealNews unknowns, expired offers, and fee waivers stay distinct", () => {
+  const starbucks = sampleDeals.find((deal) => deal.title.startsWith("Buy $25 Starbucks"));
+  assert.equal(starbucks.type, "points-cashback"); assert.equal(starbucks.discountPercent, null); assert.equal(starbucks.price, null);
+  const lidl = sampleDeals.find((deal) => deal.title.startsWith("Lidl:"));
+  assert.equal(lidl.type, "bonus-card"); assert.equal(lidl.minSpend, 100); assert.equal(lidl.bonusAmount, 20); assert.equal(lidl.expired, true);
+  const dealNews = sampleDeals.find((deal) => deal.sourceName === "DealNews");
+  assert.equal(dealNews.needsPostCheck, true); assert.equal(dealNews.price, null); assert.equal(dealNews.faceValue, null);
+  assert.equal(dealNews.url, "https://www.dealnews.com/example-sale/?ref=original&deal=gc%2Fone");
+  assert.equal(dealNews.sourceName, "DealNews");
+  assert.equal(sampleDeals.some((deal) => /Meta AI Glasses|No Purchase Fee/i.test(deal.title)), false);
 });
 
-test("unclear offers show check-the-post without a guessed amount; links allow only HTTP(S)", () => {
-  const deal = parseDeal({ title: "Amazon Gift Card special deal", link: "javascript:alert(1)" }, { feedId: "sample", feedUrl: "https://example.test/rss", now: NOW });
-  assert.equal(deal.needsPostCheck, true);
-  assert.equal(deal.price, null);
-  assert.equal(deal.faceValue, null);
-  assert.equal(deal.moneyOff, null);
-  assert.equal(deal.url, null);
-  assert.equal(safeHttpUrl("data:text/html,hi"), null);
-  assert.equal(safeHttpUrl("https://user:pass@example.com"), null);
+test("unclear offers show check-the-post without numeric guesses; URLs allow HTTP(S) only", () => {
+  const deal = parseDeal({ title: "Amazon Gift Card Sale", link: "javascript:alert(1)" }, { feedId: "sample", feedUrl: "https://example.test/rss", now: NOW });
+  assert.equal(deal.needsPostCheck, true); assert.equal(deal.price, null); assert.equal(deal.faceValue, null); assert.equal(deal.moneyOff, null); assert.equal(deal.url, null);
+  assert.equal(safeHttpUrl("data:text/html,hi"), null); assert.equal(safeHttpUrl("https://user:pass@example.com"), null);
   assert.equal(safeHttpUrl("http://example.com/post"), "http://example.com/post");
 });
 
-test("ranking puts money-off deals first, separates bonuses and rewards, and moves stale or expired deals under Older", () => {
-  const parsed = [...sampleDeals, parseDeal({ title: "Best Buy $90 $100 Gift Card; expires May 1, 2026", link: "https://example.com/expired", pubDate: "Tue, 30 Jun 2026 12:00:00 GMT" }, { feedId: "test", feedUrl: "https://example.com", now: NOW })];
-  const ranked = rankDeals(parsed, { now: NOW });
-  assert.equal(ranked.moneyOff[0].brand, "Amtrak");
-  assert.equal(ranked.bonusCards[0].brand, "Duluth Trading");
-  assert.equal(ranked.pointsOrCashback[0].brand, "Walmart");
-  assert.ok(ranked.older.some((deal) => deal.brand === "Target"));
-  assert.ok(ranked.older.some((deal) => deal.brand === "Best Buy" && deal.expired));
-  assert.ok(ranked.moneyOff.every((deal) => !deal.expired && !deal.older));
+test("rank excludes sold-out from live deals and places stale, expired, and out-of-stock posts under Older", () => {
+  const ranked = rankDeals(sampleDeals, { now: NOW });
+  assert.equal(ranked.moneyOff.find((deal) => deal.soldOut), undefined);
+  assert.ok(ranked.older.some((deal) => deal.soldOut && deal.brand === "Instacart"));
+  assert.ok(ranked.older.some((deal) => deal.brand === "Lidl" && deal.expired));
+  assert.ok(ranked.pointsOrCashback.some((deal) => deal.brand === "Starbucks"));
+  assert.ok(ranked.older.some((deal) => deal.brand === "Lidl" && deal.type === "bonus-card"));
+  assert.ok(ranked.moneyOff.findIndex((deal) => deal.brand === "inKind") < ranked.moneyOff.findIndex((deal) => deal.brand === "Albertsons Companies"));
+  const old = parseDeal({ title: "Best Buy $90 $100 Gift Card", link: "https://example.com/old", pubDate: "Mon, 01 Jun 2026 12:00:00 GMT" }, { feedId: "test", feedUrl: "https://example.com", now: NOW });
+  assert.ok(rankDeals([old], { now: NOW }).older.length === 1);
 });
 
-test("feed cache calls each feed once per six hours and preserves last-good results when a source fails", async () => {
+test("each feed is fetched at most once in six hours and failed sources retain last-good results", async () => {
   const temp = tempCache();
   const feeds = FEEDS.slice(0, 2);
   const calls = Object.fromEntries(feeds.map((feed) => [feed.id, 0]));
   const fetchFeed = async (feed, { now }) => {
     calls[feed.id] += 1;
-    if (feed.id === "slickdeals-popular" && calls[feed.id] > 1) return { ok: false, error: "HTTP 503", checkedAt: new Date(now).toISOString() };
+    if (feed.id === "frequent-miler" && calls[feed.id] > 1) return { ok: false, error: "HTTP 503", checkedAt: new Date(now).toISOString() };
     return { ok: true, deals: sampleDeals.filter((deal) => deal.feedId === feed.id), checkedAt: new Date(now).toISOString() };
   };
   try {
@@ -112,8 +102,8 @@ test("feed cache calls each feed once per six hours and preserves last-good resu
     assert.deepEqual(cached.moneyOff, first.moneyOff);
     const afterFailure = await updateGiftCardDeals({ now: NOW + REFRESH_MS, file: temp.file, feeds, fetchFeed });
     assert.equal(calls[feeds[0].id], 2); assert.equal(calls[feeds[1].id], 2);
-    assert.equal(afterFailure.feeds.find((feed) => feed.id === "slickdeals-popular").status, "failed");
-    assert.equal(afterFailure.feeds.find((feed) => feed.id === "slickdeals-popular").lastGoodAt, new Date(NOW).toISOString());
+    assert.equal(afterFailure.feeds.find((feed) => feed.id === "frequent-miler").status, "failed");
+    assert.equal(afterFailure.feeds.find((feed) => feed.id === "frequent-miler").lastGoodAt, new Date(NOW).toISOString());
     assert.deepEqual(afterFailure.moneyOff, first.moneyOff);
   } finally { temp.cleanup(); }
 });

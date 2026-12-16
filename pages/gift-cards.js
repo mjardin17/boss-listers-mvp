@@ -8,6 +8,7 @@ const STORE_CHECKS = [
   { name: "Raise", href: "https://www.raise.com/" },
   { name: "CardCash", href: "https://www.cardcash.com/" },
   { name: "Gift Card Granny", href: "https://www.giftcardgranny.com/" },
+  { name: "Slickdeals", href: "https://slickdeals.net/" },
 ];
 const panel = { background: "#111927", border: "1px solid #2a3950", borderRadius: 12, padding: 16, marginTop: 14 };
 const field = { minHeight: 44, padding: "10px 12px", borderRadius: 8, background: "#0c121c", color: "#f1e9d6", border: "1px solid #53637a", fontSize: 16 };
@@ -68,9 +69,11 @@ export default function GiftCardsPage() {
       ? "Check the post"
       : deal.price != null && deal.faceValue != null
         ? `${money(deal.price)} for ${money(deal.faceValue)} value`
-        : deal.discountPercent != null
-          ? `${deal.discountPercent}% off${deal.minSpend != null ? ` · $${Number(deal.minSpend).toFixed(0)} minimum spend` : ""}`
-          : "Check the post";
+        : deal.fixedSavings != null
+          ? `${money(deal.fixedSavings)} off${deal.minSpend != null ? ` · ${money(deal.minSpend)} minimum spend` : ""}`
+          : deal.discountPercent != null
+            ? `${deal.discountPercent}% off${deal.minSpend != null ? ` · ${money(deal.minSpend)} minimum spend` : ""}`
+            : "Check the post";
     return <article key={deal.id} style={{ ...panel, marginTop: 10, padding: 14 }}>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
         <div style={{ minWidth: 0, flex: "1 1 220px" }}>
@@ -80,17 +83,17 @@ export default function GiftCardsPage() {
         {deal.brand && <button type="button" onClick={() => toggleFavorite(deal.brand)} aria-label={`${favorites.some((x) => x.toLowerCase() === String(deal.brand).toLowerCase()) ? "Remove" : "Add"} ${deal.brand} favorite`} style={{ ...field, minHeight: 38, padding: "5px 9px", cursor: "pointer" }}>{favorites.some((x) => x.toLowerCase() === String(deal.brand).toLowerCase()) ? "★ Saved" : "☆ Favorite"}</button>}
       </div>
       <p style={{ margin: "9px 0 3px", color: bonus ? "#a8d8a8" : points ? "#b9c3ff" : "#e0a84a", fontWeight: 750 }}>
-        {bonus ? `Bonus card${deal.bonusPercent != null ? ` · ${deal.bonusPercent}% bonus` : ""}` : points ? "Points or cash back · not a price discount" : valueLine}
+        {bonus ? `${deal.bonusAmount != null ? `${money(deal.bonusAmount)} in grocery savings` : "Bonus card"}${deal.bonusPercent != null ? ` · ${deal.bonusPercent}% bonus` : ""}` : points ? "Points or cash back · not a price discount" : valueLine}
       </p>
       {deal.type === "money-off" && !deal.needsPostCheck && deal.moneyOff != null && <p style={{ margin: "3px 0", color: "#aab6c7" }}>{money(deal.moneyOff)} under face value{deal.discountPercent != null ? ` · ${deal.discountPercent}% off` : ""}</p>}
       {deal.minSpend != null && (bonus || deal.discountPercent == null) && <p style={{ margin: "3px 0", color: "#aab6c7" }}>Minimum spend: {money(deal.minSpend)}</p>}
       <p style={{ margin: "5px 0", color: "#aab6c7", fontSize: 13 }}>
         {deal.seller ? `Seller: ${deal.seller} · ` : ""}{postedLabel(deal.ageDays)}
         {deal.expiresAt ? ` · Expires ${new Date(deal.expiresAt).toLocaleDateString()}` : ""}
-        {deal.promoCode ? ` · Code: ${deal.promoCode}` : ""}{old && deal.expired ? " · Expired" : ""}
+        {deal.promoCode ? ` · Code: ${deal.promoCode}` : ""}{deal.soldOut ? " · SOLD OUT — not a live deal" : ""}{old && deal.expired ? " · Expired" : ""}
       </p>
-      {deal.url && <a href={deal.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>Open deal post →</a>}
-      {!deal.url && <span style={{ color: "#aab6c7", fontSize: 13 }}>Post link unavailable</span>}
+      {deal.url && <a href={deal.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>Source: {deal.sourceName || "Deal source"} · Open original post →</a>}
+      {!deal.url && <span style={{ color: "#aab6c7", fontSize: 13 }}>Source: {deal.sourceName || "Deal source"} · Post link unavailable</span>}
     </article>;
   }
 
@@ -138,6 +141,7 @@ export default function GiftCardsPage() {
     <section style={{ marginTop: 20 }} aria-label="Points and cash back deals"><h2 style={{ fontSize: 18 }}>Points or cash back · not a price discount</h2>{visible.pointsOrCashback.map((deal) => <DealCard key={deal.id} deal={deal} />)}{!visible.pointsOrCashback.length && <p style={{ color: "#aab6c7" }}>No points or cash-back offers in the current results.</p>}</section>
     <details style={{ ...panel, marginTop: 20 }}><summary style={{ cursor: "pointer", fontWeight: 700 }}>Older or expired posts ({visible.older.length})</summary>{visible.older.map((deal) => <DealCard key={deal.id} deal={deal} old />)}{!visible.older.length && <p style={{ color: "#aab6c7" }}>Nothing older than 14 days or past its stated expiry.</p>}</details>
 
-    <section style={{ ...panel, marginBottom: 28 }} aria-label="Manual gift-card marketplaces"><h2 style={{ fontSize: 17, margin: "0 0 4px" }}>Other places to check yourself</h2><p style={{ color: "#aab6c7", margin: "0 0 8px" }}>These stores are not checked automatically.</p><div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>{STORE_CHECKS.map((store) => <span key={store.name}><a href={store.href} target="_blank" rel="noopener noreferrer" style={linkStyle}>Check this store</a> <small>{store.name} · not checked automatically</small></span>)}</div></section>
+    <section style={{ ...panel, marginBottom: 12 }} aria-label="Manual gift-card marketplaces"><h2 style={{ fontSize: 17, margin: "0 0 4px" }}>Other places to check yourself</h2><p style={{ color: "#aab6c7", margin: "0 0 8px" }}>These stores are not checked automatically.</p><div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>{STORE_CHECKS.map((store) => <span key={store.name}><a href={store.href} target="_blank" rel="noopener noreferrer" style={linkStyle}>Check this store</a> <small>{store.name} · not checked automatically</small></span>)}</div></section>
+    <section style={{ ...panel, marginBottom: 28 }} aria-label="Store rules for resellers"><strong>Before buying stock to resell</strong><p style={{ color: "#c9d2e0", margin: "5px 0 0" }}>Target Circle terms exclude resellers, and Walmart may refuse sales to resellers. Check each store’s current terms before buying.</p></section>
   </main>;
 }
