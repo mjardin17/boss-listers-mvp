@@ -1,7 +1,10 @@
 // pages/api/buddy/issues.js
-// GET -> the stored post-order watch list: returns, cases and negative
-// feedback flagged once, with what to do and the deadline. Read-only; the
-// answering happens in Seller Hub, never here.
+// GET -> the stored post-order watch list: returns, cases, buyer cancel
+// requests and negative feedback flagged once, with what to do and the
+// deadline, plus the warnings that are true right now — the no-scan 24/72
+// hour reminders and the 48/24/6 hour deadline countdowns, each in plain
+// words with eBay's own due time, proof of delivery and one best action.
+// Read-only; the answering happens in Seller Hub, never here.
 const { requireOwnerSession } = require("../../../lib/requireSession");
 const { createClient } = require("@supabase/supabase-js");
 const { snapshot } = require("../../../lib/buddy/postOrderWatch");

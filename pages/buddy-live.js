@@ -388,6 +388,23 @@ export default function BuddyLive() {
               {morningRun.report.summary?.failed || 0} failed · {morningRun.report.summary?.needsYou || 0}{" "}
               need you
             </p>
+            {Array.isArray(morningRun.report.warnings) && morningRun.report.warnings.length > 0 && (
+              <section aria-label="eBay deadline and scan warnings" style={{ margin: "8px 0", padding: 10, border: "1px solid #a8763a", borderRadius: 8, background: "#241c11" }}>
+                <b>eBay deadlines &amp; scans</b>
+                {morningRun.report.warnings.map((w, i) => (
+                  <p key={`${w.key || w.id || "warning"}-${i}`} style={{ margin: "6px 0" }}>
+                    <b>{w.label}</b>
+                    <br />
+                    {w.text}{" "}
+                    {w.url && (
+                      <a href={w.url} style={{ color: "#f3c969" }}>
+                        Open in Seller Hub →
+                      </a>
+                    )}
+                  </p>
+                ))}
+              </section>
+            )}
             {morningRun.report.morningMessage && (
               <article style={{ padding: 12, background: "#172334", borderRadius: 8 }}>
                 <b>Buddy’s morning message</b>
