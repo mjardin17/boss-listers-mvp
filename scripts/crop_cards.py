@@ -6,6 +6,7 @@ Find EVERY trading card in one photo of a spread and write each one out flat
 
   python scripts/crop_cards.py detect <photo> <out_dir> [--single] [--boxes '[[ymin,xmin,ymax,xmax],...]']
   python scripts/crop_cards.py compare <crop.jpg> <reference image>...
+  python scripts/crop_cards.py closest <crop.jpg> <reference image>...
 
 `detect` prints one JSON line. A crop is only straightened, never retouched: fingers are
 reported (skin_fraction), not painted out, because the photo has to show the real card.
@@ -22,6 +23,7 @@ import sys
 
 from crop_card import (CARD_H, CARD_W, _edge_masks, _ratio_error, _sat_mask, crop_card, cv2,
                        load_bgr, np, refine_quad, skin_mask)
+from card_art import closest
 from card_fit import edge_map, missed, repair
 
 WORK_SIZE = 1600
@@ -425,6 +427,8 @@ def main(argv):
             return 4
     elif len(argv) >= 4 and argv[1] == "compare":
         result = compare(argv[2], argv[3:])
+    elif len(argv) >= 4 and argv[1] == "closest":
+        result = closest(argv[2], argv[3:])
     else:
         print(__doc__, file=sys.stderr)
         return 1

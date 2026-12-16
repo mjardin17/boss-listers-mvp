@@ -4,7 +4,7 @@ import { generateText } from "../assistant/providerRouter";
 
 const vaultLib = require("../cardVault");
 const { createCatalog } = require("./catalog");
-const { detectCards, comparePictures } = require("./python");
+const { detectCards, comparePictures, closestPictures } = require("./python");
 const { numberStrip } = require("./strip");
 const { readCards, readNumbers, countCards } = require("./reader");
 const { suggestionFor } = require("./service");
@@ -19,7 +19,7 @@ export function batchDeps(session: Session) {
     vault,
     catalog,
     detectCards,
-    comparePictures,
+    comparePictures, closestPictures,
     readCards: (crops: Buffer[]) => readCards({ crops, generateText }),
     numberStrip,
     readNumbers: (strips: Buffer[]) => readNumbers({ strips, generateText }),

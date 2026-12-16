@@ -71,8 +71,8 @@ test("a number made up from memory is caught: Base Set 2 Charizard read as 4/102
   assert.ok(isBlank(conflict) && codes(conflict).includes("number_conflict"));
   assert.deepEqual(conflict.choices.map((choice) => choice.id), ["base1-4", "base4-4"]);
   const unclear = assess({ ...evidence, secondNumber: null });
-  assert.equal(unclear.confidence, "medium");
-  assert.equal(unclear.fields.set, null);
+  assert.equal(unclear.confidence, "low");
+  assert.ok(isBlank(unclear) && unclear.pickedId === null, "an unconfirmed number fills in nothing, as with a Base Set 2 Ninetales read as Base Set");
   assert.ok(codes(unclear).includes("number_unconfirmed"));
   const agreed = assess({ ...evidence, secondNumber: "004/102" });
   assert.equal(agreed.confidence, "high");
@@ -171,7 +171,8 @@ function workshop({ count = 1, found = { matches: [charizardEx], reprints: [] },
   const vault = vaultLib.createVault(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bl-batch-test-")), "vault.json"));
   const files = new Map();
   const deps = {
-    catalog: { find: async () => found, picture: async () => Buffer.from("ref"), withPrices: async (entry) => entry },
+    closestPictures: async (_crop, refs) => refs.map(() => ({ score: 0, listed: false })),
+    catalog: { sameName: async () => [], find: async () => found, picture: async () => Buffer.from("ref"), withPrices: async (entry) => entry },
     countCards: async () => ({ count, boxes: [] }),
     detectCards: async () => ({ overlay: Buffer.from("o"), cards: [{ ...goodCrop, index: 1, bytes: Buffer.from("crop") }] }),
     comparePictures: async (_crop, refs) => refs.map(() => ({ inliers: score, upside_down: false })),
@@ -276,6 +277,36 @@ test("a stamped card is never offered the plain card's price", async () => {
   assert.ok(card.fields.scan.flags.some((row) => row.code === "special_stamp"));
   assert.equal(suggestionFor(card), null);
   await assert.rejects(review(id, { useSuggestion: true }), /no suggested price/);
+});
+
+test("when the number is unreadable the closest pictures are offered and nothing is filled in", async () => {
+  const { deps, scan, review } = workshop({ read: seen({ number: null }) });
+  const other = { ...charizardEx, id: "other-1", set: "Other Set" };
+  const unlike = { ...charizardEx, id: "unlike-1", set: "Unlike Set" };
+  const matching = { ...deps,
+    catalog: { ...deps.catalog, sameName: async () => [unlike, other, charizardEx] },
+    closestPictures: async () => [{ score: 5, listed: false }, { score: 40, listed: true }, { score: 90, listed: true }] };
+  const { cards: [{ id }] } = await scan();
+  const [card] = await identifyCards({ cardIds: [id], deps: matching });
+  const { scan: result } = card.fields;
+  assert.deepEqual(result.choices.map((choice) => choice.id), [charizardEx.id, "other-1"], "best picture first, unlike ones left out");
+  assert.ok(result.flags.some((row) => row.code === "picture_choices"));
+  assert.equal(result.confidence, "low");
+  assert.equal(result.pickedId, null);
+  for (const key of ["player", "set", "cardNumber", "variant"]) assert.equal(card.fields[key], null, key);
+  assert.equal(card.price, undefined);
+  const picked = await review(id, { pickId: "other-1" });
+  assert.equal(picked.fields.set, "Other Set", "the owner's pick fills it in");
+  assert.equal(picked.needsReview, true);
+});
+
+test("a failed picture search still leaves the card in review", async () => {
+  const { deps, scan } = workshop({ read: seen({ number: null }) });
+  const { cards: [{ id }] } = await scan();
+  const broken = { ...deps, catalog: { ...deps.catalog, sameName: async () => { throw new Error("offline"); } } };
+  const [card] = await identifyCards({ cardIds: [id], deps: broken });
+  assert.equal(card.fields.scan.evidence.artworkError, "offline");
+  assert.deepEqual(card.fields.scan.choices, []);
 });
 
 test("a misread number offers close matches and fills in nothing", () => {

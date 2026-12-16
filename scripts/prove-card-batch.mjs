@@ -12,7 +12,7 @@ const { loadTsModule } = require("./helpers/load-ts");
 const { generateText } = loadTsModule("lib/assistant/providerRouter.ts");
 const vaultLib = require("../lib/cardVault.js");
 const { createCatalog } = require("../lib/cardBatch/catalog.js");
-const { detectCards, comparePictures } = require("../lib/cardBatch/python.js");
+const { detectCards, comparePictures, closestPictures } = require("../lib/cardBatch/python.js");
 const { numberStrip } = require("../lib/cardBatch/strip.js");
 const { readCards, readNumbers, countCards } = require("../lib/cardBatch/reader.js");
 const { scanPhoto, identifyCards, suggestionFor } = require("../lib/cardBatch/service.js");
@@ -24,7 +24,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const vault = vaultLib.createVault(path.join(outDir, "vault.json"));
 const fileFor = (p) => path.join(outDir, p.replace(/[\\/]/g, "_"));
 const deps = {
-  catalog: createCatalog(), detectCards, comparePictures,
+  catalog: createCatalog(), detectCards, comparePictures, closestPictures,
   readCards: (crops) => readCards({ crops, generateText }),
   numberStrip, readNumbers: (strips) => readNumbers({ strips, generateText }),
   countCards: (input) => countCards({ ...input, generateText }),
