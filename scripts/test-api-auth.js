@@ -21,8 +21,8 @@ const PUBLIC_ALLOWLIST = new Set([
   "empire/health.js", // Empire OS health: what is set up, no data or values
   "debug-buckets.js", // returns 410
   "channels/payhip/webhook.js", // constant-time signature check
-  "channels/ebay/account-deletion.js", // eBay challenge + verification token
-  "inventory/ebay-webhook.js", // HMAC signature on POST
+  "channels/ebay/account-deletion.js", // public GET challenge; POST requires eBay's X-EBAY-SIGNATURE
+  "inventory/ebay-webhook.js", // public GET challenge; POST requires eBay's X-EBAY-SIGNATURE
   "channels/ebay/callback.js", // OAuth callback (state validated inside)
   "channels/etsy/callback.js",
   "channels/shopify/callback.js",

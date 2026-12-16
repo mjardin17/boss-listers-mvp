@@ -10,7 +10,6 @@ export default async function handler(req, res) {
   }
   let dataDirWritable = true;
   try {
-    await fs.ensureDir(process.env.DATA_DIR || "data");
     await fs.access(process.env.DATA_DIR || "data", fs.constants.W_OK);
   } catch {
     dataDirWritable = false;

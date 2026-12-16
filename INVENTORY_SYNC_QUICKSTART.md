@@ -130,16 +130,9 @@ Once deployed, the sync runs automatically **every 15 minutes** via pg_cron:
 
 You can also manually trigger sync from the dashboard anytime.
 
-## Real-Time Stock Management
+## eBay Notification Status
 
-When someone buys your item on eBay:
-
-1. eBay sends webhook to `/api/inventory/ebay-webhook`
-2. Endpoint verifies it's from eBay (signature check)
-3. Updates product quantity in real-time
-4. Records event in webhook_events table
-
-This prevents overselling across all your marketplaces.
+`/api/inventory/ebay-webhook` verifies eBay's `X-EBAY-SIGNATURE` and acknowledges signed messages, but it currently does not update stock. The previously listed `ITEM_SOLD` and `INVENTORY_QUANTITY_CHANGED` names were not verified as eBay Notification API topics. Use the authenticated inventory sync until an official topic and tested stock mapping are added.
 
 ## Troubleshooting
 
@@ -180,10 +173,7 @@ When ready for production:
 
 ## Next Steps
 
-1. **Set up webhooks** for real-time stock management
-   - Register webhook URL in eBay Developer account
-   - Subscribe to: ITEM_SOLD, INVENTORY_QUANTITY_CHANGED
-   - Test with sample webhook event
+1. **Do not configure inventory webhook topics yet.** Confirm a topic in eBay's current Notification API and implement/test its payload mapping first. The route is currently a signature-verified no-op.
 
 2. **Configure Slack notifications** (optional)
    - Add Slack webhook for sync failures
