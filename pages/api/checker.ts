@@ -7,7 +7,8 @@ const { runChecker } = require("../../lib/checker/run");
 const { REGISTRY } = require("../../lib/checker/registry");
 const { createFreeReadProbes } = require("../../lib/checker/freeReads");
 const { lockedDoorProbe } = require("../../lib/checker/lockedDoorProbe");
-const { loadResults, saveResults } = require("../../lib/checker/storage");
+const { loadResults, saveResults, isCheckerStale } = require("../../lib/checker/storage");
+const { sendCheckerAlert } = require("../../lib/checker/alerts");
 const { buildMorningSteps } = require("./cron/morning-run");
 const { noWriteDb, runHealthPass } = require("../../lib/buddy/healthPass");
 export const config = { maxDuration: 600 };
@@ -22,8 +23,10 @@ const scrubConnection = (check: any) => {
 };
 function checkerBaseUrl(){return process.env.CHECKER_BASE_URL||process.env.APP_URL||process.env.NEXT_PUBLIC_APP_URL||process.env.MORNING_RUN_BASE_URL||(process.env.VERCEL_URL?`https://${process.env.VERCEL_URL}`:"");}
 async function performChecker(tenantId: string, userId: string, manual: boolean, baseUrl: string) {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("Checker storage is not configured.");
-  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth:{ persistSession:false } });
+  const runStartedAt = new Date().toISOString();
+  const db = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth:{ persistSession:false } })
+    : null;
   const loaded = await loadResults(db,tenantId);
   const previous = loaded.results || {};
   const connectionIds = ["ebay","etsy","amazon","tiktok-shop"];
@@ -42,7 +45,7 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
   };
   const timezone = process.env.MORNING_RUN_TIMEZONE || "America/New_York";
   const date = new Date().toISOString().slice(0,10);
-  const dryDb = noWriteDb(db);
+  const dryDb = db ? noWriteDb(db) : null;
   const context: any = buildMorningSteps({ db:dryDb, tenantId, runDate:date, timezone, dryRun:true, deps:{} });
   const probes: Record<string, any> = createFreeReadProbes({env:process.env,baseUrl});
   for (const entry of REGISTRY) {
@@ -71,7 +74,7 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
         return scrubConnection(raw);
       };
     } else if (entry.id === "checker:storage") {
-      probes[entry.id] = async () => loaded.available ? {ok:true,detail:"Checker history storage is available."} : {cannotCheck:true,detail:loaded.reason};
+      probes[entry.id] = async () => loaded.available ? {ok:true,detail:loaded.source === "local" ? "Checker history is saved locally until the results table is available." : "Checker history storage is available."} : {cannotCheck:true,detail:loaded.reason};
     } else if (entry.id.startsWith("page:")) {
       probes[entry.id] = async () => {
         const configuredBase = process.env.CHECKER_BASE_URL || process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || process.env.MORNING_RUN_BASE_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
@@ -92,17 +95,20 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
     }
   }
   let persistStatus: any = null;
-  const outcome = await runChecker({ probes, previous, timeoutMs:25_000, force:manual, persist: async (results: any[]) => { persistStatus=await saveResults(db,tenantId,results); if(!persistStatus.available)throw new Error("Checker history is not installed yet."); }, onTransition: async ({type,result}:any) => {
+  const outcome = await runChecker({ probes, previous, timeoutMs:25_000, force:manual, persist: async (results: any[]) => { persistStatus=await saveResults(db,tenantId,results,{lastRunAt:runStartedAt}); if(!persistStatus.available)throw new Error("Checker history is unavailable."); }, onTransition: async ({type,result}:any) => {
+    try { await sendCheckerAlert({ type, result }); } catch (error:any) { console.error("[checker] alert delivery failed:", error.message); }
     const id = result.id.startsWith("channel:") ? result.id.slice("channel:".length) : result.id.startsWith("social:") ? `social-${result.id.slice("social:".length)}` : null;
-    if (!id) return;
-    try { await db.from("connection_keeper_status").upsert({ id, label:result.name, status:type === "broken" ? "broken" : "ok", detail:type === "broken" ? "Checker saw two consecutive live failures." : "Live account check recovered.", checked_at:result.checkedAt },{onConflict:"id"}); } catch { /* Existing Keeper alerts remain best effort. */ }
+    if (!id || !db) return;
+    try { await db.from("connection_keeper_status").upsert({ id, label:result.name, status:type === "broken" ? "broken" : "ok", detail:type === "broken" ? "Checker saw two consecutive live failures." : "Live account check recovered.", checked_at:result.checkedAt },{onConflict:"id"}); } catch { /* Existing Keeper status is best effort. */ }
   }});
   const saved = outcome.skipped ? loaded : await loadResults(db,tenantId);
   const storageAvailable = saved.available && !outcome.persistFailed && (persistStatus?.available !== false);
   let results = storageAvailable && saved.results ? Object.values(saved.results).sort((a:any,b:any) => Number(b.status === "broken") - Number(a.status === "broken") || a.name.localeCompare(b.name)) : outcome.results;
   if(!storageAvailable)results=results.map((row:any)=>row.id==="checker:storage"?{...row,status:"cannot_check",detail:"Checker results could not be saved and read back."}:row);
-  const storage = storageAvailable ? "available" : saved.reason || persistStatus?.reason || "Checker results could not be saved.";
-  return { ...outcome, storage, results };
+  const storage = storageAvailable ? (saved.source === "local" ? saved.reason : "available") : saved.reason || persistStatus?.reason || "Checker results could not be saved.";
+  const previousRunAt = loaded.lastRunAt || null;
+  const stoppedWarning = isCheckerStale(previousRunAt);
+  return { ...outcome, storage, results, lastRunAt: saved.lastRunAt || persistStatus?.lastRunAt || outcome.checkedAt || previousRunAt, stoppedWarning, warning: stoppedWarning ? (!previousRunAt ? "Checker has not completed a run yet." : "Checker had not run for three hours before this check. Verify the hourly schedule.") : null };
 }
 let checkerExecution: Promise<any> | null = null;
 export function executeChecker(tenantId: string, userId: string, manual: boolean, baseUrl = checkerBaseUrl()) {
