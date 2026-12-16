@@ -195,3 +195,28 @@ test("a no-card title is not enough, a real category card includes order shippin
   assert.equal(actual.cardOrders[0].shipped, true);
   assert.equal(actual.cardOrders[0].trackingSaved, true);
 });
+
+test("old orders with null currency column read currency from raw_data when present, else stay UNKNOWN", () => {
+  const fromRaw = trueOrderProfit({
+    order: {
+      id: "old-raw", marketplace_order_id: "old-raw", marketplace: "ebay", currency: null,
+      order_status: "paid", sold_at: day, total_price: 30,
+      raw_data: { pricingSummary: { total: { value: "30.00", currency: "USD" } }, shippingAmount: 0 },
+      order_items: [{ sku: "S1", quantity: 1, subtotal: 30, unit_cost: 10 }],
+    },
+    finance: { sold: true, feesKnown: true, finalValueFee: 3, otherFee: 0, refundAmount: 0, hasEbayLabel: true, ebayLabelCost: 4 },
+    shippoCost: null,
+  });
+  assert.equal(fromRaw.currency, "USD");
+  const noCurr = trueOrderProfit({
+    order: {
+      id: "old-none", marketplace_order_id: "old-none", marketplace: "ebay", currency: null,
+      order_status: "paid", sold_at: day, total_price: 15, raw_data: {}, order_items: [{ sku: "S2", quantity: 1, subtotal: 15 }],
+    },
+  });
+  assert.equal(noCurr.currency, null);
+  const rep = report([fromRaw, noCurr]);
+  assert.equal(rep.period.currencies.USD.grossSales.value, 30);
+  assert.equal(rep.period.currencies.UNKNOWN.grossSales.value, null);
+  assert.match(rep.period.currencies.UNKNOWN.grossSales.reason, /Order currency was not recorded/);
+});

@@ -89,6 +89,16 @@ test("an order BossListers already shipped is not put back to unshipped while eB
   assert.equal(db.state.orders[0].tracking_number, "1Z");
 });
 
+test("missing currency from eBay stays null and existing orders without currency are filled on sync", async () => {
+  const noCurr = orderRow(ebayOrder({ pricingSummary: { total: { value: "10.00" } } }), new Map()).order;
+  assert.equal(noCurr.currency, null);
+  const db = fakeRest({
+    orders: [{ id: "old-1", marketplace_order_id: "11-222-333", order_status: "paid", currency: null, tracking_number: null, order_items: [{ id: 1 }] }],
+  });
+  await run(db, [ebayOrder({ pricingSummary: { total: { value: "17.98", currency: "CAD" } } })]);
+  assert.equal(db.state.orders[0].currency, "CAD");
+});
+
 test("an order saved without its items gets them on the next run", async () => {
   const db = fakeRest({ failItems: true });
   const first = await run(db, [ebayOrder()]);
