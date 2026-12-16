@@ -10,5 +10,5 @@ export default async function handler(req:NextApiRequest,res:NextApiResponse){
  if(!secret||!constantTimeEqual(supplied,secret))return res.status(401).json({ok:false,error:"Unauthorized"});
  const tenantId=process.env.PLATFORM_OWNER_TENANT_ID;
  if(!tenantId)return res.status(503).json({ok:false,error:"Owner tenant is not configured."});
- try{return res.status(200).json({ok:true,...await executeChecker(tenantId,"",false)});}catch (error: any) { console.error("[checker] run failed:", error?.message || error); return res.status(503).json({ok:false,error:"Checker could not complete. Check the storage setup and try again."});}
+ try{return res.status(200).json({ok:true,...await executeChecker(tenantId,"",false)});}catch(error:any){console.error("[checker] run failed:",error?.message||error);return res.status(503).json({ok:false,error:"Checker could not complete. Check the storage setup and try again."});}
 }

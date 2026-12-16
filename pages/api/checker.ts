@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 const { requireSession } = require("../../lib/requireSession");
 const { getConnectionHealth } = require("../../lib/connectionKeeper");
 const { refresh } = require("../../lib/buddy/autoReconnect");
-const { runChecker } = require("../../lib/checker/run");
+const { runChecker, isVerifiedAccountTransition } = require("../../lib/checker/run");
 const { REGISTRY } = require("../../lib/checker/registry");
 const { createFreeReadProbes } = require("../../lib/checker/freeReads");
 const { lockedDoorProbe } = require("../../lib/checker/lockedDoorProbe");
@@ -14,6 +14,7 @@ const { noWriteDb, runHealthPass } = require("../../lib/buddy/healthPass");
 export const config = { maxDuration: 600 };
 
 const { enforceTenantRateLimit } = require("../../lib/rateLimit");
+const LIVE_CHECKER_CHANNELS = new Set(["ebay", "etsy", "amazon", "tiktok-shop", "whatnot"]);
 const scrubConnection = (check: any) => {
   const status = check?.status;
   if (check?.retryable) return {ok:false,detail:"The service was busy or unreachable."};
@@ -53,25 +54,30 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
       probes[entry.id]=lockedDoorProbe(entry,{baseUrl});
       continue;
     }
-    if (entry.channelId) {
+    if (entry.channelId && entry.checkType === "live_read" && LIVE_CHECKER_CHANNELS.has(entry.channelId)) {
       probes[entry.id] = async ({retry}: any = {}) => {
         if (retry) await retryConnectionHealth();
         const raw = byConnection.get(entry.channelId) || (entry.channelId === "whatnot" ? byConnection.get("whatnot-account") : null);
-        if (!raw && ["etsy","tiktok-shop","amazon","whatnot"].includes(entry.channelId)) return { notConnected:true };
-        return scrubConnection(raw);
+        if (!raw || raw.notConnected || raw.status === "not_connected") return { notConnected:true };
+        const before = previous[entry.id] || {};
+        const connectedBefore = Boolean(before.connectedBefore || before.lastSuccessfulAt || raw.scheduledStatus === "ok");
+        if (raw.status === "missing_key" && !connectedBefore) return { notConnected:true };
+        const outcome = scrubConnection(raw);
+        return { ...outcome, connectedBefore: outcome.ok === true || connectedBefore };
       };
     } else if (entry.id === "connection:owner") {
       probes[entry.id] = async () => {
         const rows=(health.checks||[]).filter((x:any)=>["ebay","etsy","amazon","tiktok-shop","whatnot-account"].includes(x.id)||String(x.id).startsWith("social-"));
-        if (!rows.length || rows.every((x:any)=>x.notConnected)) return {notConnected:true};
-        return rows.some((x:any)=>x.status === "ok") ? {ok:true,detail:"At least one real account probe passed."} : {ok:false,detail:"No live marketplace or social account probe passed."};
+        const historicalConnection = connectionIds.some((id) => previous[`channel:${id}`]?.lastSuccessfulAt || previous[`channel:${id}`]?.connectedBefore || byConnection.get(id)?.scheduledStatus === "ok") || rows.some((row:any) => row.id.startsWith("social-") && byConnection.has(row.id));
+        if (!historicalConnection && (!rows.length || rows.every((row:any) => row.notConnected || row.status === "missing_key"))) return {notConnected:true};
+        return rows.some((x:any)=>x.status === "ok") ? {ok:true,detail:"At least one real account probe passed.",connectedBefore:true} : {ok:false,detail:historicalConnection ? "A previously connected marketplace or social account did not pass its live read-only check." : "No account has a prior confirmed connection; Checker will not label this broken.",connectedBefore:historicalConnection};
       };
     } else if (entry.id.startsWith("social:")) {
       probes[entry.id] = async ({retry}: any = {}) => {
         if (retry) await retryConnectionHealth();
         const raw = byConnection.get(`social-${entry.platform}`);
         if (!raw) return {notConnected:true};
-        return scrubConnection(raw);
+        return { ...scrubConnection(raw), connectedBefore:true };
       };
     } else if (entry.id === "checker:storage") {
       probes[entry.id] = async () => loaded.available ? {ok:true,detail:loaded.source === "local" ? "Checker history is saved locally until the results table is available." : "Checker history storage is available."} : {cannotCheck:true,detail:loaded.reason};
@@ -96,10 +102,12 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
   }
   let persistStatus: any = null;
   const outcome = await runChecker({ probes, previous, timeoutMs:25_000, force:manual, persist: async (results: any[]) => { persistStatus=await saveResults(db,tenantId,results,{lastRunAt:runStartedAt}); if(!persistStatus.available)throw new Error("Checker history is unavailable."); }, onTransition: async ({type,result}:any) => {
+    const accountId = result.id.startsWith("channel:") || result.id.startsWith("social:");
+    if (accountId && !isVerifiedAccountTransition(result)) return;
     try { await sendCheckerAlert({ type, result }); } catch (error:any) { console.error("[checker] alert delivery failed:", error.message); }
     const id = result.id.startsWith("channel:") ? result.id.slice("channel:".length) : result.id.startsWith("social:") ? `social-${result.id.slice("social:".length)}` : null;
-    if (!id || !db) return;
-    try { await db.from("connection_keeper_status").upsert({ id, label:result.name, status:type === "broken" ? "broken" : "ok", detail:type === "broken" ? "Checker saw two consecutive live failures." : "Live account check recovered.", checked_at:result.checkedAt },{onConflict:"id"}); } catch { /* Existing Keeper status is best effort. */ }
+    if (!id || !db || !isVerifiedAccountTransition(result)) return;
+    try { await db.from("connection_keeper_status").upsert({ id, label:result.name, status:type === "broken" ? "broken" : "ok", detail:type === "broken" ? "Checker saw two consecutive failures for a previously confirmed account." : "Live account check recovered.", checked_at:result.checkedAt },{onConflict:"id"}); } catch { /* Existing Keeper status is best effort. */ }
   }});
   const saved = outcome.skipped ? loaded : await loadResults(db,tenantId);
   const storageAvailable = saved.available && !outcome.persistFailed && (persistStatus?.available !== false);
