@@ -5,6 +5,8 @@ const { getConnectionHealth } = require("../../lib/connectionKeeper");
 const { refresh } = require("../../lib/buddy/autoReconnect");
 const { runChecker } = require("../../lib/checker/run");
 const { REGISTRY } = require("../../lib/checker/registry");
+const { createFreeReadProbes } = require("../../lib/checker/freeReads");
+const { lockedDoorProbe } = require("../../lib/checker/lockedDoorProbe");
 const { loadResults, saveResults } = require("../../lib/checker/storage");
 const { buildMorningSteps } = require("./cron/morning-run");
 const { noWriteDb, runHealthPass } = require("../../lib/buddy/healthPass");
@@ -18,10 +20,11 @@ const scrubConnection = (check: any) => {
   if (status === "ok" || status === "connected") return { ok:true, detail:"Live read-only account check passed." };
   return { ok:false, detail:check?.detail || "Live account check did not pass." };
 };
-async function performChecker(tenantId: string, userId: string, manual: boolean) {
+function checkerBaseUrl(){return process.env.CHECKER_BASE_URL||process.env.APP_URL||process.env.NEXT_PUBLIC_APP_URL||process.env.MORNING_RUN_BASE_URL||(process.env.VERCEL_URL?`https://${process.env.VERCEL_URL}`:"");}
+async function performChecker(tenantId: string, userId: string, manual: boolean, baseUrl: string) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("Checker storage is not configured.");
   const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth:{ persistSession:false } });
-  const loaded = await loadResults(db);
+  const loaded = await loadResults(db,tenantId);
   const previous = loaded.results || {};
   const connectionIds = ["ebay","etsy","amazon","tiktok-shop"];
   const connectionDue = manual || connectionIds.some(id => { const at=Date.parse(previous[`channel:${id}`]?.checkedAt||""); return !Number.isFinite(at) || Date.now()-at>=60*60*1000; }) || Object.keys(previous).some(id=>id.startsWith("social:")&&(!Number.isFinite(Date.parse(previous[id]?.checkedAt||""))||Date.now()-Date.parse(previous[id].checkedAt)>=60*60*1000));
@@ -41,8 +44,12 @@ async function performChecker(tenantId: string, userId: string, manual: boolean)
   const date = new Date().toISOString().slice(0,10);
   const dryDb = noWriteDb(db);
   const context: any = buildMorningSteps({ db:dryDb, tenantId, runDate:date, timezone, dryRun:true, deps:{} });
-  const probes: Record<string, any> = {};
+  const probes: Record<string, any> = createFreeReadProbes({env:process.env,baseUrl});
   for (const entry of REGISTRY) {
+    if (entry.checkType === "locked_door") {
+      probes[entry.id]=lockedDoorProbe(entry,{baseUrl});
+      continue;
+    }
     if (entry.channelId) {
       probes[entry.id] = async ({retry}: any = {}) => {
         if (retry) await retryConnectionHealth();
@@ -84,18 +91,23 @@ async function performChecker(tenantId: string, userId: string, manual: boolean)
       };
     }
   }
-  const outcome = await runChecker({ probes, previous, timeoutMs:25_000, force:manual, persist: async (results: any[]) => { await saveResults(db,results); }, onTransition: async ({type,result}:any) => {
+  let persistStatus: any = null;
+  const outcome = await runChecker({ probes, previous, timeoutMs:25_000, force:manual, persist: async (results: any[]) => { persistStatus=await saveResults(db,tenantId,results); if(!persistStatus.available)throw new Error("Checker history is not installed yet."); }, onTransition: async ({type,result}:any) => {
     const id = result.id.startsWith("channel:") ? result.id.slice("channel:".length) : result.id.startsWith("social:") ? `social-${result.id.slice("social:".length)}` : null;
     if (!id) return;
     try { await db.from("connection_keeper_status").upsert({ id, label:result.name, status:type === "broken" ? "broken" : "ok", detail:type === "broken" ? "Checker saw two consecutive live failures." : "Live account check recovered.", checked_at:result.checkedAt },{onConflict:"id"}); } catch { /* Existing Keeper alerts remain best effort. */ }
   }});
-  const saved = outcome.skipped ? loaded : await loadResults(db);
-  return { ...outcome, storage: saved.available ? "available" : saved.reason, results: saved.results ? Object.values(saved.results).sort((a:any,b:any) => Number(b.status === "broken") - Number(a.status === "broken") || a.name.localeCompare(b.name)) : outcome.results };
+  const saved = outcome.skipped ? loaded : await loadResults(db,tenantId);
+  const storageAvailable = saved.available && !outcome.persistFailed && (persistStatus?.available !== false);
+  let results = storageAvailable && saved.results ? Object.values(saved.results).sort((a:any,b:any) => Number(b.status === "broken") - Number(a.status === "broken") || a.name.localeCompare(b.name)) : outcome.results;
+  if(!storageAvailable)results=results.map((row:any)=>row.id==="checker:storage"?{...row,status:"cannot_check",detail:"Checker results could not be saved and read back."}:row);
+  const storage = storageAvailable ? "available" : saved.reason || persistStatus?.reason || "Checker results could not be saved.";
+  return { ...outcome, storage, results };
 }
 let checkerExecution: Promise<any> | null = null;
-export function executeChecker(tenantId: string, userId: string, manual: boolean) {
+export function executeChecker(tenantId: string, userId: string, manual: boolean, baseUrl = checkerBaseUrl()) {
   if (checkerExecution) return checkerExecution;
-  checkerExecution = performChecker(tenantId,userId,manual).finally(() => { checkerExecution = null; });
+  checkerExecution = performChecker(tenantId,userId,manual,baseUrl).finally(() => { checkerExecution = null; });
   return checkerExecution;
 }
 export default async function handler(req: NextApiRequest,res: NextApiResponse) {
