@@ -7,6 +7,7 @@ const {
   fetchInquiries,
   fetchReturns,
   fetchUntracked,
+  issuesReport,
   normalizeCase,
   parseCases,
   parseFeedbackXml,
@@ -348,4 +349,15 @@ test("only shipped orders with no tracking number are flagged", async () => {
   });
   assert.deepEqual(found.map((i) => [i.externalId, i.title]), [["untracked:A", "Powder"]]);
   assert.doesNotMatch(JSON.stringify(found), /sneaky/);
+});
+
+test("the live report carries no buyer words and says when a source failed", () => {
+  const out = issuesReport({
+    notes: ["returns: HTTP 500"],
+    issues: [{ kind: "feedback", externalId: "77", itemId: "1", title: null, text: "buyer wrote this", buyer: "sneaky", deadline: null }],
+  });
+  assert.equal(out.complete, false);
+  assert.deepEqual(out.issues[0].id, "feedback:77");
+  assert.equal(out.issues[0].title, "eBay item 1");
+  assert.doesNotMatch(JSON.stringify(out), /sneaky|buyer wrote this/);
 });
