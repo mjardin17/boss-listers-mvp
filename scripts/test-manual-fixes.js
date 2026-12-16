@@ -161,7 +161,8 @@ test("instagram live check uses the bearer token and reports the username", asyn
     const status = await new InstagramConnector().testConnection();
     assert.equal(status.status, "connected");
     assert.match(status.detail, /@example_shop/);
-    assert.match(status.detail, /2 recent posts/);
+    assert.equal(seen.length, 1, "status check makes one small profile read");
+    assert.match(seen[0].url, /\/me\?fields=username,id/);
     assert.ok(seen.every((call) => call.auth === "Bearer test-token"));
     assert.ok(seen.every((call) => !call.url.includes("test-token")));
   } finally {

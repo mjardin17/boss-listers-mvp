@@ -103,7 +103,7 @@ function toFacebookRow(data) {
   }
   return {
     label: "Facebook Marketplace",
-    status: data.status === "connected" ? "connected" : "error",
+    status: data.status === "connected" ? "connected" : data.status === "not_connected" ? "needs_login" : "error",
     detail: data.detail,
     canConnect: false,
     canDisconnect: false,

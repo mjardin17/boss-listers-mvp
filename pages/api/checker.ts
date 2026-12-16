@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { createClient } from "@supabase/supabase-js";
 const { requireSession } = require("../../lib/requireSession");
 const { getConnectionHealth } = require("../../lib/connectionKeeper");
+const { checkSocialAccount } = require("../../lib/socialAccountHealth");
 const { refresh } = require("../../lib/buddy/autoReconnect");
 const { runChecker, isVerifiedAccountTransition } = require("../../lib/checker/run");
 const { REGISTRY } = require("../../lib/checker/registry");
@@ -28,6 +29,13 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
   const db = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
     ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth:{ persistSession:false } })
     : null;
+  let socialUserId = userId || null;
+  if (!socialUserId && db) {
+    try {
+      const { data: owner } = await db.from("tenant_members").select("user_id").eq("tenant_id", tenantId).eq("role", "owner").limit(1).maybeSingle();
+      socialUserId = owner?.user_id || null;
+    } catch { socialUserId = null; }
+  }
   const loaded = await loadResults(db,tenantId);
   const previous = loaded.results || {};
   const connectionIds = ["ebay","etsy","amazon","tiktok-shop"];
@@ -36,14 +44,15 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
     try { await refresh(noWriteDb(db), tenantId, { userId, platforms: connectionIds, sleep: async () => {}, env: process.env }); } catch { /* live read remains authoritative */ }
   }
   let health: any = { checks:[] };
-  if (connectionDue) { try { health = await getConnectionHealth(tenantId, process.env, userId, {persist:false}); } catch { health = { checks:[] }; } }
+  if (connectionDue) { try { health = await getConnectionHealth(tenantId, process.env, null, {persist:false,includeSocial:false}); } catch { health = { checks:[] }; } }
   const byConnection = new Map<string, any>((health.checks || []).map((x: any) => [x.id,x]));
   const retryConnectionHealth = async () => {
-    try { health = await getConnectionHealth(tenantId,process.env,userId,{persist:false}); }
+    try { health = await getConnectionHealth(tenantId,process.env,null,{persist:false,includeSocial:false}); }
     catch { health = {checks:[]}; }
     byConnection.clear();
     for (const check of health.checks || []) byConnection.set(check.id,check);
   };
+  const checkedSocial = new Map<string, any>();
   const timezone = process.env.MORNING_RUN_TIMEZONE || "America/New_York";
   const date = new Date().toISOString().slice(0,10);
   const dryDb = db ? noWriteDb(db) : null;
@@ -68,16 +77,20 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
     } else if (entry.id === "connection:owner") {
       probes[entry.id] = async () => {
         const rows=(health.checks||[]).filter((x:any)=>["ebay","etsy","amazon","tiktok-shop","whatnot-account"].includes(x.id)||String(x.id).startsWith("social-"));
-        const historicalConnection = connectionIds.some((id) => previous[`channel:${id}`]?.lastSuccessfulAt || previous[`channel:${id}`]?.connectedBefore || byConnection.get(id)?.scheduledStatus === "ok") || rows.some((row:any) => row.id.startsWith("social-") && byConnection.has(row.id));
+        const socialChecks = Array.from(checkedSocial.values());
+        const historicalConnection = connectionIds.some((id) => previous[`channel:${id}`]?.lastSuccessfulAt || previous[`channel:${id}`]?.connectedBefore || byConnection.get(id)?.scheduledStatus === "ok") || rows.some((row:any) => row.id.startsWith("social-") && byConnection.has(row.id)) || socialChecks.some((check:any) => check.keySaved) || Object.keys(previous).some((id) => id.startsWith("social:") && (previous[id]?.lastSuccessfulAt || previous[id]?.connectedBefore));
         if (!historicalConnection && (!rows.length || rows.every((row:any) => row.notConnected || row.status === "missing_key"))) return {notConnected:true};
-        return rows.some((x:any)=>x.status === "ok") ? {ok:true,detail:"At least one real account probe passed.",connectedBefore:true} : {ok:false,detail:historicalConnection ? "A previously connected marketplace or social account did not pass its live read-only check." : "No account has a prior confirmed connection; Checker will not label this broken.",connectedBefore:historicalConnection};
+        return rows.some((x:any)=>x.status === "ok") || socialChecks.some((check:any) => check.status === "working") ? {ok:true,detail:"At least one real account probe passed.",connectedBefore:true} : {ok:false,detail:historicalConnection ? "A previously connected marketplace or social account did not pass its live read-only check." : "No account has a prior confirmed connection; Checker will not label this broken.",connectedBefore:historicalConnection};
       };
     } else if (entry.id.startsWith("social:")) {
-      probes[entry.id] = async ({retry}: any = {}) => {
-        if (retry) await retryConnectionHealth();
-        const raw = byConnection.get(`social-${entry.platform}`);
-        if (!raw) return {notConnected:true};
-        return { ...scrubConnection(raw), connectedBefore:true };
+      probes[entry.id] = async () => {
+        const check = await checkSocialAccount(entry.platform, { env:process.env, userId:socialUserId, allowSharedSettings:true, live:true });
+        checkedSocial.set(entry.platform, check);
+        if (check.status === "working") return { ok:true, detail:check.detail, connectedBefore:true };
+        if (check.status === "not_connected") return { notConnected:true };
+        if (check.status === "expired" || check.status === "missing_permission") return { ok:false, issue:check.status, detail:check.detail, connectedBefore:check.keySaved };
+        if (check.status === "network_problem") return { cannotCheck:true, detail:check.detail };
+        return { cannotCheck:true, detail:check.detail };
       };
     } else if (entry.id === "checker:storage") {
       probes[entry.id] = async () => loaded.available ? {ok:true,detail:loaded.source === "local" ? "Checker history is saved locally until the results table is available." : "Checker history storage is available."} : {cannotCheck:true,detail:loaded.reason};
