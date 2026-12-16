@@ -2,8 +2,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
+  appealIssue,
   fetchCases,
+  fetchInquiries,
   fetchReturns,
+  fetchUntracked,
   normalizeCase,
   parseCases,
   parseFeedbackXml,
@@ -11,6 +14,7 @@ const {
   normalizeReturn,
   review,
   sanitize,
+  sellerDeadline,
   snapshot,
   whatToDo,
 } = require("../lib/buddy/postOrderWatch");
@@ -108,8 +112,9 @@ test("the watch reads eBay with the seller token and the marketplace header", as
       return { ok: true, status: 200, json: async () => ({ members: [returnMember] }) };
     },
   });
-  assert.match(calls[0].url, /post-order\/v2\/return\/search\?return_state=ALL_OPEN/);
+  assert.match(calls[0].url, /post-order\/v2\/return\/search\?.*creation_date_range_from=/);
   assert.equal(calls[0].headers["X-EBAY-API-MARKETPLACE-ID"], "EBAY_US");
+  assert.equal(calls[0].headers.Authorization, "IAF tok");
   await fetchCases({
     token: "tok",
     request: async (url) => {
@@ -117,7 +122,7 @@ test("the watch reads eBay with the seller token and the marketplace header", as
       return { ok: true, status: 200, json: async () => ({ members: [caseMember] }) };
     },
   });
-  assert.match(calls[1].url, /post-order\/v2\/casemanagement\/search\?case_status_filter=OPEN/);
+  assert.match(calls[1].url, /post-order\/v2\/casemanagement\/search\?.*case_creation_date_range_from=/);
   const failing = fetchReturns({
     token: "",
     request: async () => ({ ok: true, status: 200, json: async () => ({}) }),
@@ -169,7 +174,7 @@ test("a stale eBay access token is force-refreshed once after a 401 before retur
     },
   });
   assert.equal(result.length, 1);
-  assert.deepEqual(calls, ["Bearer stale-token", "Bearer fresh-token"]);
+  assert.deepEqual(calls, ["IAF stale-token", "IAF fresh-token"]);
 });
 
 test("review flags each new issue once with an approval, and never re-flags", async () => {
@@ -179,7 +184,11 @@ test("review flags each new issue once with an approval, and never re-flags", as
       ok: true,
       status: 200,
       json: async () =>
-        String(url).includes("casemanagement") ? { members: [caseMember] } : { members: [returnMember] },
+        String(url).includes("casemanagement")
+          ? { members: [caseMember] }
+          : String(url).includes("/return/")
+            ? { members: [returnMember] }
+            : { members: [] },
       text: async () => EMPTY_FEEDBACK_XML,
     }),
   };
@@ -264,4 +273,79 @@ test("snapshot lists stored issues without any buyer identity", async () => {
   assert.match(feed.items[1].action, /Answer the case/);
   assert.equal(feed.items[1].openUrl, "https://www.ebay.com/sh/cases");
   assert.equal(feed.items[0].label, "Negative feedback");
+});
+
+// The shapes below match what eBay returned on 2026-12-15; the ids are made up.
+const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+const NOW = Date.parse("2026-12-15T20:00:00.000Z");
+
+test("eBay's wrapped dates and nested return fields are read", () => {
+  const issue = normalizeReturn({
+    returnId: "511",
+    state: "RETURN_REQUESTED",
+    creationInfo: { item: { itemId: "111111111111" }, reason: "DEFECTIVE_ITEM", creationDate: { value: "2026-10-09T16:37:15.000Z" } },
+    sellerResponseDue: { respondByDate: { value: "2026-10-31T06:59:59.000Z" } },
+  });
+  assert.equal(issue.createdAt, "2026-10-09T16:37:15.000Z");
+  assert.equal(issue.deadline, "2026-10-31T06:59:59.000Z");
+  assert.equal(issue.itemId, "111111111111");
+  assert.equal(issue.text, "DEFECTIVE_ITEM");
+});
+
+test("the seller has 3 business days, counted in Pacific time", () => {
+  assert.equal(sellerDeadline("2026-09-17T14:43:37.000Z"), "2026-09-22"); // Thursday, over a weekend
+  assert.equal(sellerDeadline("2026-06-16T06:13:23.000Z"), "2026-06-18"); // still Monday in California
+  assert.equal(sellerDeadline(null), null);
+});
+
+test("open item-not-received requests are flagged and closed ones are not", async () => {
+  const row = (inquiryId, inquiryStatusEnum) => ({
+    inquiryId, inquiryStatusEnum, itemId: 1, buyer: "b", creationDate: { value: "2026-12-14T18:00:00.000Z" },
+    respondByDate: { value: "2027-01-14T07:00:00.000Z" },
+  });
+  const found = await fetchInquiries({ token: "t", now: NOW, request: async () => ok({ members: [row(1, "OPEN"), row(2, "CLOSED")] }) });
+  assert.deepEqual(found.map((i) => [i.externalId, i.deadline]), [["inquiry:1", "2026-12-17"]]);
+  assert.equal("buyer" in found[0], false);
+  assert.match(whatToDo(found[0]), /Last day: 2026-12-17.*does not stop the clock/);
+});
+
+test("a lost case is flagged only while it can be appealed", async () => {
+  const detail = {
+    caseId: "9", itemId: "1", sellerOutcome: "LOSE", appealDetails: { eligibleForAppeal: true },
+    lastModifiedDate: { value: "2026-12-11T08:33:33.000Z" },
+  };
+  assert.equal(appealIssue(detail, NOW).deadline, "2027-01-10");
+  assert.equal(appealIssue(detail, Date.parse("2027-02-01")), null);
+  assert.equal(appealIssue({ ...detail, sellerOutcome: "WIN" }, NOW), null);
+  assert.equal(appealIssue({ ...detail, appealDetails: { eligibleForAppeal: false } }, NOW), null);
+  const asked = [];
+  const found = await fetchCases({
+    token: "t",
+    now: NOW,
+    request: async (url) => {
+      asked.push(String(url));
+      if (!String(url).includes("/search")) return ok(detail);
+      return ok({ members: [
+        { caseId: 9, caseStatusEnum: "CLOSED", lastModifiedDate: detail.lastModifiedDate },
+        { caseId: 8, caseStatusEnum: "CS_CLOSED", lastModifiedDate: { value: "2026-09-23T07:31:04.000Z" } },
+      ] });
+    },
+  });
+  assert.deepEqual(found.map((i) => i.externalId), ["appeal:9"]);
+  assert.equal(asked.length, 2); // the old closed case is not looked up
+});
+
+test("only shipped orders with no tracking number are flagged", async () => {
+  const order = (orderId, orderFulfillmentStatus, ids) => ({
+    orderId, orderFulfillmentStatus, creationDate: "2026-12-09T00:00:00.000Z", buyer: { username: "sneaky" },
+    fulfillmentHrefs: ids.map((id) => `https://api.ebay.com/sell/fulfillment/v1/order/${orderId}/shipping_fulfillment/${id}`),
+    lineItems: [{ legacyItemId: "1", title: "Powder" }],
+  });
+  const found = await fetchUntracked({
+    token: "t",
+    now: NOW,
+    request: async () => ok({ orders: [order("A", "FULFILLED", ["999"]), order("B", "FULFILLED", ["9400108"]), order("C", "NOT_STARTED", [])] }),
+  });
+  assert.deepEqual(found.map((i) => [i.externalId, i.title]), [["untracked:A", "Powder"]]);
+  assert.doesNotMatch(JSON.stringify(found), /sneaky/);
 });
