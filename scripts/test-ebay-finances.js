@@ -74,6 +74,36 @@ test("the read pages through every type and sends the saved token", async () => 
   assert.ok(calls.some((c) => decodeURIComponent(c.url).includes("transactionType:{NON_SALE_CHARGE}")));
 });
 
+test("every Finances read goes to the apiz address, where eBay answers", async () => {
+  const hosts = new Set();
+  const request = async (url) => {
+    hosts.add(new URL(url).host);
+    return { ok: true, status: 200, json: async () => ({ transactions: [] }) };
+  };
+  const { fetchLabelPurchases } = require("../lib/buddy/shippingSaver");
+  await F.fetchFinanceRows({ token: "tok", since: "2026-08-16T00:00:00Z", request, env: {} });
+  await fetchLabelPurchases({ token: "tok", since: "2026-08-16T00:00:00Z", request, env: {} });
+  assert.deepEqual([...hosts], ["apiz.ebay.com"]);
+  assert.equal(F.financesHost({ EBAY_ENVIRONMENT: "sandbox" }), "https://apiz.sandbox.ebay.com");
+});
+
+test("the 15-minute sync reads fees only when the saved copy is old, and never throws", async () => {
+  const hoursAgo = (h) => new Date(NOW - h * 3600000).toISOString();
+  const run = async (state, sync = async () => ({ detail: "read" })) => {
+    const db = fakeSupabase({ ebay_finance_sync: state ? [{ tenant_id: "t1", ...state }] : [] });
+    return F.feesStep({ db, tenantId: "t1", getToken: async () => "tok", now: NOW, sync });
+  };
+  assert.equal((await run(null)).detail, "read");
+  assert.equal(await run({ status: "ok", last_attempt_at: hoursAgo(5) }), null);
+  assert.equal((await run({ status: "ok", last_attempt_at: hoursAgo(7) })).detail, "read");
+  assert.equal(await run({ status: "unavailable", last_attempt_at: hoursAgo(0.5) }), null);
+  assert.equal((await run({ status: "unavailable", last_attempt_at: hoursAgo(2) })).detail, "read");
+  const refused = await run(null, async () => ({ status: "skipped", detail: "HTTP 500" }));
+  assert.match(refused.failed[0].reason, /eBay fees: HTTP 500/);
+  const broke = await run(null, async () => { throw new Error("boom"); });
+  assert.match(broke.failed[0].reason, /boom/);
+});
+
 test("a refused Finances read is reported as a missing permission, not a crash", async () => {
   const request = async () => ({ ok: false, status: 403, json: async () => ({}) });
   await assert.rejects(

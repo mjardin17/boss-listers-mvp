@@ -40,6 +40,7 @@ const path = require("path");
 const { planCounts, classifyEbayItem, autoSteps, groupModesFor } = require("../lib/inventoryCountPlan");
 const { planNewListings, newListingsStep } = require("../lib/ebayNewListings");
 const { ordersStep } = require("../lib/ebayOrderSync");
+const { feesStep } = require("../lib/ebayFinances");
 const { EtsyConnector, TikTokShopConnector } = require("../lib/channels/apiConnectors");
 
 const CONFIRM_WORD = "SYNC_ONE_ITEM";
@@ -257,6 +258,14 @@ async function main() {
       result.orders = orders;
       result.failed.push(...orders.failed);
       console.log(`  ORDERS: saved ${orders.saved.length}, changed ${orders.updated.length}, failed ${orders.failed.length}`);
+    }
+    const { createClient } = require("@supabase/supabase-js");
+    const { EbayConnector } = require("../lib/channels/apiConnectors");
+    const fees = await feesStep({ db: createClient(url, key), tenantId, getToken: () => new EbayConnector()._getAccessToken(tenantId) });
+    if (fees) {
+      result.fees = fees;
+      result.failed.push(...fees.failed);
+      console.log(`  FEES: ${fees.detail || fees.failed[0].reason}`);
     }
     if (etsySales || etsyQty) result.etsy = { ...(etsySales ? { sales: etsySales.sales } : {}), ...(etsyQty || {}) };
     if (tiktokSales || tiktokQty) result.tiktok = { ...(tiktokSales ? { sales: tiktokSales.sales } : {}), ...(tiktokQty || {}) };
@@ -761,7 +770,7 @@ function logWhatnotChange(change) {
 
 /** One line per run, so anyone can see when it last ran and what it did. */
 function logRun(result, ebayLive) {
-  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.newListings ? { newListings: result.newListings } : {}), ...(result.orders ? { orders: result.orders } : {}), ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
+  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.newListings ? { newListings: result.newListings } : {}), ...(result.orders ? { orders: result.orders } : {}), ...(result.fees ? { fees: result.fees } : {}), ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
 }
 
 module.exports = {
