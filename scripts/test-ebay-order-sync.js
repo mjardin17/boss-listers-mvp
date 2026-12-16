@@ -126,3 +126,20 @@ test("a shipped order without a tracking number is never offered a label", () =>
   const out = plans({ orders: [order], products: weighed, labels: [] });
   assert.equal(out.plans.length + out.skipped.length, 0);
 });
+
+test("the order currency is saved as eBay sent it, filled in on old orders, and never guessed", () => {
+  const { planOrders } = require("../lib/ebayOrderSync");
+  const sale = (orderId, currency) => ({
+    orderId, orderPaymentStatus: "PAID", orderFulfillmentStatus: "NOT_STARTED", creationDate: "2026-12-10T10:00:00.000Z",
+    pricingSummary: { total: { value: "10.00", ...(currency ? { currency } : {}) } },
+    lineItems: [{ lineItemId: "1", title: "Card", quantity: 1, legacyItemId: "9", lineItemCost: { value: "10.00" } }],
+  });
+  const plan = planOrders({
+    ebayOrders: [sale("new-cad", "CAD"), sale("new-none"), sale("old-blank", "USD"), sale("old-set", "USD")],
+    existing: ["old-blank", "old-set"].map((id) => ({
+      id, marketplace_order_id: id, order_status: "paid", currency: id === "old-set" ? "USD" : null, order_items: [{ id: 1 }],
+    })),
+  });
+  assert.deepEqual(plan.add.map(({ order }) => order.currency), ["CAD", null]);
+  assert.deepEqual(plan.fillCurrency.map(({ id, order }) => [id, order.currency]), [["old-blank", "USD"]]);
+});
