@@ -9,7 +9,9 @@ const { REGISTRY } = require("../../lib/checker/registry");
 const { createFreeReadProbes } = require("../../lib/checker/freeReads");
 const { lockedDoorProbe } = require("../../lib/checker/lockedDoorProbe");
 const { loadResults, saveResults, isCheckerStale } = require("../../lib/checker/storage");
-const { sendCheckerAlert } = require("../../lib/checker/alerts");
+const { sendCheckerAlert, sendWarningAlerts, markCheckerAlertOk } = require("../../lib/checker/alerts");
+const { readWarnings } = require("../../lib/buddy/postOrderWatch");
+const { EbayConnector } = require("../../lib/channels/apiConnectors");
 import { buildMorningSteps } from "./cron/morning-run";
 const { noWriteDb, runHealthPass } = require("../../lib/buddy/healthPass");
 export const config = { maxDuration: 600 };
@@ -129,7 +131,47 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
   const storage = storageAvailable ? (saved.source === "local" ? saved.reason : "available") : saved.reason || persistStatus?.reason || "Checker results could not be saved.";
   const previousRunAt = loaded.lastRunAt || null;
   const stoppedWarning = isCheckerStale(previousRunAt);
-  return { ...outcome, storage, results, lastRunAt: saved.lastRunAt || persistStatus?.lastRunAt || outcome.checkedAt || previousRunAt, stoppedWarning, warning: stoppedWarning ? (!previousRunAt ? "Checker has not completed a run yet." : "Checker had not run for three hours before this check. Verify the hourly schedule.") : null };
+  // Hourly eBay deadline and no-scan warnings (read-only). Each stage emails
+  // the owner once via the existing alert sender; a failed eBay read leads
+  // with an honest "could not be read" warning instead of an all-clear.
+  let warnings: any[] = [];
+  try {
+    const ebay = new EbayConnector();
+    const token = await ebay._getAccessToken(tenantId);
+    const found = await readWarnings({
+      token,
+      refreshToken: () => ebay._getAccessToken(tenantId, false, true),
+      request: fetch,
+      env: process.env,
+      db,
+      tenantId,
+      now: Date.now(),
+    });
+    warnings = found.warnings || [];
+    try {
+      await sendWarningAlerts(found.alerts, { env: process.env });
+    } catch (error: any) {
+      console.error("[checker] warning alert failed:", error?.message || error);
+    }
+    if (!warnings.some((row: any) => row.key === "read:ebay")) markCheckerAlertOk("read:ebay", { env: process.env });
+  } catch (error: any) {
+    console.error("[checker] warning read failed:", error?.message || error);
+    warnings = [{
+      key: "read:ebay",
+      kind: "read",
+      stage: "open",
+      label: "eBay could not be read",
+      text: `eBay could not be read right now (${String(error?.message || error).slice(0, 120)}), so the deadline and no-scan warnings cannot be checked. Open Seller Hub yourself and answer anything close to its deadline — do not assume nothing is due.`,
+      url: "https://www.ebay.com/sh/cases",
+      deadline: null,
+    }];
+    try {
+      await sendWarningAlerts(warnings, { env: process.env });
+    } catch (alertError: any) {
+      console.error("[checker] warning alert failed:", alertError?.message || alertError);
+    }
+  }
+  return { ...outcome, warnings, storage, results, lastRunAt: saved.lastRunAt || persistStatus?.lastRunAt || outcome.checkedAt || previousRunAt, stoppedWarning, warning: stoppedWarning ? (!previousRunAt ? "Checker has not completed a run yet." : "Checker had not run for three hours before this check. Verify the hourly schedule.") : null };
 }
 let checkerExecution: Promise<any> | null = null;
 export function executeChecker(tenantId: string, userId: string, manual: boolean, baseUrl = checkerBaseUrl()) {

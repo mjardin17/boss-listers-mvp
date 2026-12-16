@@ -1,10 +1,13 @@
-// GET /empire/issues: eBay returns, not-received requests, cases, untracked orders and negative feedback that
-// need the owner, read live from eBay. Needs X-Empire-Key. Read-only, and no buyer details.
+// GET /empire/issues: eBay returns, not-received requests, cases, buyer cancel requests, untracked orders and
+// negative feedback that need the owner, read live from eBay — plus the time-critical warnings (no carrier scan
+// at 24/72 hours, deadlines at 48/24/6 hours) with eBay's own due times. Needs X-Empire-Key. Read-only, and no
+// buyer details. A failed eBay read is named in the report and never shown as an all-clear.
 const { loadEnvConfig } = require("@next/env");
+const { createClient } = require("@supabase/supabase-js");
 const { requireEmpireKey } = require("../../../lib/requireEmpireKey");
 const { ownerTenantId } = require("../../../lib/empireContract");
 const { EbayConnector } = require("../../../lib/channels/apiConnectors");
-const { readIssues, issuesReport } = require("../../../lib/buddy/postOrderWatch");
+const { readIssues, issuesReport, warningsReport } = require("../../../lib/buddy/postOrderWatch");
 
 export default async function handler(req, res) {
   if (req.method !== "GET") {
@@ -19,8 +22,13 @@ export default async function handler(req, res) {
     const ebay = new EbayConnector();
     const token = await ebay._getAccessToken(tenantId);
     const found = await readIssues({ token, refreshToken: () => ebay._getAccessToken(tenantId, false, true) });
+    const db =
+      process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+        ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+        : null;
+    const warn = await warningsReport({ issues: found.issues, notes: found.notes, db, tenantId, now: Date.now() });
     res.setHeader("Cache-Control", "no-store");
-    return res.status(200).json(issuesReport(found));
+    return res.status(200).json(issuesReport({ issues: found.issues, notes: warn.notes, warnings: warn.warnings }));
   } catch (err) {
     console.error("[empire/issues]", err.message);
     return res.status(502).json({ ok: false, error: "eBay issues could not be read right now" });
