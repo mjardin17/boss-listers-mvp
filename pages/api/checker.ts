@@ -9,7 +9,7 @@ const { createFreeReadProbes } = require("../../lib/checker/freeReads");
 const { lockedDoorProbe } = require("../../lib/checker/lockedDoorProbe");
 const { loadResults, saveResults, isCheckerStale } = require("../../lib/checker/storage");
 const { sendCheckerAlert } = require("../../lib/checker/alerts");
-const { buildMorningSteps } = require("./cron/morning-run");
+import { buildMorningSteps } from "./cron/morning-run";
 const { noWriteDb, runHealthPass } = require("../../lib/buddy/healthPass");
 export const config = { maxDuration: 600 };
 
@@ -122,5 +122,5 @@ export default async function handler(req: NextApiRequest,res: NextApiResponse) 
   if (String(session.tenantId).toLowerCase() !== String(process.env.PLATFORM_OWNER_TENANT_ID || "").toLowerCase()) return res.status(403).json({ok:false,error:"Owner access only"});
   if (req.method === "POST" && !enforceTenantRateLimit(session,res,"checker-now",{max:1,windowMs:60_000})) return;
   try { const report = await executeChecker(session.tenantId,session.userId,req.method === "POST"); return res.status(200).json({ok:true,...report}); }
-  catch { return res.status(503).json({ok:false,error:"Checker could not complete. Check the storage setup and try again."}); }
+  catch (error: any) { console.error("[checker] run failed:", error?.message || error); return res.status(503).json({ok:false,error:"Checker could not complete. Check the storage setup and try again."}); }
 }
