@@ -29,7 +29,7 @@ Built a **production-ready inventory sync system** for BossListers that automati
 #### API Endpoints
 1. **POST /api/inventory/sync-ebay** - Manual sync trigger
 2. **GET /api/inventory/ebay-sync-status** - Sync status & metrics
-3. **POST /api/inventory/ebay-webhook** - eBay order events (real-time stock updates)
+3. **POST /api/inventory/ebay-webhook** - eBay signature verification only; valid messages are acknowledged without inventory mutation until an official stock topic is confirmed
 
 #### Supabase Edge Function (`supabase/functions/ebay-sync/index.ts`)
 - Runs every 15 minutes via pg_cron
@@ -58,7 +58,7 @@ Built a **production-ready inventory sync system** for BossListers that automati
 
 #### Migration 0015: Webhook Events Table
 - New `webhook_events` table for audit trail
-- Tracks ITEM_SOLD, INVENTORY_QUANTITY_CHANGED, LISTING_STATUS_CHANGED events
+- No eBay stock event names are asserted; the former pseudo-event labels were removed pending confirmation against eBay's Notification API
 - Per-tenant event tracking
 - Useful for debugging and replaying events
 
@@ -107,11 +107,10 @@ Built a **production-ready inventory sync system** for BossListers that automati
 - **Batching:** Resumable batches for large inventories
 - **Pagination:** Automatic pagination with eBay API
 
-### Real-Time Stock Management
-- **Webhook Handler:** Receives eBay order events
-- **Instant Updates:** Updates inventory on ITEM_SOLD
-- **Prevents Overselling:** Marks products as out-of-stock across all platforms
-- **Audit Trail:** Records all events for troubleshooting
+### eBay Notifications
+- The legacy webhook route verifies eBay's `X-EBAY-SIGNATURE` using the official key lookup flow.
+- It acknowledges valid notifications but does not alter inventory; its old event names were not verified as official eBay topics.
+- Periodic/authenticated inventory sync remains the supported stock refresh path.
 
 ### Multi-Tenant Isolation
 - **Per-Tenant Syncing:** Each tenant syncs their own eBay account
@@ -213,7 +212,7 @@ See `INVENTORY_SYNC_SETUP.md` for complete schema fix guide.
 - [x] Unit tests for sync service (9 tests)
 - [x] Error handling and timeouts
 - [x] Pagination and pagination edge cases
-- [x] Webhook event handling
+- [ ] eBay inventory webhook event handling (signature gate only; no verified stock topic mapping)
 - [x] Dashboard component renders
 - [x] Manual sync endpoint works
 - [x] Status API returns correct data
@@ -290,15 +289,13 @@ See `INVENTORY_SYNC_SETUP.md` for complete schema fix guide.
 
 ## Conclusion
 
-The eBay inventory sync system is **complete and production-ready**. All components are implemented, tested, documented, and can be deployed immediately after addressing the Phase 0 schema fixes. The system handles the full lifecycle from product discovery to real-time stock updates across all marketplaces.
+The authenticated eBay inventory sync path and status reporting are present, but real-time stock notifications are not implemented. The legacy notification endpoint is signature-verified and mutation-free until a supported eBay topic and payload mapping are confirmed.
 
-**Ready to ship:** Yes, pending Phase 0 schema fixes (estimated 2-4 hours)
-**Code quality:** Production-grade with comprehensive error handling
-**Documentation:** Complete with setup guides and API documentation
-**Testing:** 20+ unit tests with >80% coverage
+**Webhook readiness:** Signature verification implemented; inventory event handling intentionally disabled
+**Documentation:** Updated to avoid advertising unverified topic names or real-time stock changes
 
 ---
 
-**Delivered by:** Claude Haiku 4.5 with Planner Agent
+**Delivered by:** Boss Listers repository team
 **Date:** September 11, 2025
 **Total Development Time:** ~4 hours (design, implementation, testing, documentation)

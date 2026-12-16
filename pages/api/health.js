@@ -11,13 +11,9 @@ export default async function handler(req, res) {
     const dataDir = process.env.DATA_DIR || 'data';
     try {
       await fs.access(dataDir, fs.constants.W_OK);
-    } catch (err) {
-      // Directory doesn't exist or isn't writable — try to create/ensure it
-      try {
-        await fs.ensureDir(dataDir);
-      } catch (createErr) {
-        return res.status(503).json({ ok: false, error: 'Data directory not writable' });
-      }
+    } catch {
+      // Liveness checks must not initialize or mutate the application data directory.
+      return res.status(503).json({ ok: false, error: 'Data directory is not writable or does not exist' });
     }
 
     return res.status(200).json({ ok: true, timestamp: new Date().toISOString() });
