@@ -75,7 +75,7 @@ const FREE_PROVIDERS: Record<FreeProviderId, { url: string; keyVar: string; mode
   huggingface: { url: "https://router.huggingface.co/v1/chat/completions", keyVar: "HF_TOKEN", modelVar: "ASSISTANT_HF_MODEL", model: "meta-llama/Llama-3.1-8B-Instruct", jsonMode: false },
 };
 
-const FREE_GEMINI_MODELS = new Set(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"]);
+const FREE_GEMINI_MODELS = new Set(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"]);
 
 function isFreeOpenRouterModel(model: string) {
   return model === "openrouter/free" || /:free$/i.test(model);

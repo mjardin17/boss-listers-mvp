@@ -1,8 +1,10 @@
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/router";
 import { authedFetch } from "../lib/clientAuth";
 import StyleFrameStudio from "../components/StyleFrameStudio";
 import CommercialStudio from "../components/CommercialStudio";
+import CardBatchReview from "../components/CardBatchReview";
 
 const DRY_RUN_CHANNELS = [
   { id: "ebay", label: "eBay" },
@@ -17,7 +19,20 @@ const DRY_RUN_CHANNELS = [
   { id: "woocommerce", label: "WooCommerce" },
 ];
 
+function ModeLinks({ current }) {
+  const link = (id, href, label) => (
+    <Link href={href} aria-current={current === id ? "page" : undefined} style={{ ...styles.modeLink, ...(current === id ? styles.modeLinkOn : {}) }}>{label}</Link>
+  );
+  return (
+    <nav aria-label="What to scan" style={styles.modeLinks}>
+      {link("item", "/omni-lister", "One item")}
+      {link("cards", "/omni-lister?mode=cards", "Pokémon cards")}
+    </nav>
+  );
+}
+
 export default function OmniLister() {
+  const scanningCards = useRouter().query.mode === "cards";
   const [method, setMethod] = useState("image"); // 'image', 'text', or 'url'
   const [file, setFile] = useState(null);
   const [productName, setProductName] = useState("");
@@ -307,6 +322,16 @@ export default function OmniLister() {
     }
   };
 
+  if (scanningCards) {
+    return (
+      <main style={styles.cardScanPage}>
+        <h1 style={styles.cardScanTitle}>Omni-Lister</h1>
+        <ModeLinks current="cards" />
+        <CardBatchReview />
+      </main>
+    );
+  }
+
   return (
     <div style={styles.container}>
       <div style={styles.card}>
@@ -314,6 +339,7 @@ export default function OmniLister() {
         <p style={styles.subtitle}>
           Universal product analyzer & background removal (Commercial Maker v6) for multi-channel listing.
         </p>
+        <ModeLinks current="item" />
 
         <section style={styles.channelBox}>
           <h2 style={styles.channelHeading}>Channels</h2>
@@ -686,6 +712,11 @@ export default function OmniLister() {
 }
 
 const styles = {
+  cardScanPage: { maxWidth: "1120px", margin: "0 auto", padding: "24px 20px 64px", minHeight: "100vh" },
+  cardScanTitle: { fontSize: "1rem", fontWeight: "600", color: "var(--muted)", margin: "0 0 10px" },
+  modeLinks: { display: "flex", gap: "6px", margin: "0 0 24px" },
+  modeLink: { padding: "11px 16px", borderRadius: "8px", color: "#9aa3b5", textDecoration: "none" },
+  modeLinkOn: { background: "#252c3a", color: "#eef1f8" },
   container: {
     display: "flex",
     justifyContent: "center",

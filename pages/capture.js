@@ -683,6 +683,8 @@ export default function Capture() {
             <Link href="/">Full dashboard →</Link>
             {" · "}
             <Link href="/card-scan">Trading card scanner →</Link>
+            {" · "}
+            <Link href="/omni-lister?mode=cards">Scan many Pokémon cards →</Link>
           </p>
         </>
       )}
