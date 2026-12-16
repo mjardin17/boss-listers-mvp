@@ -10,14 +10,17 @@ const path = require("node:path");
 const {
   activeWarnings,
   alertCandidates,
+  actualDeliveryTimeOf,
   buyerSays,
   fetchCancellations,
+  fetchDeliveryTimes,
   issuesReport,
   normalizeCancel,
   parseCancellations,
   readWarnings,
   scanStateFromRow,
   timeLeftText,
+  warningsReport,
 } = require("../lib/buddy/postOrderWatch");
 const { sendWarningAlerts } = require("../lib/checker/alerts");
 const { runMorningRun } = require("../lib/morningRun");
@@ -62,9 +65,14 @@ test("a shipped order with no carrier scan warns at 24 hours and again at 72 hou
   assert.match(at25.warnings[0].text, /no carrier scan/i);
   assert.match(at25.warnings[0].text, /Proof of delivery: no/);
   assert.match(at25.warnings[0].text, /Best thing to do/);
+  // Ages are said in days, never raw hours.
+  assert.match(at25.warnings[0].text, /1 day ago/);
+  assert.doesNotMatch(at25.warnings[0].text, /\d+ hours ago/);
   const at73 = activeWarnings({ issues: [], orders: [shippedOrder(73)], now: NOW, scanState });
   assert.equal(at73.warnings.length, 1);
   assert.match(at73.warnings[0].key, /^scan:72:/);
+  assert.match(at73.warnings[0].text, /3 days ago/);
+  assert.doesNotMatch(at73.warnings[0].text, /\d+ hours ago/);
   // Each crossed stage gets its own key, so each can alert exactly once.
   const crossed = alertCandidates({ issues: [], orders: [shippedOrder(73)], now: NOW, scanState }).map((w) => w.key);
   assert.deepEqual([...crossed].sort(), ["scan:24:ord-made-up", "scan:72:ord-made-up"].sort());
@@ -83,15 +91,121 @@ test("a package the carrier already scanned in time gets no warning", () => {
   }
 });
 
-test("when the scan state cannot be checked the warning says so and never claims movement", () => {
+test("when scans cannot be checked there is no per-order warning — one quiet line lists them instead", () => {
   assert.equal(scanStateFromRow({ tracking_number: "94000000000000000001", carrier: "USPS" }), "unknown");
   assert.equal(scanStateFromRow({ scan_state: "DELIVERED" }), "delivered");
   assert.equal(scanStateFromRow({ scan_state: "NO_SCAN" }), "no_scan");
-  const [warning] = activeWarnings({ issues: [], orders: [shippedOrder(30)], now: NOW }).warnings;
-  assert.equal(warning.proofOfDelivery, "cannot check");
-  assert.match(warning.text, /Proof of delivery: cannot check/);
-  assert.match(warning.text, /do not assume the package has moved/);
-  assert.doesNotMatch(warning.text, /\bwas scanned\b|\bin transit\b|\bhas been delivered\b/);
+  const orders = [
+    shippedOrder(30),
+    shippedOrder(50, { id: "ord-made-up-2", marketplace_order_id: "2-999-00002", tracking_number: "94000000000000000002" }),
+  ];
+  const found = activeWarnings({ issues: [], orders, now: NOW }); // no scan source is configured → unknown
+  // Never one "no carrier scan" alarm per order when nothing could actually be checked.
+  assert.deepEqual(found.warnings.filter((w) => w.kind === "scan" && w.stage !== "uncheckable"), []);
+  assert.deepEqual(
+    alertCandidates({ issues: [], orders, now: NOW }),
+    [],
+    "uncheckable scans are never emailed",
+  );
+  // One quiet line instead, naming the packages it could not check — and it claims nothing.
+  const quiet = found.warnings.find((w) => w.key === "scan:uncheckable");
+  assert.ok(quiet, "one quiet line instead of per-order warnings");
+  assert.match(quiet.text, /Cannot check scans for 2 recent packages/);
+  assert.match(quiet.text, /94000000000000000001/);
+  assert.match(quiet.text, /94000000000000000002/);
+  assert.match(quiet.text, /nothing is assumed about whether they moved/);
+  assert.doesNotMatch(quiet.text, /\bwas scanned\b|\bin transit\b|\bhas been delivered\b/);
+  assert.doesNotMatch(quiet.text, /https?:\/\//);
+  assert.match(quiet.url, /ebay\.com/);
+});
+
+test("an order eBay says was delivered gets no scan warning and proves delivery", () => {
+  const delivered = shippedOrder(30, { deliveredAt: "2026-12-15T18:00:00.000Z" });
+  assert.deepEqual(activeWarnings({ issues: [], orders: [delivered], now: NOW }).warnings, []);
+  assert.deepEqual(alertCandidates({ issues: [], orders: [delivered], now: NOW }), []);
+  // A deadline about that item flips to proof of delivery: yes, and stops demanding a refund.
+  const [warning] = activeWarnings({
+    issues: [inrIssue(new Date(NOW + 10 * HOUR).toISOString())],
+    orders: [delivered],
+    now: NOW,
+  }).warnings;
+  assert.match(warning.text, /Proof of delivery: yes/);
+  assert.doesNotMatch(warning.text, /refund has to be sent before the deadline/);
+});
+
+test("an order older than 21 days gets no scan warning at all", () => {
+  const orders = [
+    shippedOrder(60 * 24, { scan_state: "NO_SCAN" }), // a real "no scan" answer, but far past the window
+    shippedOrder(45 * 24), // unknown, also past the window
+  ];
+  assert.deepEqual(activeWarnings({ issues: [], orders, now: NOW }).warnings, []);
+  assert.deepEqual(alertCandidates({ issues: [], orders, now: NOW }), []);
+});
+
+test("an old order with an open case still shows its no-scan warning", () => {
+  const old = shippedOrder(60 * 24, { scan_state: "NO_SCAN" });
+  const issue = inrIssue(new Date(NOW + 10 * HOUR).toISOString()); // same item as the order's line
+  const found = activeWarnings({ issues: [issue], orders: [old], now: NOW });
+  const scans = found.warnings.filter((w) => w.kind === "scan");
+  assert.equal(scans.length, 1, "the open case keeps the old package on watch");
+  assert.match(scans[0].key, /^scan:72:/);
+  assert.match(scans[0].text, /60 days ago/); // days, not 1440 hours
+  assert.ok(
+    alertCandidates({ issues: [issue], orders: [old], now: NOW }).some((w) => w.kind === "scan"),
+    "it can still email",
+  );
+  // the deadline warning itself is untouched by the scan window
+  assert.ok(found.warnings.some((w) => w.kind === "deadline"));
+});
+
+test("eBay's own GetOrders ActualDeliveryTime is read as the delivered time", async () => {
+  const xml =
+    `<?xml version="1.0" encoding="utf-8"?>` +
+    `<GetOrdersResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack>` +
+    `<PaginationResult><TotalNumberOfEntries>2</TotalNumberOfEntries><TotalNumberOfPages>1</TotalNumberOfPages></PaginationResult>` +
+    `<OrderArray>` +
+    `<Order><OrderID>2-999-00001</OrderID><ShippingDetails><ShippingServiceOptions>` +
+    `<ShippingService>USPSGroundAdvantage</ShippingService>` +
+    `<ShippingPackageInfo><ActualDeliveryTime>2026-12-15T18:00:00.000Z</ActualDeliveryTime>` +
+    `<ShippingTrackingNumber>94000000000000000001</ShippingTrackingNumber></ShippingPackageInfo>` +
+    `</ShippingServiceOptions></ShippingDetails></Order>` +
+    `<Order><OrderID>2-999-00002</OrderID><ShippingServiceSelected>` +
+    `<ShippingService>USPSGroundAdvantage</ShippingService>` +
+    `<ShippingPackageInfo><ActualDeliveryTime>2026-12-14T09:30:00.000Z</ActualDeliveryTime></ShippingPackageInfo>` +
+    `</ShippingServiceSelected></Order>` +
+    `</OrderArray></GetOrdersResponse>`;
+  const calls = [];
+  const map = await fetchDeliveryTimes({
+    token: "tok",
+    now: NOW,
+    request: async (url, init) => {
+      calls.push({ url: String(url), body: String(init.body), callName: init.headers["X-EBAY-API-CALL-NAME"] });
+      return { ok: true, status: 200, text: async () => xml };
+    },
+  });
+  assert.deepEqual(map, {
+    "2-999-00001": "2026-12-15T18:00:00.000Z",
+    "2-999-00002": "2026-12-14T09:30:00.000Z",
+  });
+  assert.equal(calls.length, 1, "one page is enough when there are fewer than 100 orders");
+  assert.equal(calls[0].callName, "GetOrders");
+  assert.match(calls[0].url, /\/ws\/api\.dll$/);
+  assert.match(calls[0].body, /<GetOrdersRequest/);
+  assert.match(calls[0].body, /<DetailLevel>ReturnAll<\/DetailLevel>/);
+  assert.match(calls[0].body, /<CreateTimeFrom>/);
+  // The transaction-level location of the same field is read too.
+  assert.equal(
+    actualDeliveryTimeOf({
+      TransactionArray: {
+        Transaction: [{ ShippingServiceSelected: { ShippingPackageInfo: { ActualDeliveryTime: "2026-12-13T10:00:00.000Z" } } }],
+      },
+    }),
+    "2026-12-13T10:00:00.000Z",
+  );
+  assert.equal(actualDeliveryTimeOf({}), null);
+  // And the delivered time flows into the report: no scan warning for that order.
+  const report = await warningsReport({ issues: [], orders: [shippedOrder(30)], notes: [], now: NOW, deliveryTimes: map });
+  assert.deepEqual(report.warnings, []);
 });
 
 test("an open inquiry warns at 48, 24 and 6 hours left — the most urgent stage only", () => {
