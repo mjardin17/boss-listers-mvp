@@ -21,7 +21,7 @@ import {
 } from "../../../lib/repeatBuyerEngine";
 
 const { createClient } = require("@supabase/supabase-js");
-const { runMorningRun } = require("../../../lib/morningRun");
+const { isRunTime, runMorningRun } = require("../../../lib/morningRun");
 const { noWriteDb } = require("../../../lib/buddy/healthPass");
 const { ebayTokenOrSkip } = require("../../../lib/buddy/ebayAccess");
 const { execFile } = require("node:child_process");
@@ -692,7 +692,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).json({ ok: true, dryRun: true, report });
   }
 
-  if (local.hour !== "06")
+  // The PC asks with catchUp=1: when it was off at 6, the run starts once it is on.
+  if (!isRunTime(local.hour, req.query?.catchUp === "1"))
     return res
       .status(200)
       .json({ ok: true, skipped: true, reason: "Outside the configured local 6 a.m. run window." });
