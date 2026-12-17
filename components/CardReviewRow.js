@@ -85,6 +85,12 @@ export default function CardReviewRow({ card, busy, onChange, onIdentify }) {
           ))}
         </dl>
         {scan.flags.length > 0 && card.needsReview && <ul className={css.flags} aria-label="Check these">{scan.flags.map((flag) => <li key={flag.code}>{flag.text}</li>)}</ul>}
+        {scan.brainHint && card.needsReview && (
+          <p className={css.note} role="status">
+            <strong>{scan.brainHint.message}:</strong>{" "}
+            {[scan.brainHint.suggested?.name, scan.brainHint.suggested?.set, scan.brainHint.suggested?.number, scan.brainHint.suggested?.variant].filter(Boolean).join(" · ")}
+          </p>
+        )}
 
         {!picked && scan.choices.length > 0 && (
           <fieldset className={css.choices} disabled={disabled}>

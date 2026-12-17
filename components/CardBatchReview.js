@@ -148,6 +148,9 @@ export default function CardBatchReview() {
           <Link href="/buy-offer" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minHeight: 44, padding: "0 0.9rem", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)", color: "inherit", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
             BUY OFFER
           </Link>
+          <Link href="/card-brain" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minHeight: 44, padding: "0 0.9rem", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)", color: "inherit", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
+            CARD BRAIN
+          </Link>
         </div>
       </header>
 

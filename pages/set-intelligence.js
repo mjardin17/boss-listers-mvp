@@ -459,6 +459,7 @@ export default function SetIntelligencePage() {
         <nav style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link className="nav-link" href="/card-scan">Card scan</Link>
           <Link className="nav-link" href="/buy-offer">Buy offer</Link>
+          <Link className="nav-link" href="/card-brain">Card Brain</Link>
           <Link className="nav-link" href="/card-vault">Vault</Link>
         </nav>
       </header>
