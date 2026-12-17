@@ -37,6 +37,7 @@
 
 const { requireSession } = require("../../../../lib/requireSession");
 const { upsertTenantProduct } = require("../../../../lib/supabaseInventory");
+const { gateTrialAction, recordTrialAction } = require("../../../../lib/trial/trialGate");
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
@@ -133,6 +134,10 @@ export default async function handler(req, res) {
   const userAccessToken = session.accessToken;
 
   try {
+    // A real sync is one free-trial action: check before the work, record after.
+    const gate = await gateTrialAction(session, res, "sync");
+    if (!gate) return;
+
     const { accessToken, apiBase } = await getAccessToken(userAccessToken);
     const headers = {
       Authorization: `Bearer ${accessToken}`,
@@ -171,11 +176,13 @@ export default async function handler(req, res) {
       }
     }
 
+    const trial = await recordTrialAction(session, "sync", "ebay");
     return res.status(200).json({
       ok: true,
       totalInventoryItems: inventoryItems.length,
       synced,
       errors,
+      trial,
     });
   } catch (err) {
     console.error("[api/channels/ebay/sync]", err.message);

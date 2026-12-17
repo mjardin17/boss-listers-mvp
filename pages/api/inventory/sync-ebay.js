@@ -13,9 +13,9 @@
  *   - dryRun?: boolean — same effect as the query param; body wins if both are set
  */
 
-const { EbayInventoryFetcher } = require("../../../lib/ebayInventoryFetcher");
-const { InventorySyncService } = require("../../../lib/inventorySyncService");
+const { runEbayInventorySync } = require("../../../lib/inventorySyncService");
 const { resolveSession } = require("../../../lib/supabaseAuth");
+const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
 
 export default async function handler(req, res) {
   // Only POST allowed
@@ -57,66 +57,35 @@ export default async function handler(req, res) {
       });
     }
 
+    // A real sync is a free-trial action; a dry run writes nothing and is free.
+    if (!dryRun) {
+      const gate = await gateTrialAction(session, res, "sync");
+      if (!gate) return;
+    }
+
     console.log(
       `[api/inventory/sync-ebay] Syncing tenant ${tenantId} (trigger: ${trigger}, dryRun: ${dryRun})`
     );
 
-    // Start the sync
-    const fetcher = new EbayInventoryFetcher();
-    const syncService = new InventorySyncService();
-
-    let ebayProducts;
+    let run;
     try {
-      ebayProducts = await fetcher.fetchAllListings(tenantId, {
-        limit: 100,
-        details: true,
-      });
+      run = await runEbayInventorySync({ tenantId, userId: session.userId, trigger, dryRun });
     } catch (err) {
-      console.error("[api/inventory/sync-ebay] Failed to fetch eBay inventory:", err.message);
-      return res.status(502).json({
-        ok: false,
-        error: "Failed to fetch eBay inventory",
-        detail: err.message,
-        trigger,
-      });
-    }
-
-    // Merge with local database
-    let syncResult;
-    try {
-      syncResult = await syncService.syncEbayProducts(tenantId, ebayProducts, { dryRun });
-    } catch (err) {
-      console.error(
-        "[api/inventory/sync-ebay] Failed to sync products to database:",
-        err.message
-      );
-      return res.status(502).json({
-        ok: false,
-        error: "Failed to sync products to database",
-        detail: err.message,
-        trigger,
-      });
-    }
-
-    // Record sync in audit log — skipped for dry runs, which must not write
-    // anything to Supabase at all, including the audit trail.
-    if (!dryRun) {
-      try {
-        await syncService.recordSyncLog(tenantId, syncResult, {
-          trigger,
-          authenticatedUser: session.userId,
-        });
-      } catch (err) {
-        console.error("[api/inventory/sync-ebay] Failed to record sync log:", err.message);
-        // Don't fail the entire request if logging fails
+      if (err.statusCode === 502) {
+        return res.status(502).json({ ok: false, error: err.message, detail: err.detail, trigger });
       }
+      throw err;
     }
+    const { itemsSeen, syncResult } = run;
+
+    const trial = dryRun ? null : await recordTrialAction(session, "sync", "ebay");
 
     return res.status(200).json({
       ok: true,
       trigger,
       dryRun,
-      itemsSeen: ebayProducts.length,
+      trial,
+      itemsSeen,
       created: syncResult.created,
       updated: syncResult.updated,
       skipped: syncResult.skipped,

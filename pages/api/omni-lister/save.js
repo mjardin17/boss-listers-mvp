@@ -4,6 +4,8 @@
 const { createClient } = require("@supabase/supabase-js");
 const { ensurePublicUrl, ensurePublicBucketExists, uploadPublicImage } = require("../../../lib/supabaseStorage");
 const { requireSession } = require("../../../lib/requireSession");
+const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
+const { assertListable } = require("../../../lib/listingGuards");
 
 export const config = { api: { bodyParser: { sizeLimit: "20mb" } } };
 
@@ -39,6 +41,17 @@ export default async function handler(req, res) {
         error: "Product data with at least a title is required.",
       });
     }
+
+    // Blocked items can't be drafted either, so they can't be pushed out later.
+    try {
+      assertListable(product);
+    } catch (err) {
+      return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+    }
+
+    // A saved draft is one free action. Check before the work, record after.
+    const gate = await gateTrialAction(session, res, "draft");
+    if (!gate) return;
 
     const targetTenantId = session.tenantId;
     const sku = product.sku || `OL-${Date.now().toString(36).toUpperCase()}`;
@@ -101,10 +114,12 @@ export default async function handler(req, res) {
       return res.status(500).json({ ok: false, error: "Failed to save product" });
     }
 
+    const trial = await recordTrialAction(session, "draft", sku);
     return res.status(200).json({
       ok: true,
       message: "Product saved to inventory",
       product: data,
+      trial,
     });
   } catch (err) {
     console.error("[omni-lister/save] Error:", err.message);

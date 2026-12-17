@@ -10,6 +10,8 @@
 
 const { requireSession } = require("../../lib/requireSession");
 const { listInventory, publishToInventory } = require("../../lib/supabaseInventory");
+const { assertListable } = require("../../lib/listingGuards");
+const { gateTrialAction, recordTrialAction } = require("../../lib/trial/trialGate");
 
 export const config = {
   api: {
@@ -32,8 +34,15 @@ export default async function handler(req, res) {
       const products = await listInventory(session.tenantId);
       return res.status(200).json({ ok: true, products });
     }
-    const rows = await publishToInventory(req.body || {}, session.tenantId);
-    return res.status(200).json({ ok: true, product: rows && rows[0] });
+    assertListable(req.body || {});
+    const gate = await gateTrialAction(session, res, "draft");
+    if (!gate) return;
+    // Always saved as a draft. Going live needs the customer's approval
+    // (the post/approve step), so a request body can never publish directly.
+    const rows = await publishToInventory(req.body || {}, session.tenantId, { published: false });
+    const sku = (req.body && req.body.sku) || (rows && rows[0] && rows[0].sku) || null;
+    const trial = await recordTrialAction(session, "draft", sku);
+    return res.status(200).json({ ok: true, product: rows && rows[0], trial });
   } catch (err) {
     const status = err.statusCode || 500;
     console.error("[api/inventory]", err.message);

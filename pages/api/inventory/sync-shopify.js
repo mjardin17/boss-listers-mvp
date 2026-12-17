@@ -4,6 +4,7 @@
 
 const { ShopifyConnector } = require("../../../lib/channels/apiConnectors");
 const { resolveSession } = require("../../../lib/supabaseAuth");
+const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -58,6 +59,10 @@ export default async function handler(req, res) {
         error: "No tenant found. User must be part of a tenant.",
       });
     }
+
+    // A real sync is one free-trial action: check before the work, record after.
+    const gate = await gateTrialAction(session, res, "sync");
+    if (!gate) return;
 
     console.log(`[api/inventory/sync-shopify] Syncing tenant ${tenantId}`);
 
@@ -139,6 +144,7 @@ export default async function handler(req, res) {
       }
     }
 
+    const trial = await recordTrialAction(session, "sync", "shopify");
     return res.status(200).json({
       ok: true,
       itemsSeen: shopifyProducts.length,
@@ -146,6 +152,7 @@ export default async function handler(req, res) {
       updated,
       skipped: 0,
       errors,
+      trial,
       message: `Synced ${created} new and updated ${updated} existing products from Shopify`,
     });
   } catch (err) {

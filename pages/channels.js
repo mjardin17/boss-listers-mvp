@@ -180,6 +180,7 @@ export default function ChannelsPage() {
         </div>
         <nav>
           <Link className="nav-link" href="/">Stager</Link>
+          <Link className="nav-link" href="/setup-guide">Setup guide</Link>
           <Link className="nav-link" href="/history">History</Link>
         </nav>
       </header>

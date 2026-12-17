@@ -14,6 +14,8 @@
 
 const { EtsyConnector } = require("../../../../lib/channels/apiConnectors");
 const { requireSession } = require("../../../../lib/requireSession");
+const { assertListable } = require("../../../../lib/listingGuards");
+const { gateTrialAction, recordTrialAction } = require("../../../../lib/trial/trialGate");
 
 const connector = new EtsyConnector();
 
@@ -40,9 +42,28 @@ export default async function handler(req, res) {
   }
 
   try {
+    assertListable(product);
+  } catch (err) {
+    return res.status(err.statusCode || 403).json({ ok: false, code: "blocked_item", error: err.message });
+  }
+
+  // Previews are free. A real call is a job: "active" is a live listing, a
+  // draft target is a draft. Check the trial before the call.
+  const isRealCall = dryRun === false;
+  const kind = targetState === "active" ? "publish" : "draft";
+  if (isRealCall) {
+    const gate = await gateTrialAction(session, res, kind);
+    if (!gate) return;
+  }
+
+  try {
     const result = await connector.createListing(product, {
       dryRun, targetState, confirm, tenantId: session.tenantId,
     });
+    if (isRealCall) {
+      const trial = await recordTrialAction(session, kind, product.sku);
+      return res.status(200).json({ ...result, trial });
+    }
     return res.status(200).json(result);
   } catch (err) {
     // Only .message is logged — never the token, never etsyBody, matching

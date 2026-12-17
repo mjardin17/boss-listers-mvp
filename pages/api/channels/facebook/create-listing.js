@@ -10,6 +10,7 @@
 
 const { FacebookConnector } = require("../../../../lib/channels/apiConnectors");
 const { requireOwnerSession } = require("../../../../lib/requireSession");
+const { assertListable } = require("../../../../lib/listingGuards");
 
 const connector = new FacebookConnector();
 
@@ -25,6 +26,11 @@ export default async function handler(req, res) {
   if (!session) return;
 
   const { product, dryRun = true, confirm, listingServiceToken } = req.body || {};
+  try {
+    assertListable(product);
+  } catch (err) {
+    return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+  }
 
   if (!product) {
     return res.status(400).json({

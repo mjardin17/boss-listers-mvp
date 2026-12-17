@@ -272,6 +272,7 @@ export default function ConnectedAccountsPage() {
         </div>
         <nav>
           <Link className="nav-link" href="/">Stager</Link>
+          <Link className="nav-link" href="/setup-guide">Setup guide</Link>
           <Link className="nav-link" href="/channels">Channels (detail)</Link>
           <Link className="nav-link" href="/social">Social (detail)</Link>
         </nav>

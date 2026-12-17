@@ -33,6 +33,18 @@ export default function OrdersPage() {
   const [carrier, setCarrier] = useState("USPS");
   const [updating, setUpdating] = useState(false);
 
+  // Opened from the Setup Guide: tell the server this customer really loaded
+  // the Orders page, which marks the "See where your sales show up" step done.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("from") !== "setup-guide") return;
+    authedFetch("/api/setup/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "orders_viewed" }),
+    }).catch(() => {});
+  }, []);
+
   const loadOrders = useCallback(async () => {
     setLoading(true);
     try {

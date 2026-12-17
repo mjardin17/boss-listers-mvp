@@ -201,3 +201,12 @@ test("Post and Add Product pages send confirmLive only on the live path, and off
     assert.doesNotMatch(src, /id: "shopify"/, `${rel} must not offer Shopify`);
   }
 });
+
+test("a saved Base Set 2 Charizard 4/130 is refused before any site is called, even with live confirmed", async () => {
+  const poster = recordingPoster();
+  const blocked = async (sku) => ({ sku, title: "Charizard 4/130 Base Set 2 Holo", price: 1, image_url: "https://x.test/c.jpg" });
+  const out = await postSavedProduct({ tenantId: "t1", body: { productSKU: "C1", platforms: ["ebay"], confirmLive: LIVE_CONFIRM }, loadProduct: blocked, poster });
+  assert.strictEqual(out.status, 403);
+  assert.strictEqual(out.json.ok, false);
+  assert.strictEqual(poster.calls.length, 0);
+});
