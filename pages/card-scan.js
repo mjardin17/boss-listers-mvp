@@ -366,6 +366,23 @@ export default function CardScan() {
         </nav>
       </div>
 
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem", margin: "1rem 0" }}>
+        <Link
+          href="/set-intelligence"
+          className="btn-secondary"
+          style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 48, fontWeight: 700, textDecoration: "none", textAlign: "center" }}
+        >
+          SET INTELLIGENCE
+        </Link>
+        <Link
+          href="/buy-offer"
+          className="btn-secondary"
+          style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 48, fontWeight: 700, textDecoration: "none", textAlign: "center" }}
+        >
+          BUY OFFER
+        </Link>
+      </div>
+
       {frontPhoto?.file && (
         <div style={{ marginTop: "1rem" }}>
           <BackgroundRemovalTool

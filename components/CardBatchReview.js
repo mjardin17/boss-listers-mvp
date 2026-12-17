@@ -1,6 +1,7 @@
 // One photo in, every Pokémon card in it out: cropped, looked up, and waiting for the owner.
 // The price box is blank until the owner types a number or taps the suggestion. No button here posts.
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { authedFetch, requireSession } from "../lib/clientAuth";
 import CardReviewRow from "./CardReviewRow";
 import css from "./CardBatch.module.css";
@@ -141,6 +142,12 @@ export default function CardBatchReview() {
             <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/*" disabled={Boolean(progress)} onChange={(event) => scan(event.target.files?.[0])} />
             {progress ? "Scanning" : "Choose photo"}
           </label>
+          <Link href="/set-intelligence" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minHeight: 44, padding: "0 0.9rem", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)", color: "inherit", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
+            SET INTELLIGENCE
+          </Link>
+          <Link href="/buy-offer" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minHeight: 44, padding: "0 0.9rem", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)", color: "inherit", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
+            BUY OFFER
+          </Link>
         </div>
       </header>
 
