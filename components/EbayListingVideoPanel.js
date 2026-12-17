@@ -3,29 +3,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 
-// Reusable dialog/panel for attaching ONE commercial or chosen video file to an eBay listing.
-// Mounted on existing listing pages (pages/storefronts.js and pages/stock.js).
-// Nothing goes to eBay until Josh watches the video, checks yes for that exact video and
-// that exact listing, and presses "Send video to eBay".
+// Simple 4-step dialog for adding one video to an eBay listing:
+//   1. Pick   2. Watch   3. Approve   4. Send
+// Mounted on pages/storefronts.js and pages/stock.js.
 
 const CSS = `
-.elv-dlg{background:#151e2d;color:#f1e9d6;border:1px solid #33425a;border-radius:14px;padding:22px;max-width:640px;width:calc(100% - 28px);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.elv-dlg{background:#151e2d;color:#f1e9d6;border:1px solid #33425a;border-radius:14px;padding:22px;max-width:600px;width:calc(100% - 28px);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 .elv-dlg::backdrop{background:rgba(5,8,14,.74)}
 .elv-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}
-.elv-head h3{margin:0;font-size:17px;font-weight:650}
+.elv-head h3{margin:0;font-size:18px;font-weight:650}
 .elv-sub{color:#8e9db3;font-size:12.5px}
-.elv-sec{display:grid;gap:10px;padding:12px 0;border-top:1px solid #1f2a3b}
-.elv-sec label{font-size:13px;font-weight:600;color:#c9d2e0}
-.elv-dlg select,.elv-dlg input[type="file"]{width:100%;padding:8px 10px;border-radius:8px;border:1px solid #33425a;background:#0c121c;color:#f1e9d6;font:inherit}
-.elv-player{width:100%;max-height:320px;border-radius:10px;background:#05080e;border:1px solid #1f2a3b}
-.elv-btn{all:unset;cursor:pointer;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;text-align:center}
+.elv-sec{display:grid;gap:10px;padding:13px 0;border-top:1px solid #1f2a3b}
+.elv-step-title{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:650;color:#f1e9d6;margin:0}
+.elv-num{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#223047;color:#e0a84a;font-size:12px;font-weight:700;flex:none}
+.elv-num.done{background:#234434;color:#8fd19e}
+.elv-dlg select,.elv-dlg input[type="file"]{width:100%;padding:9px 10px;border-radius:8px;border:1px solid #33425a;background:#0c121c;color:#f1e9d6;font:inherit}
+.elv-player{width:100%;max-height:300px;border-radius:10px;background:#05080e;border:1px solid #1f2a3b}
+.elv-btn{all:unset;cursor:pointer;padding:9px 16px;border-radius:8px;font-size:13.5px;font-weight:600;white-space:nowrap;text-align:center}
 .elv-btn.primary{background:#e0a84a;color:#1b1407}
 .elv-btn.primary:hover{background:#eab865}
 .elv-btn.quiet{border:1px solid #33425a;color:#c9d2e0}
 .elv-btn.quiet:hover{border-color:#8e9db3;color:#f1e9d6}
 .elv-btn:disabled{opacity:.45;cursor:not-allowed}
-.elv-check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:10px 12px;border-radius:10px;background:#0c121c;border:1px solid #33425a;font-size:13.5px;color:#f1e9d6}
-.elv-check input{accent-color:#e0a84a;width:16px;height:16px;margin-top:2px;flex:none}
+.elv-check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:11px 12px;border-radius:10px;background:#0c121c;border:1px solid #33425a;font-size:13.5px;color:#f1e9d6}
+.elv-check input{accent-color:#e0a84a;width:17px;height:17px;margin-top:2px;flex:none}
 .elv-err{color:#e8917f;font-size:13px;margin:0;padding:10px 12px;border-radius:8px;background:rgba(232,145,127,.1);border:1px solid rgba(232,145,127,.35)}
 .elv-ok{color:#8fd19e;font-size:13px;margin:0;padding:10px 12px;border-radius:8px;background:rgba(143,209,158,.1);border:1px solid rgba(143,209,158,.35)}
 .elv-note{color:#c9d2e0;font-size:12.5px;margin:0;padding:9px 11px;border-radius:8px;background:#0c121c;border:1px solid #1f2a3b}
@@ -45,9 +46,13 @@ function formatMb(bytes) {
 
 export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
   const dialogRef = useRef(null);
+  const sendLockRef = useRef(false);
+  const blobUrlsRef = useRef(new Map());
+
   const [loading, setLoading] = useState(true);
   const [videos, setVideos] = useState({ forThisItem: [], otherVideos: [], all: [] });
   const [selectedPath, setSelectedPath] = useState("");
+  const [playerSrc, setPlayerSrc] = useState("");
   const [preview, setPreview] = useState(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -62,6 +67,19 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
     if (!d) return;
     if (listing && !d.open) d.showModal();
     if (!listing && d.open) d.close();
+  }, [listing]);
+
+  // Revoke any local blob URLs on unmount or when dialog closes.
+  useEffect(() => {
+    if (!listing) {
+      for (const url of blobUrlsRef.current.values()) URL.revokeObjectURL(url);
+      blobUrlsRef.current.clear();
+      setPlayerSrc("");
+    }
+    return () => {
+      for (const url of blobUrlsRef.current.values()) URL.revokeObjectURL(url);
+      blobUrlsRef.current.clear();
+    };
   }, [listing]);
 
   const loadList = useCallback(async () => {
@@ -79,7 +97,7 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
       const r = await authedFetch(`/api/channels/ebay/listing-video?${qs.toString()}`);
       const j = await r.json();
       if (!j.ok) {
-        setError(j.error || "Could not load commercials for this listing.");
+        setError(j.error || "Could not load videos.");
         return;
       }
       setVideos(j.videos || { forThisItem: [], otherVideos: [], all: [] });
@@ -87,7 +105,7 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
       const first = j.videos?.forThisItem?.[0] || j.videos?.all?.[0] || null;
       setSelectedPath((cur) => cur || first?.relativePath || "");
     } catch {
-      setError("Could not reach the server to load commercials.");
+      setError("Could not reach the server. Try again.");
     } finally {
       setLoading(false);
     }
@@ -95,6 +113,7 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
 
   useEffect(() => {
     setSelectedPath("");
+    setPlayerSrc("");
     setPreview(null);
     setApprovedYes(false);
     setJob(null);
@@ -102,15 +121,52 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
     loadList();
   }, [loadList]);
 
-  // Run dry-run preview whenever Josh selects a video so approval binds to the exact SHA-256.
+  const selectedVideo = videos.all.find((v) => v.relativePath === selectedPath) || null;
+
+  // Resolve playable URL: use local blob URL for private authenticated uploads,
+  // or direct path for owner commercials.
+  useEffect(() => {
+    if (!selectedVideo) {
+      setPlayerSrc("");
+      return undefined;
+    }
+    const cached = blobUrlsRef.current.get(selectedVideo.relativePath);
+    if (cached) {
+      setPlayerSrc(cached);
+      return undefined;
+    }
+    if (!selectedVideo.requiresAuthStream) {
+      setPlayerSrc(selectedVideo.previewUrl);
+      return undefined;
+    }
+    let cancelled = false;
+    setPlayerSrc("");
+    authedFetch(selectedVideo.previewUrl)
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        const url = URL.createObjectURL(blob);
+        blobUrlsRef.current.set(selectedVideo.relativePath, url);
+        setPlayerSrc(url);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load video preview.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedVideo]);
+
+  // Run dry-run check whenever the chosen video changes so approval binds to that exact file.
   useEffect(() => {
     if (!listing || !selectedPath) {
       setPreview(null);
       setApprovedYes(false);
-      return;
+      return undefined;
     }
     let cancelled = false;
     setApprovedYes(false);
+    setPreview(null);
     setPreviewBusy(true);
     setError("");
     authedFetch("/api/channels/ebay/listing-video", {
@@ -123,13 +179,13 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
         if (cancelled) return;
         if (!j.ok) {
           setPreview(null);
-          setError(j.error || "This video cannot be prepared for this listing.");
+          setError(j.error || "This video cannot be used on this listing.");
         } else {
           setPreview(j);
         }
       })
       .catch(() => {
-        if (!cancelled) setError("Could not inspect the selected video.");
+        if (!cancelled) setError("Could not check this video.");
       })
       .finally(() => {
         if (!cancelled) setPreviewBusy(false);
@@ -157,13 +213,13 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
       if (!j.ok && j.error) setError(j.error);
       if (j.ok && j.status === "live" && onLive) onLive(j);
     } catch {
-      setError("Could not check eBay video status right now.");
+      setError("Could not check eBay right now.");
     } finally {
       setPolling(false);
     }
   }, [listing, job?.idempotencyKey, onLive]);
 
-  // Auto-poll while eBay is checking the uploaded video.
+  // Auto-check while eBay is reviewing the uploaded video.
   useEffect(() => {
     if (!job || job.status !== "checking") return undefined;
     const timer = setTimeout(() => {
@@ -189,9 +245,11 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
       });
       const j = await r.json();
       if (!j.ok) {
-        setError(j.error || "Could not load that video file.");
+        setError(j.error || "Could not use that file.");
         return;
       }
+      const localUrl = URL.createObjectURL(file);
+      blobUrlsRef.current.set(j.file.relativePath, localUrl);
       const added = { ...j.file, forThisItem: true };
       setVideos((cur) => ({
         forThisItem: [added, ...cur.forThisItem.filter((v) => v.relativePath !== added.relativePath)],
@@ -200,14 +258,15 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
       }));
       setSelectedPath(added.relativePath);
     } catch {
-      setError("Could not upload the selected video file to BossListers.");
+      setError("Could not load that file.");
     } finally {
       setUploadingFile(false);
     }
   }
 
   async function handleSend() {
-    if (!preview?.ok || !approvedYes || sending) return;
+    if (!preview?.ok || !approvedYes || sending || sendLockRef.current) return;
+    sendLockRef.current = true;
     setSending(true);
     setError("");
     try {
@@ -219,62 +278,77 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
           listing,
           videoPath: selectedPath,
           approval: {
+            ...preview.approvalBinding,
             approved: true,
             confirm: preview.confirmPhrase,
             approvedAt: new Date().toISOString(),
-            approvedListingKey: preview.approvalBinding.approvedListingKey,
-            approvedVideoSha256: preview.approvalBinding.approvedVideoSha256,
           },
         }),
       });
       const j = await r.json();
       if (j.job) setJob(j.job);
       if (!j.ok) {
-        setError(j.error || "eBay refused the video.");
+        setError(j.error || "eBay could not add this video.");
       } else if (j.status === "live" && onLive) {
         onLive(j);
       }
     } catch {
-      setError("The request did not reach the server. Check status before trying again so nothing uploads twice.");
+      setError("Connection dropped. Press Check again before trying once more.");
     } finally {
+      sendLockRef.current = false;
       setSending(false);
     }
   }
 
   if (!listing) return null;
 
-  const selectedVideo = videos.all.find((v) => v.relativePath === selectedPath) || null;
-  const activeRunning = job && ["preparing", "uploading", "checking", "attaching"].includes(job.status);
-  const canSend = Boolean(preview?.ok && approvedYes && !sending && !previewBusy && !uploadingFile && !activeRunning);
+  const listingLabel = listing.title || listing.sku || listing.listingId;
+  const isChecking = job?.status === "checking";
+  const isLive = job?.status === "live";
+  const isInterrupted = Boolean(
+    job &&
+      ["preparing", "uploading", "attaching"].includes(job.status) &&
+      !job.leaseActive &&
+      job.errorMessage
+  );
+  const activeRunning = Boolean(
+    job &&
+      (isChecking || (["preparing", "uploading", "attaching"].includes(job.status) && !isInterrupted))
+  );
+  const canSend = Boolean(
+    preview?.ok && approvedYes && !sending && !previewBusy && !uploadingFile && !activeRunning && !isLive
+  );
 
   return (
     <dialog className="elv-dlg" ref={dialogRef} onClose={onClose}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div className="elv-head">
         <div>
-          <h3>Listing video for eBay</h3>
-          <div className="elv-sub">
-            {listing.title || listing.sku || listing.listingId}
-            {listing.listingId ? ` · Listing ${listing.listingId}` : ""}
-            {listing.sku ? ` · SKU ${listing.sku}` : ""}
-          </div>
+          <h3>Add a video to eBay</h3>
+          <div className="elv-sub">{listingLabel}</div>
         </div>
-        <button type="button" className="elv-btn quiet" onClick={onClose} disabled={sending}>Close</button>
+        <button type="button" className="elv-btn quiet" onClick={onClose} disabled={sending}>
+          Close
+        </button>
       </div>
 
       {loading ? (
-        <p className="elv-sub">Loading commercials…</p>
+        <p className="elv-sub">Loading your videos…</p>
       ) : (
         <>
           <div className="elv-sec">
-            <label htmlFor="elv-pick">Pick a commercial or saved video</label>
+            <p className="elv-step-title">
+              <span className={`elv-num ${selectedPath ? "done" : ""}`}>1</span>
+              <span>Pick a video</span>
+            </p>
             <select
               id="elv-pick"
+              aria-label="Pick a saved video"
               value={selectedPath}
               onChange={(e) => setSelectedPath(e.target.value)}
               disabled={sending || activeRunning}
             >
-              <option value="">— Choose a video —</option>
+              <option value="">Choose a video…</option>
               {videos.forThisItem.length > 0 && (
                 <optgroup label="Made for this item">
                   {videos.forThisItem.map((v) => (
@@ -285,7 +359,7 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
                 </optgroup>
               )}
               {videos.otherVideos.length > 0 && (
-                <optgroup label="Other commercials">
+                <optgroup label="Other videos">
                   {videos.otherVideos.map((v) => (
                     <option key={v.relativePath} value={v.relativePath}>
                       {v.name} ({formatMb(v.bytes)})
@@ -295,7 +369,9 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
               )}
             </select>
 
-            <label htmlFor="elv-upload">Or choose your own video file (loads locally for preview — sends nothing to eBay)</label>
+            <label className="elv-sub" htmlFor="elv-upload">
+              Or pick a video from your computer (nothing goes to eBay yet)
+            </label>
             <input
               id="elv-upload"
               type="file"
@@ -303,32 +379,43 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
               onChange={handleChooseFile}
               disabled={uploadingFile || sending || activeRunning}
             />
-            {uploadingFile && <span className="elv-sub">Loading your video file for preview…</span>}
+            {uploadingFile && <span className="elv-sub">Checking your file…</span>}
           </div>
 
           {selectedVideo && (
             <div className="elv-sec">
-              <label>Watch before sending</label>
-              <video
-                key={selectedVideo.relativePath}
-                className="elv-player"
-                src={selectedVideo.previewUrl}
-                controls
-                preload="metadata"
-              />
-              {previewBusy && <p className="elv-sub">Checking video format and size…</p>}
+              <p className="elv-step-title">
+                <span className={`elv-num ${preview?.ok ? "done" : ""}`}>2</span>
+                <span>Watch it</span>
+              </p>
+              {playerSrc ? (
+                <video
+                  key={playerSrc}
+                  className="elv-player"
+                  src={playerSrc}
+                  controls
+                  preload="metadata"
+                />
+              ) : (
+                <p className="elv-sub">Loading player…</p>
+              )}
+              {previewBusy && <p className="elv-sub">Checking video…</p>}
               {preview?.ok && (
                 <p className="elv-note">
                   {preview.video.needsConversion
-                    ? `Will convert a separate copy with ffmpeg (${preview.video.conversionReasons.join("; ")}) and keep your original file untouched.`
-                    : `Ready for eBay (${formatMb(preview.video.bytes)}, MP4 H.264). Only the video spot on this listing will be changed — title, price, quantity, photos, text, and policies stay identical.`}
+                    ? "We will make an eBay-ready copy automatically. Your original file stays untouched."
+                    : `Ready for eBay (${formatMb(preview.video.bytes)}). Only the video changes on your listing.`}
                 </p>
               )}
             </div>
           )}
 
-          {preview?.ok && !activeRunning && job?.status !== "live" && (
+          {preview?.ok && !activeRunning && !isLive && (
             <div className="elv-sec">
+              <p className="elv-step-title">
+                <span className={`elv-num ${approvedYes ? "done" : ""}`}>3</span>
+                <span>Approve</span>
+              </p>
               <label className="elv-check">
                 <input
                   type="checkbox"
@@ -337,8 +424,7 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
                   disabled={sending}
                 />
                 <span>
-                  Yes — put <strong>{preview.video.name}</strong> in the video spot of eBay listing{" "}
-                  <strong>{listing.title || listing.sku || listing.listingId}</strong> ({preview.listingKey}).
+                  Yes, add <strong>{preview.video.name}</strong> to <strong>{listingLabel}</strong>.
                 </span>
               </label>
             </div>
@@ -346,7 +432,10 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
 
           {job && (
             <div className="elv-sec" role="status" aria-live="polite">
-              <label>eBay video status</label>
+              <p className="elv-step-title">
+                <span className={`elv-num ${isLive ? "done" : ""}`}>4</span>
+                <span>Status</span>
+              </p>
               <ul className="elv-steps">
                 {(job.steps || []).map((step) => (
                   <li key={step.key} className="elv-step">
@@ -355,28 +444,44 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
                   </li>
                 ))}
               </ul>
-              {job.status === "checking" && (
+              {isChecking && (
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <span className="elv-sub">eBay is checking this video (video id {job.ebayVideoId}).</span>
+                  <span className="elv-sub">eBay is checking your video.</span>
                   <button type="button" className="elv-btn quiet" onClick={pollStatus} disabled={polling}>
-                    {polling ? "Checking…" : "Check status now"}
+                    {polling ? "Checking…" : "Check again"}
                   </button>
                 </div>
               )}
-              {job.status === "live" && (
-                <p className="elv-ok">
-                  Live on eBay listing (video id {job.ebayVideoId}). Before-and-after check passed: only the video changed.
-                </p>
+              {isInterrupted && (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <span className="elv-sub">Upload was interrupted. Check status or send again.</span>
+                  {job.ebayVideoId && (
+                    <button type="button" className="elv-btn quiet" onClick={pollStatus} disabled={polling}>
+                      {polling ? "Checking…" : "Check status"}
+                    </button>
+                  )}
+                </div>
+              )}
+              {isLive && (
+                <p className="elv-ok">Your video is live on this eBay listing. Nothing else changed.</p>
               )}
               {job.status === "failed_permission" && (
                 <p className="elv-err">
-                  Missing eBay permission: <strong>{job.missingPermission}</strong>. {job.errorMessage}{" "}
-                  <a href="/connected-accounts" style={{ color: "#e0a84a" }}>Reconnect eBay</a> (will not retry automatically).
+                  eBay needs permission to add videos.{" "}
+                  <a href="/connected-accounts" style={{ color: "#e0a84a" }}>
+                    Reconnect eBay
+                  </a>
+                  {job.missingPermission ? ` (${job.missingPermission})` : ""}
                 </p>
               )}
               {job.status === "failed" && (
                 <p className="elv-err">
-                  eBay said no: {job.ebayStatusMessage || job.errorMessage || "Video was rejected."}
+                  eBay could not add this video: {job.ebayStatusMessage || job.errorMessage || "Rejected by eBay."}
+                  {job.rollback?.attempted
+                    ? job.rollback.ok
+                      ? " Your listing was put back safely."
+                      : " Check your listing on eBay right away."
+                    : ""}
                 </p>
               )}
             </div>
@@ -384,14 +489,18 @@ export default function EbayListingVideoPanel({ listing, onClose, onLive }) {
 
           {error && (!job || (job.status !== "failed" && job.status !== "failed_permission")) && (
             <div className="elv-sec">
-              <p className="elv-err" role="alert">{error}</p>
+              <p className="elv-err" role="alert">
+                {error}
+              </p>
             </div>
           )}
 
           <div className="elv-acts">
-            <button type="button" className="elv-btn quiet" onClick={onClose} disabled={sending}>Close</button>
+            <button type="button" className="elv-btn quiet" onClick={onClose} disabled={sending}>
+              Close
+            </button>
             <button type="button" className="elv-btn primary" onClick={handleSend} disabled={!canSend}>
-              {sending ? "Sending to eBay…" : "Send video to eBay"}
+              {sending ? "Sending…" : isInterrupted || job?.retryable && job?.status === "failed" ? "Send again" : "Send to eBay"}
             </button>
           </div>
         </>
