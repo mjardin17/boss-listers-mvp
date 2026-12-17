@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import StockAlertsPanel from "../components/StockAlertsPanel";
+import EbayListingVideoPanel from "../components/EbayListingVideoPanel";
 
 // In-house stock: everything Josh physically has, listed or not. Same operator console look
 // as Storefronts: deep slate, warm cream type, amber for the one primary action per row.
@@ -275,7 +276,7 @@ const STAGE_HELP = {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function Row({ item, busy, onAct, onEdit, onPhoto }) {
+function Row({ item, busy, onAct, onEdit, onPhoto, onVideo }) {
   const fileRef = useRef(null);
   const mainRef = useRef(null);
   const photoCount = Array.isArray(item.image_urls) && item.image_urls.length ? item.image_urls.length : item.image_url ? 1 : 0;
@@ -303,6 +304,9 @@ function Row({ item, busy, onAct, onEdit, onPhoto }) {
             {photoCount > 0 && <button className="st-btn quiet" disabled={busy} onClick={() => mainRef.current?.click()}>Change main photo</button>}
           </>
         )}
+        {item.stage === "listed" && item.ebay_listing_id && (
+          <button className="st-btn quiet" disabled={busy} onClick={() => onVideo(item)}>Video</button>
+        )}
         {item.stage !== "archived" && <button className="st-btn quiet" disabled={busy} onClick={() => onEdit(item)}>Edit</button>}
         {item.stage === "needs_review" && <button className="st-btn primary" disabled={busy} onClick={() => onAct("approve", item)}>Approve</button>}
         {item.stage === "ready" && <button className="st-btn quiet" disabled={busy} onClick={() => onAct("unapprove", item)}>Send back</button>}
@@ -320,6 +324,7 @@ export default function StockPage() {
   const [stage, setStage] = useState("needs_review");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [videoItem, setVideoItem] = useState(null);
   const dialogRef = useRef(null);
 
   const load = () =>
@@ -433,7 +438,7 @@ export default function StockPage() {
 
         <section aria-label={`${stage} items`}>
           {shown.length
-            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} onAct={act} onEdit={openEdit} onPhoto={addPhoto} />)
+            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} />)
             : <p className="st-empty">Nothing here.</p>}
         </section>
       </div>
@@ -463,6 +468,11 @@ export default function StockPage() {
           </form>
         )}
       </dialog>
+      <EbayListingVideoPanel
+        listing={videoItem}
+        onClose={() => setVideoItem(null)}
+        onLive={(res) => setNotice(`Video live on ${videoItem?.title || videoItem?.sku} (${res.videoId}).`)}
+      />
     </>
   );
 }

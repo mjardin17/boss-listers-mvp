@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import TikTokPostSettings, { EMPTY_TIKTOK_SETTINGS, tiktokBlocker } from "../components/TikTokPostSettings";
+import EbayListingVideoPanel from "../components/EbayListingVideoPanel";
 
 // Operator console. Deep slate surfaces, warm cream type, amber for the one primary
 // action per row. Green and red appear only as status dots and error text.
@@ -89,7 +90,7 @@ const CHANNELS = [
 
 const PHRASE = { publish: "PUBLISH_LIVE", end: "END_LISTING" };
 
-function ListingRow({ item, onAction }) {
+function ListingRow({ item, onAction, onVideo }) {
   const isDraft = item.status === "UNPUBLISHED";
   return (
     <div className="sf-row">
@@ -105,6 +106,7 @@ function ListingRow({ item, onAction }) {
       <span className="sf-pill">{isDraft ? "Draft" : "Live"}</span>
       <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
         {item.url && <a className="sf-link" href={item.url} target="_blank" rel="noreferrer">View</a>}
+        <button className="sf-btn quiet" onClick={() => onVideo(item)}>Video</button>
         {isDraft
           ? <button className="sf-btn primary" onClick={() => onAction("publish", item)}>Publish</button>
           : item.offerId
@@ -131,7 +133,7 @@ function SoldRows({ sold }) {
   ));
 }
 
-function EbayPanel({ ebay, onAction }) {
+function EbayPanel({ ebay, onAction, onVideo }) {
   const [tab, setTab] = useState("active");
   if (!ebay.connected) return <p className="sf-err">{ebay.error || "eBay is not connected."}</p>;
   const lists = { active: ebay.active, drafts: ebay.drafts };
@@ -146,7 +148,7 @@ function EbayPanel({ ebay, onAction }) {
       {tab === "sold"
         ? <SoldRows sold={ebay.sold} />
         : lists[tab].length
-          ? lists[tab].map((item) => <ListingRow key={item.offerId || item.listingId} item={item} onAction={onAction} />)
+          ? lists[tab].map((item) => <ListingRow key={item.offerId || item.listingId} item={item} onAction={onAction} onVideo={onVideo} />)
           : <p className="sf-empty">{tab === "active" ? "Nothing is live right now." : "No drafts."}</p>}
     </>
   );
@@ -390,6 +392,7 @@ export default function StorefrontsPage() {
   const [error, setError] = useState("");
   const [active, setActive] = useState("ebay");
   const [pending, setPending] = useState(null);
+  const [videoListing, setVideoListing] = useState(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -473,7 +476,7 @@ export default function StorefrontsPage() {
             <span className="sf-meta" role="status">{notice}</span>
           </div>
           {active === "ebay"
-            ? <EbayPanel ebay={data.ebay} onAction={(action, item) => { setNotice(""); setPending({ action, item }); }} />
+            ? <EbayPanel ebay={data.ebay} onAction={(action, item) => { setNotice(""); setPending({ action, item }); }} onVideo={(item) => { setNotice(""); setVideoListing(item); }} />
             : active === "video" ? <VideoPanel /> : <ExternalPanel id={active} data={data} />}
         </section>
       </div>
@@ -498,6 +501,12 @@ export default function StorefrontsPage() {
           </>
         )}
       </dialog>
+
+      <EbayListingVideoPanel
+        listing={videoListing}
+        onClose={() => setVideoListing(null)}
+        onLive={(res) => setNotice(`Video live on ${videoListing?.title || videoListing?.sku || videoListing?.listingId} (${res.videoId}).`)}
+      />
     </>
   );
 }
