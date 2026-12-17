@@ -65,6 +65,18 @@ test("listings: summary by stage plus newest items, for the owner's tenant only"
   assert.ok(onlyIntake.items[0].missing.includes("your price"));
 });
 
+test("listings: offset walks every item once, and past the end is empty", async () => {
+  const all = Array.from({ length: 230 }, (_, i) => ({ ...products[0], sku: `P-${i}` }));
+  const seen = [];
+  for (let offset = 0; ; offset += 100) {
+    const r = await c.listingsReport({ tenantId: "t", listStock: async () => all, limit: 100, offset });
+    assert.strictEqual(r.matching, 230);
+    if (!r.items.length) break;
+    seen.push(...r.items.map((i) => i.sku));
+  }
+  assert.deepStrictEqual(seen, all.map((p) => p.sku));
+});
+
 test("platforms: credentials present or not, names only, no probing", () => {
   const r = c.platformsReport(env);
   assert.strictEqual(r.probed, false);
