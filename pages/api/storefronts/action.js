@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const { requireOwnerSession } = require("../../../lib/requireSession");
 const { EbayConnector } = require("../../../lib/channels/apiConnectors");
+const { checkBlockedItem } = require("../../../lib/blockedItems");
 
 const PHRASES = { publish: "PUBLISH_LIVE", end: "END_LISTING" };
 
@@ -39,6 +40,19 @@ export default async function handler(req, res) {
     const tok = await c._getAccessToken(process.env.PLATFORM_OWNER_TENANT_ID);
     const base = EbayConnector.apiBase();
     const h = { Authorization: `Bearer ${tok}`, Accept: "application/json", "Content-Type": "application/json", "Accept-Language": "en-US", "Content-Language": "en-US" };
+    // Refuse changing or publishing a permanently blocked item.
+    const offerRes = await fetch(`${base}/sell/inventory/v1/offer/${offerId}`, { method: "GET", headers: h });
+    if (offerRes.ok) {
+      const offerBody = await offerRes.json().catch(() => null);
+      const itemRes = offerBody?.sku
+        ? await fetch(`${base}/sell/inventory/v1/inventory_item/${encodeURIComponent(offerBody.sku)}`, { method: "GET", headers: h })
+        : null;
+      const itemBody = itemRes && itemRes.ok ? await itemRes.json().catch(() => null) : null;
+      const blocked = checkBlockedItem({ offer: offerBody, item: itemBody });
+      if (blocked.blocked) {
+        return res.status(403).json({ ok: false, code: "blocked_item", error: blocked.reason });
+      }
+    }
     const url = `${base}/sell/inventory/v1/offer/${offerId}/${action === "publish" ? "publish" : "withdraw"}`;
     const r = await fetch(url, { method: "POST", headers: h });
     const body = await r.json().catch(() => ({}));
