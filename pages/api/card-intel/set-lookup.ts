@@ -174,14 +174,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         candidateGroups = groups.filter((g) => normalizeName(g.name).includes(norm));
       }
     } else if (upc) {
-      // Search newest sets first for UPC (most retail products are recent; cap scan to 24 newest sets + any cached groups).
-      const sortedRecent = [...groups].sort((a, b) => Number(b.groupId ?? b.id) - Number(a.groupId ?? a.id));
-      candidateGroups = sortedRecent.slice(0, 24);
+      // Search newest sets first for UPC (most retail products are recent; sort by publishedOn then groupId).
+      const sortedRecent = [...groups].sort((a, b) => {
+        const ta = Date.parse(a.publishedOn || "") || 0;
+        const tb = Date.parse(b.publishedOn || "") || 0;
+        if (tb !== ta) return tb - ta;
+        return Number(b.groupId ?? b.id) - Number(a.groupId ?? a.id);
+      });
+      candidateGroups = sortedRecent.slice(0, 40);
     } else if (productQuery) {
-      const tokens = normalizeName(productQuery).split(" ").filter((t) => t.length >= 3);
+      const tokens = String(normalizeName(productQuery)).split(" ").filter((t: string) => t.length >= 3);
       candidateGroups = groups.filter((g) => {
-        const gn = normalizeName(g.name);
-        return tokens.some((t) => gn.includes(t));
+        const gn = String(normalizeName(g.name));
+        return tokens.some((t: string) => gn.includes(t));
       }).slice(0, 8);
     }
 
@@ -301,25 +306,53 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const groupProducts = productsByGroup[gid] || [];
     const groupPrices = pricesByGroup[gid] || [];
 
-    // Look up exact promo prices in the same group (only if a card in the set/promo catalog matches by name).
+    const [tcgdexSet, ownerRatesRes, historyRes, manualRes] = await Promise.all([
+      fetchTcgdexSetMeta(selected.groupName),
+      store.listPullRates(),
+      store.getSealedHistory(selected.productId),
+      store.listManualPrices(),
+    ]);
+
+    // Build gradedLookup strictly from owner-typed manual PSA 9 / PSA 10 / population entries (with link & date).
+    const gradedLookup: Record<string, any> = {};
+    for (const row of (manualRes.manualPrices || [])) {
+      const pid = String(row.card_key || "").replace(/^tcgcsv:/i, "");
+      if (!pid) continue;
+      if (!gradedLookup[pid]) gradedLookup[pid] = {};
+      if (row.price_kind === "graded" && row.company === "PSA" && row.grade === "9" && row.cents != null && gradedLookup[pid].psa9Cents == null) {
+        gradedLookup[pid].psa9Cents = Number(row.cents);
+        gradedLookup[pid].source = `Typed by you (${row.source_link})`;
+        gradedLookup[pid].updatedAt = row.source_date;
+      }
+      if (row.price_kind === "graded" && row.company === "PSA" && row.grade === "10" && row.cents != null && gradedLookup[pid].psa10Cents == null) {
+        gradedLookup[pid].psa10Cents = Number(row.cents);
+        gradedLookup[pid].source = `Typed by you (${row.source_link})`;
+        gradedLookup[pid].updatedAt = row.source_date;
+      }
+      if (row.price_kind === "population" && row.population != null && gradedLookup[pid].population == null) {
+        gradedLookup[pid].population = Number(row.population);
+        gradedLookup[pid].source = gradedLookup[pid].source || `Typed by you (${row.source_link})`;
+        gradedLookup[pid].updatedAt = gradedLookup[pid].updatedAt || row.source_date;
+      }
+    }
+
     const rawDetails = parseSealedProductDetails(
       { ...selected.rawProduct, promoCards: photoRead?.seen?.promoCards || [] },
-      { manualPackCount: body.manualPackCount ?? photoRead?.seen?.packCount ?? null }
+      {
+        manualPackCount: body.manualPackCount ?? photoRead?.seen?.packCount ?? null,
+        promoPriceMap: body.promoPriceMap && typeof body.promoPriceMap === "object" ? body.promoPriceMap : {},
+      }
     );
 
     const ranked = rankSetCards({
       products: groupProducts,
       prices: groupPrices,
       sourceUpdatedAt,
+      gradedLookup,
       sourceStatesNearMint: false,
     });
 
     const comparableSealed = buildComparableSealed(groupProducts, groupPrices);
-    const [tcgdexSet, ownerRatesRes, historyRes] = await Promise.all([
-      fetchTcgdexSetMeta(selected.groupName),
-      store.listPullRates(),
-      store.getSealedHistory(selected.productId),
-    ]);
 
     // Record today's real sealed market observation when DB migration is active.
     if (!historyRes.migrationRequired && selected.marketPriceCents != null) {
