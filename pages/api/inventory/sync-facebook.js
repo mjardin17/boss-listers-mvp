@@ -3,6 +3,7 @@
 // body: { sku, dryRun?, confirm? }
 
 const { requireOwnerSession } = require("../../../lib/requireSession");
+const { assertListable } = require("../../../lib/listingGuards");
 const { syncToFacebook } = require("../../../lib/supabaseInventory");
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -69,6 +70,11 @@ export default async function handler(req, res) {
     }
 
     const product = products[0];
+    try {
+      assertListable(product);
+    } catch (err) {
+      return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+    }
 
     // Sync to Facebook
     const result = await syncToFacebook(

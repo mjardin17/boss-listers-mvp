@@ -4,6 +4,8 @@
 
 const { ShopifyConnector } = require("../../../lib/channels/apiConnectors");
 const { resolveSession } = require("../../../lib/supabaseAuth");
+const { assertListable } = require("../../../lib/listingGuards");
+const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -76,6 +78,17 @@ export default async function handler(req, res) {
     }
 
     const product = products[0];
+    try {
+      assertListable(product);
+    } catch (err) {
+      return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+    }
+
+    // Only a real push is a trial action; a dry run is free and writes nothing.
+    if (!dryRun) {
+      const gate = await gateTrialAction(session, res, "publish");
+      if (!gate) return;
+    }
 
     // Push to Shopify
     const connector = new ShopifyConnector();
@@ -138,12 +151,14 @@ export default async function handler(req, res) {
       console.error("[api/inventory/sync-shopify-outbound] Failed to record listing:", err.message);
     }
 
+    const trial = await recordTrialAction(session, "publish", sku);
     return res.status(200).json({
       ok: true,
       listing: result,
       message: "Product created on Shopify",
       listingId,
       listingUrl: listing_url,
+      trial,
     });
   } catch (err) {
     console.error("[api/inventory/sync-shopify-outbound]", err.code || "error", err.message);

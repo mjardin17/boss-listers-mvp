@@ -14,7 +14,9 @@
 const { requireSession } = require("../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../lib/rateLimit");
 const { MultiPlatformPoster } = require("../../lib/multiPlatformPoster");
-const { publishToInventory } = require("../../lib/supabaseInventory");
+const { publishToInventory, setProductPublished } = require("../../lib/supabaseInventory");
+const { assertListable } = require("../../lib/listingGuards");
+const { gateTrialAction, recordTrialAction, getTrialStatus: getTrial } = require("../../lib/trial/trialGate");
 const { ensurePublicBucketExists, uploadPublicImage } = require("../../lib/supabaseStorage");
 
 export const config = { api: { bodyParser: { sizeLimit: "12mb" } } };
@@ -74,6 +76,19 @@ export default async function handler(req, res) {
   const live = confirmLive === "PUBLISH_LIVE";
   const price = Number(productInfo.price);
 
+  // Blocked items never reach a marketplace, live or test run.
+  try {
+    assertListable({ ...productInfo, sku: productInfo.id });
+  } catch (err) {
+    return res.status(err.statusCode || 403).json({ success: false, error: err.message });
+  }
+
+  // One request is one job: a live publish (charged only if a site accepted
+  // it) or a draft/test run (charged once it is written). The trial check
+  // comes first, so an exhausted customer gets a clear 402 and nothing is posted.
+  const gate = await gateTrialAction(session, res, live ? "publish" : "draft");
+  if (!gate) return;
+
   try {
     const imageUrl = await hostPhoto(photo).catch((err) => {
       console.error("[api/post-everything] photo hosting failed:", err.message);
@@ -90,17 +105,28 @@ export default async function handler(req, res) {
       image_url: imageUrl,
     };
 
-    await publishToInventory({ ...product, imageUrl }, session.tenantId);
+    // Written as a draft first. It only becomes published after a live post
+    // is confirmed by at least one site below.
+    await publishToInventory({ ...product, imageUrl }, session.tenantId, { published: false });
 
     const platforms = [...new Set(marketplaces.map((m) => PLATFORM_FOR[m]).filter(Boolean))];
     const posted = platforms.length ? await poster.postToAllPlatforms(session.tenantId, product, platforms, { live }) : {};
 
     const results = marketplaces.map((m) => toProgressItem(m, PLATFORM_FOR[m] ? posted[PLATFORM_FOR[m]] : null));
+    const anyLiveSuccess = live && results.some((r) => r.status === "success");
+    if (anyLiveSuccess) {
+      await setProductPublished(session.tenantId, sku, true);
+    }
+    // Charge only real work: a live post that at least one site accepted, or
+    // a draft that was written (test runs count as drafts).
+    const chargeable = live ? anyLiveSuccess : true;
+    const trial = chargeable ? await recordTrialAction(session, live ? "publish" : "draft", sku) : await getTrial(session);
     return res.status(200).json({
       success: results.every((r) => r.status === "success"),
       live,
       sku,
       results,
+      trial,
       timestamp: new Date().toISOString(),
     });
   } catch (err) {

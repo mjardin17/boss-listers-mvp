@@ -11,6 +11,8 @@
 
 const { EbayConnector } = require("../../../../lib/channels/apiConnectors");
 const { requireSession } = require("../../../../lib/requireSession");
+const { assertListable } = require("../../../../lib/listingGuards");
+const { gateTrialAction, recordTrialAction } = require("../../../../lib/trial/trialGate");
 const { ensurePublicUrl } = require("../../../../lib/supabaseStorage");
 
 const connector = new EbayConnector();
@@ -45,6 +47,19 @@ export default async function handler(req, res) {
     });
   }
 
+  // Blocked items never reach eBay, not even as a draft offer.
+  try {
+    assertListable(product);
+  } catch (err) {
+    return res.status(err.statusCode || 403).json({ ok: false, code: "blocked_item", error: err.message });
+  }
+
+  // Only a real (non-preview) call is a job. Check the trial before it runs.
+  if (session) {
+    const gate = await gateTrialAction(session, res, "publish");
+    if (!gate) return;
+  }
+
   // Resolve any localhost/relative image URLs to public Supabase HTTPS URLs
   // before the connector builds the eBay payload. eBay's servers pull
   // product images by URL — they can't see localhost.
@@ -56,6 +71,12 @@ export default async function handler(req, res) {
     const result = await connector.createListing(product, policies, {
       dryRun, confirm, sandbox, tenantId: session && session.tenantId, serviceToken: listingServiceToken,
     });
+    // A real offer created = a draft job; a real live listing = a publish job.
+    // Previews (dry_run true) are free.
+    if (session && result && result.dry_run === false) {
+      const trial = await recordTrialAction(session, result.published ? "publish" : "draft", product.sku);
+      return res.status(200).json({ ...result, trial });
+    }
     return res.status(200).json(result);
   } catch (err) {
     // Only .message is logged — never the token, never ebayBody (which

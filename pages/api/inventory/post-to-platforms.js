@@ -1,6 +1,7 @@
 import { resolveSession } from "../../../lib/supabaseAuth";
 import { MultiPlatformPoster } from "../../../lib/multiPlatformPoster";
 import { createClient } from "@supabase/supabase-js";
+import { assertListable } from "../../../lib/listingGuards";
 
 const poster = new MultiPlatformPoster();
 
@@ -46,6 +47,12 @@ export default async function handler(req, res) {
 
     if (fetchError || !product) {
       return res.status(404).json({ ok: false, error: "Product not found" });
+    }
+
+    try {
+      assertListable(product);
+    } catch (err) {
+      return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
     }
 
     const results = await poster.postToAllPlatforms(

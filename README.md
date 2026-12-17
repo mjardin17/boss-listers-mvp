@@ -96,7 +96,15 @@ INSTAGRAM_CLIENT_SECRET=xxx
 TIKTOK_CLIENT_ID=xxx
 # ... (see HANDOFF.md for complete list)
 APP_URL=https://yourdomain.com
+
+# Setup Guide and free trial (all optional; names only, set values on the server)
+FREE_TRIAL_ACTIONS=10        # owner setting: free actions per new account, 5 to 10 (default 10)
+OPENROUTER_API_KEY=...       # optional: turns on the Setup Guide help chat (free models only)
+SETUP_HELP_MODEL=...         # optional: OpenRouter model id ending in ":free" (default is a free model)
+PLATFORM_OWNER_TENANT_ID=... # optional: the owner's own workspace is not metered
 ```
+
+Database: apply `supabase/migrations/202612170001_setup_guide_and_trial.sql` before using the Setup Guide or the free trial.
 
 ## ? Testing
 

@@ -6,6 +6,7 @@
 
 const { BonanzaConnector } = require("../../../../lib/channels/apiConnectors");
 const { requireOwnerSession } = require("../../../../lib/requireSession");
+const { assertListable } = require("../../../../lib/listingGuards");
 const { ensurePublicUrl } = require("../../../../lib/supabaseStorage");
 
 const connector = new BonanzaConnector();
@@ -20,6 +21,11 @@ export default async function handler(req, res) {
   if (!session) return;
 
   const { product, listing, dryRun = true, confirm } = req.body || {};
+  try {
+    assertListable(product || listing);
+  } catch (err) {
+    return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+  }
   const listingData = product || listing;
 
   if (!listingData) {
