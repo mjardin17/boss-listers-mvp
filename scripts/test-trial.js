@@ -175,3 +175,9 @@ test("unknown action kinds are rejected, not silently counted", async () => {
 test("ACTION_KINDS are exactly draft, publish, sync", () => {
   assert.deepEqual([...policy.ACTION_KINDS].sort(), ["draft", "publish", "sync"]);
 });
+
+test("the exhausted-trial copy says automatic stock sync keeps running", () => {
+  const out = policy.trialMessage(policy.evaluateTrial({ limit: 10, used: 10 }));
+  assert.match(out, /Automatic stock sync keeps running/);
+  assert.doesNotMatch(out, /Automatic sync is paused/i);
+});

@@ -8,7 +8,7 @@ import { Clock, RefreshCw, AlertCircle, CheckCircle, TrendingUp } from "lucide-r
 import { authedFetch } from "../lib/clientAuth";
 
 interface ScheduleStatus {
-  state: "active" | "schedule_off" | "auto_sync_off" | "paused_trial" | "no_site" | "schedule_unavailable";
+  state: "active" | "schedule_off" | "auto_sync_off" | "no_site" | "schedule_unavailable";
   enabled: boolean;
   intervalMinutes: number | null;
   autoSync: boolean;

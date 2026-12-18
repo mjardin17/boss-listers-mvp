@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { requireSession, authedFetch } from "../lib/clientAuth";
 import { TENANT_OAUTH_CHANNELS } from "../lib/clientOAuthConnect";
+import ReconnectBanner from "../components/ReconnectBanner";
 
 // Channels dashboard: honest per-channel status, live connection tests,
 // and the manual listing-package generator. No channel is ever shown as
@@ -173,6 +174,7 @@ export default function ChannelsPage() {
 
   return (
     <div className="app-shell">
+      <ReconnectBanner />
       <header className="topbar">
         <div>
           <p className="eyebrow">Boss Listers</p>

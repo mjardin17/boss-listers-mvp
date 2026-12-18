@@ -117,7 +117,7 @@ test("runDueStockSyncs: a tenant with automatic sync on and a due eBay connectio
     now: nowDate,
   });
   assert.equal(calls.ebay.length, 1);
-  assert.deepEqual(calls.ebay[0], { tenantId: "t1", userId: null, trigger: "scheduled" });
+  assert.deepEqual(calls.ebay[0], { tenantId: "t1", userId: null, trigger: "scheduled", attempt: 1 });
   assert.equal(calls.shopify.length, 0, "Shopify is not connected, so it does not run");
   assert.deepEqual({ synced: out.synced, failed: out.failed, notDue: out.notDue }, { synced: 1, failed: 0, notDue: 0 });
 });
@@ -143,17 +143,22 @@ test("runDueStockSyncs: a site that ran recently is not run again; a tenant with
   assert.equal(calls.shopify.length, 0, "t2 has automatic sync off, so it is not even checked");
 });
 
-test("runDueStockSyncs: an exhausted free trial pauses the sync and charges nothing", async () => {
+test("runDueStockSyncs: an exhausted free trial does NOT pause scheduled sync and never reads the trial", async () => {
   const { runners, calls } = recordingRunners();
+  let trialReads = 0;
   const out = await sched.runDueStockSyncs({
     env: {},
     store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
     runners,
-    trialStatusFor: async () => ({ metered: true, exhausted: true }),
+    trialStatusFor: async () => {
+      trialReads += 1;
+      return { metered: true, exhausted: true };
+    },
     now: nowDate,
   });
-  assert.equal(calls.ebay.length, 0);
-  assert.equal(out.pausedByTrial, 1);
+  assert.equal(calls.ebay.length, 1, "the scheduled run still happens");
+  assert.equal(trialReads, 0, "scheduled runs never call the trial");
+  assert.equal(out.pausedByTrial, undefined, "the pausedByTrial counter is gone");
 });
 
 test("runDueStockSyncs: a paid plan is not paused by the trial", async () => {
@@ -173,7 +178,12 @@ test("runDueStockSyncs: one tenant's failure is counted and does not stop the ot
   const runners = {
     ebay: async ({ tenantId }) => {
       calls.push(tenantId);
-      if (tenantId === "bad") throw new Error("eBay refused the token");
+      if (tenantId === "bad") {
+        // A 401 is a refused login: not transient, so it is not retried.
+        const err = new Error("eBay refused the token");
+        err.statusCode = 401;
+        throw err;
+      }
       return { itemsSeen: 0, created: 0, updated: 0, errors: [] };
     },
   };
@@ -265,7 +275,10 @@ test("getScheduleStatus: each off state is named plainly", async () => {
   assert.equal((await run({ schedule: null })).state, "schedule_unavailable");
   assert.equal((await run({ schedule: { enabled: false, intervalMinutes: 15 } })).state, "schedule_off");
   assert.equal((await run({ autoSyncTenants: [] })).state, "auto_sync_off");
-  assert.equal((await run({}, async () => ({ metered: true, exhausted: true }))).state, "paused_trial");
+  // An exhausted trial no longer pauses the schedule; it is shown, not acted on.
+  const exhausted = await run({}, async () => ({ metered: true, exhausted: true }));
+  assert.equal(exhausted.state, "active");
+  assert.deepEqual(exhausted.trial, { metered: true, exhausted: true });
   assert.equal((await run({ connections: [] })).state, "no_site");
 });
 
@@ -280,11 +293,109 @@ test("getScheduleStatus: with no run yet, the next run is due now", async () => 
 });
 
 test("describeSchedule: every state has a plain headline and no fake promise", () => {
-  for (const state of ["schedule_unavailable", "schedule_off", "auto_sync_off", "paused_trial", "no_site"]) {
+  for (const state of ["schedule_unavailable", "schedule_off", "auto_sync_off", "no_site"]) {
     const text = sched.describeSchedule({ state, intervalMinutes: 15, notSupported: [] });
     assert.ok(text.headline.length > 10 && text.note.length > 0, state);
     assert.doesNotMatch(text.headline + text.note, /every 15 minutes/, state);
   }
+});
+
+// ---------- retry with backoff, and the attempt number ----------
+
+function failingThenOk(failures, err) {
+  const calls = [];
+  return {
+    calls,
+    runner: async (args) => {
+      calls.push(args);
+      if (calls.length <= failures) throw err();
+      return { itemsSeen: 1, created: 0, updated: 1, errors: [] };
+    },
+  };
+}
+
+test("runDueStockSyncs: a 503 is retried, with backoff, and the run succeeds on try 3", async () => {
+  const sleeps = [];
+  const r = failingThenOk(2, () => Object.assign(new Error("store busy"), { statusCode: 503 }));
+  const out = await sched.runDueStockSyncs({
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
+    runners: { ebay: r.runner, shopify: async () => ({}) },
+    trialStatusFor: freeTrial,
+    now: nowDate,
+    sleep: async (ms) => sleeps.push(ms),
+  });
+  assert.deepEqual(r.calls.map((c) => c.attempt), [1, 2, 3]);
+  assert.deepEqual(sleeps, [1000, 4000]);
+  assert.deepEqual({ synced: out.synced, failed: out.failed, retried: out.retried }, { synced: 1, failed: 0, retried: 2 });
+});
+
+test("runDueStockSyncs: a store that stays down is tried 3 times, then counted as failed", async () => {
+  const r = failingThenOk(99, () => Object.assign(new Error("store down"), { statusCode: 502 }));
+  const out = await sched.runDueStockSyncs({
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
+    runners: { ebay: r.runner, shopify: async () => ({}) },
+    trialStatusFor: freeTrial,
+    now: nowDate,
+    sleep: async () => {},
+  });
+  assert.equal(r.calls.length, 3);
+  assert.deepEqual({ synced: out.synced, failed: out.failed }, { synced: 0, failed: 1 });
+});
+
+test("runDueStockSyncs: a refused login is not retried", async () => {
+  const r = failingThenOk(99, () => Object.assign(new Error("refused"), { statusCode: 401, connectionState: "needs_reconnect" }));
+  const out = await sched.runDueStockSyncs({
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
+    runners: { ebay: r.runner, shopify: async () => ({}) },
+    trialStatusFor: freeTrial,
+    now: nowDate,
+    sleep: async () => {},
+  });
+  assert.equal(r.calls.length, 1);
+  assert.equal(out.failed, 1);
+});
+
+test("runDueStockSyncs: scheduled runs never call the trial, even when it would be exhausted", async () => {
+  let trialReads = 0;
+  const r = failingThenOk(0, () => new Error("unused"));
+  await sched.runDueStockSyncs({
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
+    runners: { ebay: r.runner, shopify: async () => ({}) },
+    trialStatusFor: async () => { trialReads += 1; return { metered: true, exhausted: true }; },
+    now: nowDate,
+  });
+  assert.equal(r.calls.length, 1);
+  assert.equal(trialReads, 0);
+});
+
+test("getScheduleStatus: still returns the trial key for the dashboard, but no paused state", async () => {
+  const status = await sched.getScheduleStatus("t1", {
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
+    trialStatusFor: async () => ({ metered: true, exhausted: true }),
+    now: nowDate,
+  });
+  assert.deepEqual(status.trial, { metered: true, exhausted: true });
+  assert.equal(status.state, "active");
+});
+
+test("the Shopify runner is still in the schedule", () => {
+  assert.equal(typeof sched.STOCK_SYNC_RUNNERS.shopify, "function");
+  assert.equal(typeof sched.STOCK_SYNC_RUNNERS.ebay, "function");
+});
+
+test("sync log: a retried run records its attempt number in metadata (sync_logs.metadata exists, migration 0014)", async () => {
+  const { svc, writes } = captureRest();
+  await svc.recordSyncLog("t1", { created: 0, updated: 1, errors: [] }, { marketplace: "ebay", trigger: "scheduled", attempt: 2 });
+  assert.deepEqual(writes[0].body.metadata, { attempt: 2 });
+  const first = captureRest();
+  await first.svc.recordSyncLog("t1", { created: 0, updated: 1, errors: [] }, { marketplace: "ebay", trigger: "manual" });
+  assert.deepEqual(first.writes[0].body.metadata, {});
+  assert.match(read("supabase/migrations/0014_sync_logs_tenant_id.sql"), /add column if not exists metadata jsonb/);
 });
 
 // ---------- the sync log, both engines ----------

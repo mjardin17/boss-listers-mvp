@@ -8,8 +8,8 @@
 
 const { InventorySyncService } = require("../../../lib/inventorySyncService");
 const { resolveSession } = require("../../../lib/supabaseAuth");
-const { getScheduleStatus, describeSchedule } = require("../../../lib/stockSyncScheduler");
 const { getTrialStatus } = require("../../../lib/trial/trialGate");
+const { getScheduleStatus, describeSchedule } = require("../../../lib/stockSyncScheduler");
 
 export default async function handler(req, res) {
   // Only GET allowed
