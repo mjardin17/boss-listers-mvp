@@ -8,6 +8,8 @@
 
 const { InventorySyncService } = require("../../../lib/inventorySyncService");
 const { resolveSession } = require("../../../lib/supabaseAuth");
+const { getScheduleStatus, describeSchedule } = require("../../../lib/stockSyncScheduler");
+const { getTrialStatus } = require("../../../lib/trial/trialGate");
 
 export default async function handler(req, res) {
   // Only GET allowed
@@ -46,6 +48,29 @@ export default async function handler(req, res) {
     // Get inventory counts by marketplace
     const marketplaceCount = await syncService.getInventoryCountsByMarketplace(tenantId);
 
+    // Automatic sync: the real schedule and this tenant's real runs, read from
+    // stored settings. Nothing about the interval is hard-coded here.
+    // If the schedule tables are not there yet, the last-sync panel still loads.
+    let schedule;
+    try {
+      schedule = await getScheduleStatus(tenantId, {
+        trialStatusFor: (id) => getTrialStatus({ tenantId: id, userId: session.userId }),
+      });
+    } catch (err) {
+      console.warn("[api/inventory/ebay-sync-status] schedule unavailable:", err.message);
+      schedule = {
+        state: "schedule_unavailable",
+        enabled: false,
+        intervalMinutes: null,
+        autoSync: false,
+        trial: { metered: false, exhausted: false },
+        nextRunAt: null,
+        sites: [],
+        notSupported: [],
+        checkedAt: new Date().toISOString(),
+      };
+    }
+
     // Calculate minutes since last sync
     const minutesSinceLastSync = lastSync
       ? Math.floor((Date.now() - new Date(lastSync.started_at).getTime()) / 60000)
@@ -58,6 +83,8 @@ export default async function handler(req, res) {
             startedAt: lastSync.started_at,
             finishedAt: lastSync.finished_at,
             status: lastSync.status,
+            marketplace: lastSync.marketplace || "ebay",
+            trigger: lastSync.trigger_source || "manual",
             itemsSeen: lastSync.items_seen,
             itemsUpserted: lastSync.items_upserted,
             itemsCreated: lastSync.items_created,
@@ -75,6 +102,7 @@ export default async function handler(req, res) {
           }
         : null,
       marketplaceInventoryCounts: marketplaceCount,
+      schedule: { ...schedule, text: describeSchedule(schedule) },
       syncHistory: syncHistory.map((log) => ({
         startedAt: log.started_at,
         finishedAt: log.finished_at,

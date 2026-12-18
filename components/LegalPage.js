@@ -9,7 +9,7 @@ export default function LegalPage({ title, updated, children }) {
         <nav className="lp-nav" aria-label="Legal">
           <a href="/terms">Terms</a>
           <a href="/privacy">Privacy</a>
-          <a className="lp-act" href="mailto:jardinsoutpost@gmail.com">Contact</a>
+          <a className="lp-act" href="mailto:joshua@jardinsoutpost.net">Contact</a>
         </nav>
       </header>
 

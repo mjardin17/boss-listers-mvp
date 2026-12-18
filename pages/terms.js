@@ -18,7 +18,7 @@ export default function Terms() {
       <h2>No warranty</h2>
       <p>Boss Listers is provided as is. We are not responsible for sales, fees, or actions taken by connected platforms.</p>
       <h2>Contact</h2>
-      <p>Questions: jardinsoutpost@gmail.com</p>
+      <p>Questions: joshua@jardinsoutpost.net</p>
     </LegalPage>
   );
 }

@@ -34,6 +34,8 @@ const PUBLIC_ALLOWLIST = new Set([
   "dropship/cron.js", // pg_cron has no user session: constant-time check of x-dropship-cron-secret (DROPSHIP_CRON_SECRET), same pattern as market/search.js
   "app-customizer/webhook.js", // Stripe webhook signature verification (STRIPE_WEBHOOK_SECRET)
   "app-customizer/report-error.js", // per-copy shared x-copy-report-token
+  "cron/stock-sync.js", // no customer session; constant-time STOCK_SYNC_CRON_SECRET check
+  "cron/post-check.js", // no customer session; constant-time POST_CHECK_CRON_SECRET check; reads only
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token

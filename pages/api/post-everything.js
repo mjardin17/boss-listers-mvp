@@ -19,6 +19,8 @@ const { assertListable } = require("../../lib/listingGuards");
 const { gateTrialAction, recordTrialAction, getTrialStatus: getTrial } = require("../../lib/trial/trialGate");
 const { ensurePublicBucketExists, uploadPublicImage } = require("../../lib/supabaseStorage");
 const { PLATFORM_FOR, planPostEverything } = require("../../lib/postEverythingPlan");
+const { recordPostOutcome } = require("../../lib/supabaseInventory");
+const { expectedVideoFor } = require("../../lib/postChecker/checks");
 
 export const config = { api: { bodyParser: { sizeLimit: "12mb" } } };
 
@@ -115,6 +117,29 @@ export default async function handler(req, res) {
       }
     }
 
+    // Live outcomes are recorded so the post checker can verify them later.
+    // Drafts and dry runs are not recorded: nothing was posted.
+    let recorded = null;
+    if (live) {
+      recorded = true;
+      const media = poster.collectMedia(product);
+      for (const platform of platforms) {
+        if (!posted[platform]) continue;
+        try {
+          await recordPostOutcome({
+            tenantId: session.tenantId,
+            sku,
+            marketplace: platform,
+            result: posted[platform],
+            videoUrl: expectedVideoFor(platform, media),
+          });
+        } catch (recErr) {
+          recorded = false;
+          console.error("[api/post-everything] could not record post outcome:", recErr.message);
+        }
+      }
+    }
+
     const results = marketplaces.map((m) => toProgressItem(m, PLATFORM_FOR[m] ? posted[PLATFORM_FOR[m]] : null));
     const anyLiveSuccess = live && results.some((r) => r.status === "success");
     if (anyLiveSuccess) {
@@ -133,6 +158,7 @@ export default async function handler(req, res) {
       results,
       trial,
       timestamp: new Date().toISOString(),
+      recorded,
     });
   } catch (err) {
     console.error("[api/post-everything]", err.message);

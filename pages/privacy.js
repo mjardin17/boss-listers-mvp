@@ -20,7 +20,7 @@ export default function Privacy() {
       <h2>Your choices</h2>
       <p>You can disconnect any account in Boss Listers at any time, or revoke access from the platform itself (for TikTok: Settings, Security, Manage app permissions). To delete your data, email us and we will delete it within 30 days.</p>
       <h2>Contact</h2>
-      <p>jardinsoutpost@gmail.com</p>
+      <p>joshua@jardinsoutpost.net</p>
     </LegalPage>
   );
 }

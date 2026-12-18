@@ -94,8 +94,8 @@ test("trialMessage: says what is left, warns, and explains the pause plainly", (
   assert.equal(policy.trialMessage(policy.evaluateTrial({ limit: 10, used: 0, plan: "pro" })), "");
 });
 
-test("PLAN_CHOICES: three plain choices, no prices, owner's data never hidden", () => {
-  assert.deepEqual(policy.PLAN_CHOICES.map((p) => p.id), ["upgrade", "view_only", "ask_owner"]);
+test("PLAN_CHOICES: each paid plan, then view-only and ask-owner; no prices; owner's data never hidden", () => {
+  assert.deepEqual(policy.PLAN_CHOICES.map((p) => p.id), ["plan_starter", "plan_pro", "plan_enterprise", "view_only", "ask_owner"]);
   const text = JSON.stringify(policy.PLAN_CHOICES);
   assert.ok(!/[$€£]|\bper month\b/i.test(text), "no prices in the plan copy");
   assert.match(text, /stay on your data|still see|still here|read/i);
@@ -164,7 +164,7 @@ test("gateTrialAction sends a 402 with the plan choices, and nothing when allowe
   assert.equal(res.statusCode, 402);
   assert.equal(res.body.ok, false);
   assert.equal(res.body.trial.exhausted, true);
-  assert.equal(res.body.plans.length, 3);
+  assert.equal(res.body.plans.length, policy.PLAN_CHOICES.length);
 });
 
 test("unknown action kinds are rejected, not silently counted", async () => {
