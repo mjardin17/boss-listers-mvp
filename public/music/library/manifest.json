@@ -1,0 +1,14 @@
+{
+  "asset": "commercial.mp3",
+  "trackTitle": "commercial",
+  "attribution": "Efface Studios (track in Royalty-Free Music Pack)",
+  "license": "CC0-1.0",
+  "licenseFile": "LICENSE.txt",
+  "commercialUseAllowed": true,
+  "sourceRepository": "https://github.com/effacestudios/Royalty-Free-Music-Pack",
+  "sourceCommit": "2ce8458293fe4eeb91414a19d6d7ecd1562a5949",
+  "sourcePath": "commercial.mp3",
+  "sourceBlobSha": "1b964b6f2cbc78a56162e733c9760486dffa92c2",
+  "sourceLicensePath": "LICENSE",
+  "recordedForGeneratedCommercials": true
+}

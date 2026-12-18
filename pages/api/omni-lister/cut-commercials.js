@@ -1,6 +1,5 @@
 import { spawn } from "child_process";
 import path from "path";
-import fs from "fs";
 import { createClient } from "@supabase/supabase-js";
 import { resolveConfined, publicRoots } from "../../../lib/safePaths";
 
@@ -11,7 +10,7 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-const MEDIA_ROOTS = publicRoots("styleframes", "uploads", "cutouts", "commercials");
+const MEDIA_ROOTS = publicRoots("uploads");
 const STILL_EXT = /\.(png|jpe?g|webp)$/i;
 const CLIP_EXT = /\.(gif|mp4|webm)$/i;
 const MAX_STILLS = 12;
@@ -82,13 +81,9 @@ function gatherStills(product) {
   if (stills.length > 0) {
     return stills.map((s) => confineMedia(s, STILL_EXT, "stills"));
   }
-  // Server-owned default fallbacks (not client supplied)
-  const defaults = [
-    "public/styleframes/wc-shorts/styleframe_amazon_white_front_0deg.png",
-    "public/styleframes/wc-shorts/styleframe_amazon_white_angle_45deg.png",
-    "public/styleframes/wc-shorts/styleframe_amazon_white_profile_90deg.png",
-  ].map((p) => path.join(process.cwd(), p));
-  return defaults.filter((p) => fs.existsSync(p));
+  const err = new Error("Real item photos are required; generated styleframes and generic fallback imagery are not allowed.");
+  err.status = 400;
+  throw err;
 }
 
 function mergeMediaIntoDescription(description, mediaObj) {
