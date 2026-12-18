@@ -18,7 +18,8 @@ const { publishToInventory, setProductPublished } = require("../../lib/supabaseI
 const { assertListable } = require("../../lib/listingGuards");
 const { gateTrialAction, recordTrialAction, getTrialStatus: getTrial } = require("../../lib/trial/trialGate");
 const { ensurePublicBucketExists, uploadPublicImage } = require("../../lib/supabaseStorage");
-const { recordPostOutcome } = require("../../lib/supabaseInventory");
+const { recordPostOutcome, startItemFollower } = require("../../lib/supabaseInventory");
+const { initialSteps } = require("../../lib/itemFollower");
 const { expectedVideoFor } = require("../../lib/postChecker/checks");
 
 export const config = { api: { bodyParser: { sizeLimit: "12mb" } } };
@@ -76,6 +77,9 @@ export default async function handler(req, res) {
     return res.status(400).json({ success: false, error: "productInfo (with a title) and a list of marketplaces are required." });
   }
   const live = confirmLive === "PUBLISH_LIVE";
+  if (live && session.role !== "owner") {
+    return res.status(403).json({ success: false, error: "Only a workspace owner can approve a live post and its connected-destination Follower." });
+  }
   const price = Number(productInfo.price);
 
   // Blocked items never reach a marketplace, live or test run.
@@ -110,7 +114,6 @@ export default async function handler(req, res) {
     // Written as a draft first. It only becomes published after a live post
     // is confirmed by at least one site below.
     await publishToInventory({ ...product, imageUrl }, session.tenantId, { published: false });
-
     const platforms = [...new Set(marketplaces.map((m) => PLATFORM_FOR[m]).filter(Boolean))];
     const posted = platforms.length ? await poster.postToAllPlatforms(session.tenantId, product, platforms, { live }) : {};
 
@@ -141,6 +144,10 @@ export default async function handler(req, res) {
     const anyLiveSuccess = live && results.some((r) => r.status === "success");
     if (anyLiveSuccess) {
       await setProductPublished(session.tenantId, sku, true);
+      // The same owner confirmation that made this item live also authorizes
+      // its connected social destinations and feed entry. Do not start a
+      // durable follower when every requested marketplace post failed.
+      await startItemFollower({ tenantId: session.tenantId, userId: session.userId, sku, price: product.price, quantity: product.quantity, steps: initialSteps() });
     }
     // Charge only real work: a live post that at least one site accepted, or
     // a draft that was written (test runs count as drafts).

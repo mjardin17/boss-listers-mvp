@@ -18,7 +18,7 @@ type StoreRow = {
   retryHint?: string | null;
 };
 
-type SkuReport = { sku: string; title: string | null; stores: StoreRow[]; facebookMarketplace: StoreRow };
+type SkuReport = { sku: string; title: string | null; stores: StoreRow[]; facebookMarketplace: StoreRow; follower?: { id: string; state: string; failedSteps: number } | null };
 
 const STATE_LABEL: Record<string, string> = {
   landed: "Landed",
@@ -107,7 +107,10 @@ export default function PostChecker() {
 
       {items.map((item) => (
         <article key={item.sku} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12, margin: "12px 0" }}>
-          <h3 style={{ margin: "0 0 8px" }}>{item.title || item.sku}</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(150px, 0.32fr)", gap: 12, alignItems: "start", marginBottom: 8 }}>
+            <div><div style={{ fontSize: 11, color: "#666", textTransform: "uppercase", letterSpacing: ".06em" }}>Item</div><h3 style={{ margin: "2px 0 0" }}>{item.title || item.sku}</h3><div style={{ fontSize: 12, color: "#666" }}>{item.sku}</div></div>
+            <div><div style={{ fontSize: 11, color: "#666", textTransform: "uppercase", letterSpacing: ".06em" }}>Follower</div><a href={`/item-timeline?sku=${encodeURIComponent(item.sku)}`} style={{ display: "inline-block", marginTop: 3, fontWeight: 600 }}>{item.follower ? `${item.follower.state}${item.follower.failedSteps ? ` · ${item.follower.failedSteps} failed` : ""}` : "Not started"} →</a></div>
+          </div>
           <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
             {item.stores.map((row) => {
               const key = `${item.sku}:${row.store}`;

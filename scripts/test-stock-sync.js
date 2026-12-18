@@ -103,6 +103,20 @@ test("runDueStockSyncs: no schedule row, or schedule off, runs nothing", async (
   assert.equal(calls.ebay.length + calls.shopify.length, 0);
 });
 
+test("runDueStockSyncs can run tenant followers after sync windows, including tenants without a stock-sync connector", async () => {
+  const followerTenants = [];
+  const out = await sched.runDueStockSyncs({
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1", "t2"], connections: [{ tenantId: "t1", marketplace: "ebay" }] }),
+    runners: recordingRunners().runners,
+    runFollowers: async (tenantId) => { followerTenants.push(tenantId); },
+    trialStatusFor: freeTrial,
+    now: nowDate,
+  });
+  assert.deepEqual(followerTenants, ["t1", "t2"]);
+  assert.equal(out.followerPasses, 2);
+});
+
 test("runDueStockSyncs: a tenant with automatic sync on and a due eBay connection is synced, as a scheduled run", async () => {
   const { runners, calls } = recordingRunners();
   const out = await sched.runDueStockSyncs({

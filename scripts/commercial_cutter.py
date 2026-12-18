@@ -17,8 +17,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from scripts.voice_music_factory import generate_4beat_narration
 
-FFMPEG_PATH = r"C:\Users\jjard\claude\viral-engine\ffmpeg_bin\ffmpeg.exe"
-FFPROBE_PATH = r"C:\Users\jjard\claude\viral-engine\ffmpeg_bin\ffprobe.exe"
+FFMPEG_PATH = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or r"C:\Users\jjard\claude\viral-engine\ffmpeg_bin\ffmpeg.exe"
+FFPROBE_PATH = os.environ.get("FFPROBE_PATH") or shutil.which("ffprobe") or r"C:\Users\jjard\claude\viral-engine\ffmpeg_bin\ffprobe.exe"
 FONT_PATH = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "arialbd.ttf")
 DEFAULT_MUSIC_PROMPT = "upbeat cheerful commercial background music, no vocals"
 

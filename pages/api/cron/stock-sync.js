@@ -22,7 +22,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const summary = await runDueStockSyncs({});
+    const summary = await runDueStockSyncs({
+      // Stock sync only needs to stop sold items; the post-check cron runs the
+      // approved publishing steps. Keep heavy listing/video work off this tick.
+      runFollowers: async (tenantId) => require("../../../lib/itemFollowerRunner").stopSoldItemFollowers({ tenantId }),
+    });
     return res.status(200).json({ ok: true, ...summary });
   } catch (err) {
     console.error("[api/cron/stock-sync]", err.message);
