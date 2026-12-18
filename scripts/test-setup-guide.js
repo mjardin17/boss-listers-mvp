@@ -456,7 +456,7 @@ test("service.setAutoSync: refuses to switch on without a connected sync site", 
   const store = fakeStore();
   await assert.rejects(
     () => service.setAutoSync(sess, true, { env: {}, store, probeSites: async () => [etsyNotConnected], now: () => "t" }),
-    (err) => err.statusCode === 409 && /Connect eBay first/.test(err.message),
+    (err) => err.statusCode === 409 && /Connect eBay or Shopify first/.test(err.message),
   );
   assert.equal(store.settings.enabled, false);
 });
@@ -525,11 +525,13 @@ test("service.runFirstSync: refuses until eBay is really connected, and charges 
       store: fakeStore(),
       trialStore,
       probeSites: async () => [etsyNotConnected],
-      runSync: async () => {
-        ran = true;
+      syncRunners: {
+        ebay: async () => {
+          ran = true;
+        },
       },
     }),
-    (err) => err.statusCode === 409 && /Connect eBay first/.test(err.message),
+    (err) => err.statusCode === 409 && /Connect eBay or Shopify first/.test(err.message),
   );
   assert.equal(ran, false);
   assert.equal(trialStore.rows.length, 0);
@@ -544,15 +546,17 @@ test("service.runFirstSync: runs the sync once and records one trial action afte
     trialStore,
     probeSites: async () => [ebayConnected],
     now: () => "t",
-    runSync: async (args) => {
-      calls.push(args);
-      return { itemsSeen: 3, syncResult: { created: 2, updated: 1, skipped: 0, errors: 0, conflicts: 0 } };
+    syncRunners: {
+      ebay: async (args) => {
+        calls.push(args);
+        return { itemsSeen: 3, created: 2, updated: 1, errors: [] };
+      },
     },
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].tenantId, "tenant-1");
   assert.equal(calls[0].dryRun, false);
-  assert.equal(out.message, "Synced 2 new and updated 1 existing products");
+  assert.equal(out.message, "Synced 2 new and updated 1 existing products from eBay");
   assert.equal(out.trial.used, 1);
   assert.equal(trialStore.rows.length, 1);
 });
@@ -585,8 +589,10 @@ test("service.runFirstSync: an exhausted trial stops the sync before it starts",
       store: fakeStore(),
       trialStore,
       probeSites: async () => [ebayConnected],
-      runSync: async () => {
-        ran = true;
+      syncRunners: {
+        ebay: async () => {
+          ran = true;
+        },
       },
     }),
     (err) => err.name === "TrialExhaustedError" && err.statusCode === 402,

@@ -1,3 +1,6 @@
+-- SUPERSEDED by 202612180001_stock_sync_schedule.sql, which unschedules this
+-- job and runs stock sync for every connected site through the app's
+-- /api/cron/stock-sync route. Kept unchanged here because it was already applied.
 -- Schedules the ebay-sync Edge Function every 15 minutes via pg_cron + pg_net.
 -- Both extensions are free on every Supabase plan (including the free tier).
 --

@@ -1,4 +1,10 @@
 /**
+ * SUPERSEDED. This function is no longer scheduled. Stock sync now runs from
+ * the app: pg_cron -> POST /api/cron/stock-sync -> lib/stockSyncScheduler.js ->
+ * lib/inventorySyncService.js (see supabase/migrations/202612180001_stock_sync_schedule.sql).
+ * It is kept only until the owner decides to delete it.
+ */
+/**
  * Supabase Edge Function: ebay-sync
  *
  * Scheduled task (via pg_cron every 15 minutes) that:

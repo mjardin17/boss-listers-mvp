@@ -25,6 +25,7 @@ const PUBLIC_ALLOWLIST = new Set([
   "channels/amazon/callback.js",
   "channels/tiktok-shop/callback.js",
   "oauth/[platform]/callback.js",
+  "cron/stock-sync.js", // no customer session; constant-time STOCK_SYNC_CRON_SECRET check
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token

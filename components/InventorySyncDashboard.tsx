@@ -7,11 +7,25 @@ import React, { useEffect, useState } from "react";
 import { Clock, RefreshCw, AlertCircle, CheckCircle, TrendingUp } from "lucide-react";
 import { authedFetch } from "../lib/clientAuth";
 
+interface ScheduleStatus {
+  state: "active" | "schedule_off" | "auto_sync_off" | "paused_trial" | "no_site" | "schedule_unavailable";
+  enabled: boolean;
+  intervalMinutes: number | null;
+  autoSync: boolean;
+  nextRunAt: string | null;
+  sites: Array<{ id: string; label: string; connected: boolean; lastRunAt: string | null; lastStatus: string | null }>;
+  notSupported: string[];
+  text: { headline: string; note: string };
+}
+
 interface SyncStatus {
+  schedule?: ScheduleStatus;
   lastSync: {
     startedAt: string;
     finishedAt: string;
     status: "success" | "partial" | "failed";
+    marketplace?: string;
+    trigger?: string;
     itemsSeen: number;
     itemsUpserted: number;
     itemsCreated: number;
@@ -119,8 +133,16 @@ export const InventorySyncDashboard: React.FC = () => {
         <div>
           <h2 className="text-2xl font-bold">eBay Inventory Sync</h2>
           <p className="text-gray-600 text-sm mt-1">
-            Automatic sync every 15 minutes via scheduled job
+            {status.schedule ? status.schedule.text.headline : "Checking automatic sync…"}
           </p>
+          {status.schedule && status.schedule.text.note && (
+            <p className="text-gray-500 text-xs mt-1">{status.schedule.text.note}</p>
+          )}
+          {status.schedule && status.schedule.state === "active" && status.schedule.nextRunAt && (
+            <p className="text-gray-500 text-xs mt-1">
+              Next automatic run about {new Date(status.schedule.nextRunAt).toLocaleTimeString()}
+            </p>
+          )}
         </div>
         <button
           onClick={handleSyncNow}
@@ -153,7 +175,14 @@ export const InventorySyncDashboard: React.FC = () => {
       {/* Last Sync Status */}
       <div className="bg-white rounded-lg border border-gray-200 p-6">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="font-semibold text-gray-900">Last Sync</h3>
+          <h3 className="font-semibold text-gray-900">
+            Last Sync
+            {status.lastSync && status.lastSync.marketplace && (
+              <span className="ml-2 text-xs font-normal text-gray-500">
+                ({status.lastSync.marketplace}{status.lastSync.trigger === "scheduled" ? ", automatic" : ""})
+              </span>
+            )}
+          </h3>
           {status.lastSync && (
             <span
               className={`text-xs px-2 py-1 rounded-full font-medium ${
