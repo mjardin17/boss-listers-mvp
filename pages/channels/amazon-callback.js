@@ -19,7 +19,7 @@ export default function AmazonCallback() {
     if (!router.isReady) return;
     if (!requireSession()) return;
 
-    const { code, state, error: oauthError } = router.query;
+    const { code, state, error: oauthError, selling_partner_id: sellingPartnerId } = router.query;
 
     if (oauthError) {
       setStatus("error");
@@ -43,7 +43,7 @@ export default function AmazonCallback() {
     authedFetch("/api/channels/amazon/callback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, sellingPartnerId: sellingPartnerId || null }),
     })
       .then(async (res) => {
         const data = await res.json();

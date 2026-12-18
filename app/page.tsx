@@ -16,6 +16,7 @@ export default function Home() {
           <div className="hidden md:flex gap-8">
             <a href="#features" className="hover:text-emerald-400">Features</a>
             <a href="#pricing" className="hover:text-emerald-400">Pricing</a>
+            <a href="/card-brain" className="hover:text-emerald-400">Card Brain</a>
           </div>
           <a href="/home" className="px-6 py-2 bg-emerald-500 hover:bg-emerald-600 rounded-lg">
             Open App

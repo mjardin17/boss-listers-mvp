@@ -8,7 +8,7 @@ import { Clock, RefreshCw, AlertCircle, CheckCircle, TrendingUp } from "lucide-r
 import { authedFetch } from "../lib/clientAuth";
 
 interface ScheduleStatus {
-  state: "active" | "schedule_off" | "auto_sync_off" | "paused_trial" | "no_site" | "schedule_unavailable";
+  state: "active" | "schedule_off" | "auto_sync_off" | "no_site" | "schedule_unavailable";
   enabled: boolean;
   intervalMinutes: number | null;
   autoSync: boolean;
@@ -32,6 +32,8 @@ interface SyncStatus {
     itemsUpdated: number;
     minutesSinceSync: number;
     errors: Array<{ sku?: string; error: string }>;
+    attempt?: number | null;
+    lastError?: string | null;
   } | null;
   marketplaceInventoryCounts: Record<string, number>;
   syncHistory: Array<{
@@ -41,6 +43,8 @@ interface SyncStatus {
     itemsUpserted: number;
     itemsCreated: number;
     itemsUpdated: number;
+    attempt?: number | null;
+    lastError?: string | null;
   }>;
   isLoading: boolean;
   error?: string;
@@ -208,6 +212,18 @@ export const InventorySyncDashboard: React.FC = () => {
               </span>
             </div>
 
+            {status.lastSync.attempt != null && (
+              <p className="text-sm text-gray-600">
+                Try {status.lastSync.attempt} of 3
+              </p>
+            )}
+
+            {status.lastSync.lastError && status.lastSync.status !== "success" && (
+              <p className="text-sm text-red-700">
+                Last error: {status.lastSync.lastError}
+              </p>
+            )}
+
             <div className="grid grid-cols-4 gap-4">
               <div className="bg-gray-50 p-3 rounded">
                 <div className="text-2xl font-bold text-gray-900">
@@ -337,6 +353,7 @@ export const InventorySyncDashboard: React.FC = () => {
                         }`}
                       >
                         {log.status}
+                        {log.attempt != null && log.attempt > 1 ? ` (try ${log.attempt})` : ""}
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right text-gray-900">

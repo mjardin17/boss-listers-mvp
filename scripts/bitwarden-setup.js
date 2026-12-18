@@ -35,7 +35,7 @@ const ITEMS = [
 
   { name: "Jardin's Outpost - Facebook Page", uri: "https://facebook.com", folder: "Jardin's Outpost - Store" },
   { name: "Jardin's Outpost - Instagram (@jardinoutpost)", uri: "https://instagram.com", folder: "Jardin's Outpost - Store" },
-  { name: "jardinsoutpost@gmail.com", uri: "https://mail.google.com", folder: "Jardin's Outpost - Store" },
+  { name: "joshua@jardinsoutpost.net", uri: "https://mail.google.com", folder: "Jardin's Outpost - Store" },
   { name: "Meta Commerce Manager", uri: "https://business.facebook.com/commerce_manager", folder: "Jardin's Outpost - Store" }
 ];
 

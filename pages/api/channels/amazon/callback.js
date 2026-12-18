@@ -18,10 +18,12 @@ export default async function handler(req, res) {
     return res.status(401).json({ ok: false, error: "Missing session" });
   }
 
-  const { code } = req.body || {};
+  const { code, sellingPartnerId } = req.body || {};
   if (!code) {
     return res.status(400).json({ ok: false, error: "Missing authorization code" });
   }
+  // Seller ID from Amazon's redirect. Saved with the connection for the post checker.
+  const sellerId = typeof sellingPartnerId === "string" && /^[A-Z0-9]{5,30}$/i.test(sellingPartnerId) ? sellingPartnerId : null;
 
   const clientId = process.env.AMAZON_CLIENT_ID;
   const clientSecret = process.env.AMAZON_CLIENT_SECRET;
@@ -75,7 +77,7 @@ export default async function handler(req, res) {
         p_environment: "production",
         p_refresh_token: tokenBody.refresh_token,
         p_account_identifier: null,
-        p_metadata: {},
+        p_metadata: sellerId ? { sellerId } : {},
       }),
     });
     if (!rpcRes.ok) {

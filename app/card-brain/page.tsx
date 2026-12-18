@@ -1,0 +1,233 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getSupabaseBrowserClient } from "../saas/supabaseClient";
+import imageCompression from "browser-image-compression";
+
+type CardFields = { set?: string | null; cardNumber?: string | null; name?: string | null; player?: string | null; variant?: string | null; edition?: string | null; language?: string | null; graded?: boolean | null; gradingCompany?: string | null; grade?: string | null; conditionNotes?: string | null; [key: string]: unknown };
+type Candidate = CardFields & { similarity?: number; cardId?: string };
+type Item = { id: string; ordinal: number; filename: string; status: string; reviewRequired: boolean; identification: { status: string; fields: CardFields; error?: string; cardId?: string; candidates?: Candidate[] } | null; prices?: any; prohibitedForSale?: boolean; error?: string | null; decision?: { action: string } | null };
+type Batch = { id: string; status: string; total: number; completed: number; reviewRequired: number; createdAt?: string; items: Item[] };
+type Rules = { rawLowPercent: number | null; rawHighPercent: number | null; gradedLowPercent: number | null; gradedHighPercent: number | null; bulkLowPercent: number | null; bulkHighPercent: number | null };
+type EditFields = { set: string; cardNumber: string; variant: string; language: string; graded: string; gradingCompany: string; grade: string };
+
+async function accessToken() {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Supabase auth is not configured for this workspace.");
+  let session = (await supabase.auth.getSession()).data.session;
+  if (!session) {
+    const { data, error } = await supabase.auth.signInAnonymously();
+    if (error) throw error;
+    session = data.session;
+  }
+  if (!session?.access_token) throw new Error("Could not start an authenticated session.");
+  return session.access_token;
+}
+function money(value: unknown) { return typeof value === "number" && Number.isFinite(value) ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value) : "—"; }
+function priceLabel(result: any) { return result?.market == null ? "Unavailable" : money(result.market); }
+function editDefaults(fields: CardFields): EditFields {
+  return { set: String(fields.set || ""), cardNumber: String(fields.cardNumber || ""), variant: String(fields.variant || ""), language: String(fields.language || ""), graded: fields.graded === true ? "graded" : fields.graded === false ? "raw" : "unknown", gradingCompany: String(fields.gradingCompany || ""), grade: String(fields.grade || "") };
+}
+
+export default function CardBrainPage() {
+  const [token, setToken] = useState("");
+  const [fronts, setFronts] = useState<File[]>([]);
+  const [backs, setBacks] = useState<File[]>([]);
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [rules, setRules] = useState<Rules>({ rawLowPercent: null, rawHighPercent: null, gradedLowPercent: null, gradedHighPercent: null, bulkLowPercent: null, bulkHighPercent: null });
+  const [offer, setOffer] = useState<any>(null);
+  const [categoryByItem, setCategoryByItem] = useState<Record<string, string>>({});
+  const [editFields, setEditFields] = useState<Record<string, EditFields>>({});
+  const [selectedCandidates, setSelectedCandidates] = useState<Record<string, Candidate>>({});
+  const [reviewPage, setReviewPage] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const request = useCallback(async (url: string, init: RequestInit = {}) => {
+    const currentToken = token || await accessToken();
+    if (!token) setToken(currentToken);
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${currentToken}`);
+    const response = await fetch(url, { ...init, headers });
+    const data = await response.json();
+    if (!response.ok || data.ok === false) throw new Error(data.error || `Request failed (${response.status}).`);
+    return data;
+  }, [token]);
+  const loadBatch = useCallback(async (id: string) => {
+    const data = await request(`/api/card-brain/batches/${id}`);
+    setBatch(data.batch);
+    return data.batch as Batch;
+  }, [request]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const [batchData, rulesData] = await Promise.all([request("/api/card-brain/batches"), request("/api/card-brain/rules")]);
+        if (!active) return;
+        setBatches(batchData.batches);
+        setRules(rulesData.rules);
+        if (batchData.batches[0]) setBatch(batchData.batches[0]);
+      } catch (e) { if (active) setError(e instanceof Error ? e.message : "Could not load Card Brain."); }
+    })();
+    return () => { active = false; };
+  }, [request]);
+  useEffect(() => { setReviewPage(0); }, [batch?.id]);
+  useEffect(() => {
+    if (!batch || !["queued", "processing"].includes(batch.status)) return;
+    const timer = window.setInterval(() => { void loadBatch(batch.id).catch((e) => setError(e.message)); }, 1800);
+    return () => window.clearInterval(timer);
+  }, [batch?.id, batch?.status, loadBatch]);
+
+  const progress = useMemo(() => batch?.total ? Math.round(batch.completed / batch.total * 100) : 0, [batch]);
+  const reviewItems = batch?.items.filter((item) => item.reviewRequired && !item.decision) || [];
+  const reviewPageItems = reviewItems.slice(reviewPage * 20, (reviewPage + 1) * 20);
+
+  async function uploadBatch(purpose: "identify" | "buy_offer") {
+    if (!fronts.length) { setError("Choose at least one front photo."); return; }
+    if (backs.length && backs.length !== fronts.length) { setError("Choose the same number of back photos as fronts, in matching order, or leave backs empty."); return; }
+    setBusy(true); setError(""); setMessage(""); setOffer(null);
+    let uploadId = "";
+    setUploadProgress(0);
+    try {
+      const start = await request("/api/card-brain/batches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "start", total: fronts.length, purpose }) });
+      uploadId = start.upload.uploadId;
+      const chunkSize = backs.length ? 2 : 4;
+      const compressionOptions = { maxSizeMB: 0.9, maxWidthOrHeight: 1600, useWebWorker: true, fileType: "image/jpeg" };
+      for (let offset = 0; offset < fronts.length; offset += chunkSize) {
+        const files = fronts.slice(offset, offset + chunkSize);
+        const form = new FormData();
+        form.append("action", "chunk"); form.append("uploadId", uploadId);
+        for (let index = 0; index < files.length; index += 1) {
+          const absoluteIndex = offset + index;
+          const source = files[index];
+          const front = await imageCompression(source, compressionOptions);
+          form.append("indices", String(absoluteIndex));
+          form.append("photos", front, `${absoluteIndex + 1}.jpg`);
+          if (backs.length) {
+            const back = await imageCompression(backs[absoluteIndex], compressionOptions);
+            form.append("backs", back, `${absoluteIndex + 1}-back.jpg`);
+          }
+        }
+        await request("/api/card-brain/batches", { method: "POST", body: form });
+        setUploadProgress(Math.min(99, Math.round((offset + files.length) / fronts.length * 100)));
+      }
+      const data = await request("/api/card-brain/batches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "complete", uploadId }) });
+      uploadId = "";
+      setUploadProgress(100);
+      setBatch(data.batch); setBatches((current) => [data.batch, ...current]);
+      setFronts([]); setBacks([]);
+      setMessage(`Batch queued: ${data.batch.total.toLocaleString()} photo${data.batch.total === 1 ? "" : "s"}.`);
+    } catch (e) {
+      if (uploadId) await request("/api/card-brain/batches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "abort", uploadId }) }).catch(() => {});
+      setError(e instanceof Error ? e.message : "Batch upload failed.");
+    } finally { setBusy(false); }
+  }
+
+  async function decide(item: Item, action: "confirm" | "correct" | "reject") {
+    if (!batch) return;
+    setBusy(true); setError("");
+    try {
+      const edited = editFields[item.id] || editDefaults(item.identification?.fields || {});
+      const chosen = selectedCandidates[item.id];
+      const base = chosen || item.identification?.fields || {};
+      const fields = {
+        ...base,
+        set: edited.set.trim(), cardNumber: edited.cardNumber.trim(),
+        variant: edited.variant.trim() || null, language: edited.language.trim() || null,
+        graded: edited.graded === "graded" ? true : edited.graded === "raw" ? false : null,
+        gradingCompany: edited.gradingCompany.trim() || null, grade: edited.grade.trim() || null,
+      };
+      const data = await request("/api/card-brain/decisions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ batchId: batch.id, itemId: item.id, action, fields, cardId: chosen?.cardId }) });
+      setBatch(data.batch); setOffer(null);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save this review."); }
+    finally { setBusy(false); }
+  }
+  async function saveRules() {
+    setBusy(true); setError("");
+    try {
+      const data = await request("/api/card-brain/rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rules) });
+      setRules(data.rules); setMessage("Buy-offer percentage rules saved for this workspace.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save offer rules."); }
+    finally { setBusy(false); }
+  }
+  async function prepareOffer() {
+    if (!batch) return;
+    setBusy(true); setError("");
+    try {
+      const data = await request("/api/card-brain/offers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ batchId: batch.id, categoryByItem }) });
+      setOffer(data.offer);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not prepare offer."); }
+    finally { setBusy(false); }
+  }
+  function setRule(key: keyof Rules, value: string) { setRules((current) => ({ ...current, [key]: value === "" ? null : Number(value) })); }
+  function updateEdit(itemId: string, values: EditFields) { setEditFields((previous) => ({ ...previous, [itemId]: values })); }
+
+  return <main className="min-h-screen bg-zinc-950 px-4 py-8 text-zinc-100 sm:px-8"><div className="mx-auto max-w-6xl space-y-7">
+    <header className="rounded-3xl border border-zinc-800 bg-zinc-900 p-6 sm:p-8"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-300">BossListers · Card Brain</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">Batch card intake</h1><p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-300">Upload a collection in one batch, track a persistent review queue, verify variants, and save corrections to workspace memory. This workflow creates no listing and posts nothing.</p></div><span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200">Local recognition setup required</span></div><p className="mt-5 rounded-xl border border-zinc-700 bg-zinc-950/80 p-3 text-xs leading-5 text-zinc-300">DINOv2-small ONNX + TCGdex index run locally when configured. Until then, no card identity is guessed: each image remains in review. Cosine similarity is evidence, not a calibrated probability. OCR only reports readable set/number/variant text. Inspect authenticity and condition in person.</p></header>
+    {error && <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-100">{error}</div>}{message && <div role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-100">{message}</div>}
+    <section className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]"><div className="rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6"><h2 className="text-xl font-bold">Upload collection photos</h2><p className="mt-2 text-sm text-zinc-400">Up to 5,000 fronts per batch by default; 15 MB per image and 1 GB per batch. Optional backs must be selected in matching order. Persistent host storage is required.</p><div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <label className="block text-sm font-semibold">Front photos<input type="file" accept="image/*" multiple onChange={(event) => setFronts(Array.from(event.target.files || []))} className="mt-2 block w-full rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-400 file:px-3 file:py-2 file:font-bold file:text-zinc-950" /><span className="mt-1 block text-xs font-normal text-zinc-500">{fronts.length ? `${fronts.length} selected` : "JPEG, PNG, WebP, AVIF, BMP, TIFF"}</span></label>
+      <label className="block text-sm font-semibold">Optional back photos<input type="file" accept="image/*" multiple onChange={(event) => setBacks(Array.from(event.target.files || []))} className="mt-2 block w-full rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-zinc-700 file:px-3 file:py-2 file:font-bold file:text-white" /><span className="mt-1 block text-xs font-normal text-zinc-500">Same count and order as fronts.</span></label>
+    </div><div className="mt-5 flex flex-wrap gap-3"><button disabled={busy || !fronts.length} onClick={() => void uploadBatch("identify")} className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-extrabold text-zinc-950 disabled:opacity-40">{busy ? `Uploading ${uploadProgress}%…` : "Queue identification batch"}</button><button disabled={busy || !fronts.length} onClick={() => void uploadBatch("buy_offer")} className="rounded-xl border border-zinc-600 px-4 py-3 text-sm font-bold hover:bg-zinc-800 disabled:opacity-40">Queue for buy offer</button></div>{busy && <div className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-800"><div className="h-full bg-emerald-400 transition-all" style={{ width: `${uploadProgress}%` }} /></div>}<p className="mt-3 text-xs text-zinc-500">Photos are compressed in-browser and uploaded as bounded chunks to private storage; no vision API upload. Configure <code>CARD_BRAIN_DATA_DIR</code>; see <code>CARD_BRAIN_LOCAL_SETUP.txt</code>.</p></div>
+      <div className="rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6"><div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-bold">Durable queue</h2><p className="mt-1 text-sm text-zinc-400">Progress resumes after a process restart.</p></div><select value={batch?.id || ""} onChange={(event) => { const found = batches.find((row) => row.id === event.target.value); if (found) setBatch(found); }} className="max-w-44 rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-xs">{!batches.length && <option value="">No batches yet</option>}{batches.map((row) => <option key={row.id} value={row.id}>{new Date(row.createdAt || Date.now()).toLocaleString()} · {row.total} cards</option>)}</select></div>
+        {batch ? <><div className="mt-5 flex justify-between text-sm"><span className="font-semibold capitalize">{batch.status.replaceAll("_", " ")}</span><span>{batch.completed.toLocaleString()} / {batch.total.toLocaleString()}</span></div><div className="mt-2 h-3 overflow-hidden rounded-full bg-zinc-800"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${progress}%` }} /></div><div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs"><div className="rounded-lg bg-zinc-950 p-3"><b className="block text-lg">{progress}%</b>done</div><div className="rounded-lg bg-zinc-950 p-3"><b className="block text-lg">{batch.reviewRequired}</b>needs review</div><div className="rounded-lg bg-zinc-950 p-3"><b className="block text-lg">{batch.total - batch.completed}</b>queued</div></div><button onClick={() => void loadBatch(batch.id)} className="mt-4 text-xs font-semibold text-emerald-300 underline">Refresh status</button></> : <p className="mt-6 text-sm text-zinc-500">Create a batch to see queue progress.</p>}</div>
+    </section>
+
+    {batch && <section className="rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6"><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-xl font-bold">Card review</h2><p className="mt-1 text-sm text-zinc-400">Ambiguous identity, language, finish, and grade are never silently guessed.</p></div><span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">{reviewItems.length} waiting</span></div>
+      {reviewItems.length > 20 && <div className="mt-4 flex items-center justify-between text-xs"><span>Showing {reviewPage * 20 + 1}–{Math.min((reviewPage + 1) * 20, reviewItems.length)} of {reviewItems.length}</span><div className="flex gap-2"><button disabled={reviewPage === 0} onClick={() => setReviewPage((page) => page - 1)} className="rounded border border-zinc-700 px-3 py-1.5 disabled:opacity-40">Previous</button><button disabled={(reviewPage + 1) * 20 >= reviewItems.length} onClick={() => setReviewPage((page) => page + 1)} className="rounded border border-zinc-700 px-3 py-1.5 disabled:opacity-40">Next</button></div></div>}
+      {!reviewItems.length ? <p className="mt-5 text-sm text-zinc-500">No cards currently need review.</p> : <div className="mt-5 space-y-4">{reviewPageItems.map((item) => {
+        const current = item.identification?.fields || {};
+        const values = editFields[item.id] || editDefaults(current);
+        const candidates = item.identification?.candidates || [];
+        return <article key={item.id} className="rounded-2xl border border-zinc-700 bg-zinc-950 p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-bold">Photo {item.ordinal}: {item.filename}</p><p className="mt-1 text-xs text-amber-200">{item.error || item.identification?.error || "Manual confirmation required."}</p></div><span className="rounded-lg bg-zinc-800 px-2 py-1 text-xs capitalize">{item.identification?.status || item.status}</span></div>
+          <div className="mt-3 flex flex-wrap gap-3"><CardPhoto token={token} batchId={batch.id} itemId={item.id} side="front" /><CardPhoto token={token} batchId={batch.id} itemId={item.id} side="back" optional /></div>
+          {candidates.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{candidates.map((candidate, index) => <button key={`${candidate.set}-${candidate.cardNumber}-${index}`} onClick={() => { setSelectedCandidates((old) => ({ ...old, [item.id]: candidate })); updateEdit(item.id, editDefaults(candidate)); }} className="rounded-lg border border-zinc-700 px-3 py-2 text-left text-xs hover:border-emerald-400"><b>{candidate.name || candidate.player || "Card candidate"}</b><span className="block text-zinc-400">{candidate.set || "Set unknown"} · #{candidate.cardNumber || "?"} · {candidate.variant || "variant unknown"}</span>{typeof candidate.similarity === "number" && <span className="block text-zinc-500">cosine similarity {candidate.similarity.toFixed(3)} (not confidence)</span>}</button>)}</div>}
+          <div className="mt-4 grid gap-3 sm:grid-cols-4">{([["set", "Set"], ["cardNumber", "Card number"], ["variant", "Variant / finish"], ["language", "Language"]] as const).map(([field, label]) => <label key={field} className="text-xs font-semibold text-zinc-400">{label}<input value={values[field]} onChange={(event) => updateEdit(item.id, { ...values, [field]: event.target.value })} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-2.5 text-sm text-white" /></label>)}
+            <label className="text-xs font-semibold text-zinc-400">Grade status<select value={values.graded} onChange={(event) => updateEdit(item.id, { ...values, graded: event.target.value })} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-2.5 text-sm text-white"><option value="unknown">Not confirmed</option><option value="raw">Raw / ungraded</option><option value="graded">Graded / slabbed</option></select></label>
+            {values.graded === "graded" && <><label className="text-xs font-semibold text-zinc-400">Grading company<select value={values.gradingCompany} onChange={(event) => updateEdit(item.id, { ...values, gradingCompany: event.target.value })} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-2.5 text-sm text-white"><option value="">Select company</option>{["PSA", "BGS", "CGC", "SGC"].map((company) => <option key={company}>{company}</option>)}</select></label><label className="text-xs font-semibold text-zinc-400">Grade<input value={values.grade} onChange={(event) => updateEdit(item.id, { ...values, grade: event.target.value })} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-2.5 text-sm text-white" placeholder="e.g. 10" /></label></>}
+          </div>{current.conditionNotes && <p className="mt-3 text-xs text-amber-200">Condition note: {current.conditionNotes}</p>}
+          <div className="mt-4 flex flex-wrap gap-2"><button disabled={busy || !values.set || !values.cardNumber || !values.variant.trim() || !values.language.trim()} onClick={() => void decide(item, "confirm")} className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-zinc-950 disabled:opacity-40">Confirm selected match</button><button disabled={busy || !values.set || !values.cardNumber || !values.variant.trim() || !values.language.trim()} onClick={() => void decide(item, "correct")} className="rounded-lg border border-emerald-500/50 px-3 py-2 text-xs font-bold text-emerald-200 disabled:opacity-40">Save correction</button><button disabled={busy} onClick={() => void decide(item, "reject")} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-300 disabled:opacity-40">Not a card / discard</button></div>
+        </article>;
+      })}</div>}
+    </section>}
+
+    {batch && <section className="rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-xl font-bold">Source-by-source prices</h2><p className="mt-1 text-sm text-zinc-400">Displayed only after identity confirmation. Sources stay separate; unavailable fields stay blank.</p></div><button disabled={busy} onClick={() => void prepareOffer()} className="rounded-xl bg-amber-300 px-4 py-2.5 text-sm font-extrabold text-zinc-950 disabled:opacity-40">Prepare buy-offer range</button></div>
+      <div className="mt-5 space-y-3">{batch.items.filter((item) => item.identification?.status === "confirmed").map((item) => { const prices = item.prices || {}; return <details key={item.id} className="rounded-xl border border-zinc-700 bg-zinc-950 p-4"><summary className="cursor-pointer list-none"><div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{item.identification?.fields?.name || item.identification?.fields?.player || `Photo ${item.ordinal}`} · {item.identification?.fields?.set} #{item.identification?.fields?.cardNumber}</span><span className="text-sm font-bold">Combined: {money(prices.combined?.market)}</span></div></summary>
+        {item.prohibitedForSale && <p className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-xs font-bold text-rose-200">Restricted card: excluded from sale/buy-offer calculations.</p>}
+        <div className="mt-3 grid gap-3 sm:grid-cols-2"><PriceCard title="TCGdex · raw, exact variant" result={prices.tcgdex} /><PriceCard title="Sold comps · raw" result={prices.soldComps?.raw} detail="Key + endpoint gated; exact raw sales only." /></div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">{["PSA", "BGS", "CGC", "SGC"].map((grader) => <div key={grader} className="rounded-lg border border-zinc-800 p-3 text-xs"><b>{grader}</b><div className="mt-2 grid grid-cols-[42px_1fr_1fr] gap-1 text-[10px] text-zinc-500"><span>Grade</span><span>PriceCharting</span><span>Sold comps</span></div>{["10", "9", "8"].map((grade) => <div key={grade} className="mt-1 grid grid-cols-[42px_1fr_1fr] gap-1"><b className="rounded bg-zinc-900 p-1.5">{grade}</b><span className="rounded bg-zinc-900 p-1.5 text-center">{priceLabel(prices.pricecharting?.[grader]?.[grade])}</span><span className="rounded bg-zinc-900 p-1.5 text-center">{priceLabel(prices.soldComps?.[grader]?.[grade])}</span></div>)}</div>)}</div><p className="mt-3 text-xs text-zinc-500">Conservative basis: {money(prices.combined?.lowConfidenceValue)} · {prices.combined?.methodology || "No actual provider data."}</p>
+      </details>; })}</div>
+      <div className="mt-7 border-t border-zinc-800 pt-6"><h3 className="font-bold">Workspace buy-offer percentages</h3><p className="mt-1 text-xs text-zinc-400">Owner-configured low/high percentages applied to the lowest actual matching-source value. Configure before calculating. Ranges are drafts only.</p>
+        <div className="mt-4 grid gap-3 md:grid-cols-3">{([["raw", "Raw"], ["graded", "Graded"], ["bulk", "Bulk by count"]] as const).map(([kind, label]) => <div key={kind} className="rounded-xl border border-zinc-700 p-3"><b className="text-sm">{label}</b><div className="mt-2 grid grid-cols-2 gap-2">{(["Low", "High"] as const).map((which) => { const key = `${kind}${which}Percent` as keyof Rules; return <label key={key} className="text-xs text-zinc-400">{which} %<input type="number" min="0" max="100" step="0.1" value={rules[key] ?? ""} onChange={(event) => setRule(key, event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-sm text-white" /></label>; })}</div></div>)}</div>
+        <div className="mt-3 flex flex-wrap gap-3"><button disabled={busy} onClick={() => void saveRules()} className="rounded-lg border border-zinc-600 px-3 py-2 text-xs font-bold hover:bg-zinc-800 disabled:opacity-40">Save percentages</button><span className="self-center text-xs text-zinc-500">Bulk-by-count applies its configured percent per card; no hidden flat minimum or price guess.</span></div>
+      </div>
+      {offer && <div className="mt-6 rounded-2xl border border-amber-400/40 bg-amber-400/5 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-amber-200">Draft-only · non-binding range</p><p className="mt-1 text-2xl font-black">{offer.offerRange ? `${money(offer.offerRange.low)} – ${money(offer.offerRange.high)}` : "No offer range available"}</p></div><span className="rounded-lg bg-zinc-900 px-3 py-2 text-xs">{offer.items.filter((row: any) => row.status === "range_only").length} priced · {offer.items.filter((row: any) => row.excluded).length} restricted</span></div><p className="mt-3 text-xs leading-5 text-zinc-300">{offer.disclaimer}</p><div className="mt-4 space-y-2">{offer.items.map((row: any) => { const item = batch.items.find((candidate) => candidate.id === row.itemId); return <div key={row.itemId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-950 p-3 text-xs"><span>{row.ordinal}. {item?.identification?.fields?.name || item?.filename} · {row.category} · {row.status.replaceAll("_", " ")}{row.possibleFake && <b className="ml-2 text-rose-300">Possible fake wording</b>}{!row.possibleFake && <b className="ml-2 text-amber-200">Authenticity unverified</b>}{row.conditionReviewRequired && <b className="ml-2 text-amber-200">Condition review required</b>}</span><span className="font-bold">{row.offerLow == null ? "—" : `${money(row.offerLow)} – ${money(row.offerHigh)}`}</span><select aria-label={`Offer category for item ${row.ordinal}`} value={categoryByItem[row.itemId] || (item?.identification?.fields?.graded ? "graded" : "raw")} onChange={(event) => { setCategoryByItem((current) => ({ ...current, [row.itemId]: event.target.value })); setOffer(null); }} className="rounded border border-zinc-700 bg-zinc-900 p-1"><option value="raw">Raw</option><option value="graded">Graded</option><option value="bulk">Bulk by count</option></select></div>; })}</div><p className="mt-3 text-[11px] text-zinc-500">No listing draft price is populated. This preview is not sent to a seller, marketplace, or payment system.</p></div>}
+    </section>}
+    <footer className="rounded-2xl border border-zinc-800 p-4 text-xs leading-5 text-zinc-500">Queue, memory, model and index files must be on private persistent storage. File-backed queue assumes one long-running app worker; ephemeral/serverless or horizontally scaled deployments require a shared durable queue/object store. Server-only price settings: PRICECHARTING_API_TOKEN, CARDBRAIN_SOLD_COMPS_API_KEY and CARDBRAIN_SOLD_COMPS_API_URL. No credentials are stored here.</footer>
+  </div></main>;
+}
+
+function PriceCard({ title, result, detail }: { title: string; result: any; detail?: string }) {
+  return <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3"><p className="text-xs font-bold">{title}</p><p className="mt-1 text-lg font-black">{priceLabel(result)}</p><p className="mt-1 text-[11px] leading-4 text-zinc-500">{result?.explanation || detail || "No price data returned."}</p></div>;
+}
+
+function CardPhoto({ token, batchId, itemId, side, optional = false }: { token: string; batchId: string; itemId: string; side: "front" | "back"; optional?: boolean }) {
+  const [source, setSource] = useState("");
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    if (!token) return () => { active = false; };
+    void fetch(`/api/card-brain/batches/${batchId}/images/${itemId}?side=${side}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (response) => { if (!response.ok) throw new Error("Photo unavailable"); return response.blob(); })
+      .then((blob) => { if (active) { objectUrl = URL.createObjectURL(blob); setSource(objectUrl); } })
+      .catch(() => { if (active) setMissing(true); });
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [token, batchId, itemId, side]);
+  if (missing && optional) return null;
+  return source ? <img src={source} alt={`${side} of uploaded card`} className="h-44 w-32 rounded-lg border border-zinc-700 bg-zinc-900 object-contain" /> : <div className="flex h-44 w-32 items-center justify-center rounded-lg border border-dashed border-zinc-700 bg-zinc-900 px-2 text-center text-xs text-zinc-500">{missing ? `${side} photo unavailable` : `Loading ${side} photo…`}</div>;
+}

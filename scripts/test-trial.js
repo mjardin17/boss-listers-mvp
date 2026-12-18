@@ -189,3 +189,9 @@ test("the owner's posting never touches the trial table, so it works before the 
   const after = await gate.recordTrialAction(owner, "publish", "SKU-1", deps);
   assert.equal(after.exhausted, false);
 });
+
+test("the exhausted-trial copy says automatic stock sync keeps running", () => {
+  const out = policy.trialMessage(policy.evaluateTrial({ limit: 10, used: 10 }));
+  assert.match(out, /Automatic stock sync keeps running/);
+  assert.doesNotMatch(out, /Automatic sync is paused/i);
+});
