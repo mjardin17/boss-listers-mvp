@@ -1,0 +1,60 @@
+Card Brain local recognition setup
+==================================
+
+The existing Gemini single-card scanner remains unchanged. The Card Brain
+batch engine is an additive, tenant-scoped filesystem queue. Batch matching is
+local-only: install a DINOv2-small ONNX export, build a TCGdex image index, and
+set the variables below. Until then, cards are marked for human review; there
+is no invented catalog, fallback identity, or default cloud vision call.
+
+Local runtime
+-------------
+1. Install Python 3.10+ and Tesseract OCR on the same host as the Next.js app.
+2. Create an isolated environment and install requirements-card-brain.txt.
+3. Obtain a DINOv2-small ONNX export; review and keep its license notice with
+   the model file. Set CARD_BRAIN_MODEL_PATH=/persistent/path/model.onnx.
+4. Set CARD_BRAIN_CATALOG_DIR=/persistent/path/tcgdex-catalog and run:
+   python scripts/build_card_brain_index.py
+   This downloads the English TCGdex set/card metadata and available card
+   images into the operator-selected directory and writes an embedding index.
+5. Set CARD_BRAIN_INDEX_PATH to the generated .npz file. Set
+   CARD_BRAIN_DATA_DIR to persistent storage (uploads, queue state, memory,
+   and raw-price cache). Never point it into a publicly served directory.
+6. Optional price integrations are disabled until configured. PriceCharting reads
+   PRICECHARTING_API_TOKEN; the grader-specific mapping is intentionally strict,
+   and a grade without a documented exact field remains blank. Sold comps reads
+   CARDBRAIN_SOLD_COMPS_API_KEY plus CARDBRAIN_SOLD_COMPS_API_URL. That endpoint
+   must accept set, cardNumber, variant, and grade query parameters and return
+   JSON {"currency":"USD","sales":[{"price":12.34,"currency":"USD","soldAt":"ISO-8601"}]}; only USD completed sales are consumed. Review the selected API's license/terms.
+7. Restart the app. Set CARD_BRAIN_ALLOW_AUTO_CONFIRM=true only after
+   calibrating CARD_BRAIN_MIN_COSINE and CARD_BRAIN_MIN_MARGIN against an
+   independently labeled evaluation set. Similarity is not a probability.
+   The conservative default is manual review. Missing variant evidence,
+   conflicting front/back number OCR, low margins, and unclear matches stay
+   in review. DINOv2 embeddings do not prove authenticity or condition.
+
+DINOv2 small supports ONNX Runtime CPU inference. The repository code/weights
+for the original DINOv2 family are Apache-2.0 per Meta's repository model
+card: https://github.com/facebookresearch/dinov2/blob/main/MODEL_CARD.md .
+Check the exact ONNX export, preprocessing, and weight notices before use.
+
+TCGdex's cards-database repository declares MIT for its database code/data:
+https://github.com/tcgdex/cards-database . That database license does not
+transfer ownership of Pokémon names, card artwork, or images; those are
+third-party rights. TCGdex explicitly disclaims affiliation with Nintendo or
+The Pokémon Company. The index builder keeps image/model assets outside Git;
+operators must independently review usage rights and must not redistribute
+card images or embeddings without permission.
+
+Martin-EG/pkm-tcg-card-scanner is Apache-2.0 and describes a similar local
+DINOv2 + FAISS + OCR architecture:
+https://github.com/Martin-EG/pkm-tcg-card-scanner . This implementation is an
+independent integration and does not copy its source. PokeVision-branded
+consumer app material describes a proprietary product; no PokeVision code or
+assets are used here.
+
+Queue persistence is filesystem based. A durable mounted volume and a single
+active Next.js worker process are required for restart recovery; ephemeral
+serverless filesystems and horizontally scaled instances do not provide a
+shared durable queue. For multi-instance production, replace this adapter with
+a durable queue/database and shared object storage before enabling batches.

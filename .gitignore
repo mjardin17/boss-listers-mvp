@@ -22,6 +22,13 @@ public/uploads/*
 secrets.txt
 
 .video-studio-data/
+.card-brain-data/
+.data/card-brain/
+card-brain-models/
+card-brain-index/
+*.onnx
+*.faiss
+*.npz
 *.mp4
 pnpm-lock.yaml
 pnpm-workspace.yaml
