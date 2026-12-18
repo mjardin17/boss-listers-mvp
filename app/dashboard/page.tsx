@@ -15,6 +15,7 @@ export default function DashboardPage({ searchParams }: DashboardPageProps) {
           <h1 className="mt-2 text-3xl font-bold tracking-normal">Analytics dashboard</h1>
         </header>
 
+        <a href="/store-return" className="inline-flex w-fit rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-200 hover:bg-zinc-900">Buyer return, loyalty & email</a>
         <DashboardLoader listingId={searchParams?.listingId} />
       </div>
     </main>

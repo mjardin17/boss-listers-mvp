@@ -25,9 +25,19 @@ const PUBLIC_ALLOWLIST = new Set([
   "channels/amazon/callback.js",
   "channels/tiktok-shop/callback.js",
   "channels/pinterest/callback.js", // OAuth callback (tenant-bound, one-time state)
+  "store-return/signup.js", // public consent form; SMTP daily cap
+  "store-return/confirm.js", // one-time double-opt-in token
+  "store-return/unsubscribe.js", // one-time unsubscribe capability token; GET/POST for mail clients
+  "store-return/order.js", // shared server-to-server STORE_RETURN_API_KEY
+  "store-return/redeem.js", // shared server-to-server STORE_RETURN_API_KEY
+  "store-return/release.js", // shared server-to-server STORE_RETURN_API_KEY
+  "store-return/checkout-complete.js", // shared server-to-server STORE_RETURN_API_KEY
+  "store-return/loyalty.js", // shared server-to-server STORE_RETURN_API_KEY; buyer email is server-only
+  "store-return/shelfline.js", // shared SHELFLINE_FEED_KEY; no raw email or coupon values returned
   "oauth/[platform]/callback.js",
   "cron/stock-sync.js", // no customer session; constant-time STOCK_SYNC_CRON_SECRET check
   "cron/post-check.js", // no customer session; constant-time POST_CHECK_CRON_SECRET check; reads only
+  "cron/store-return.js", // constant-time STORE_RETURN_CRON_SECRET; runs consent-gated mail and drafts
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token
@@ -72,6 +82,7 @@ const APP_API_ROOT = path.join(__dirname, "..", "app", "api");
 // signature, never by a user login.
 const APP_PUBLIC_ALLOWLIST = new Set([
   "listings/webhook/route.ts",
+  "store-return/stripe-webhook/route.js", // Stripe signature verification with OUTPOST_STRIPE_WEBHOOK_SECRET
 ]);
 
 const APP_AUTH_MARKERS = /withSession|withOwnerSession|resolveSession|getUserFromToken/;
