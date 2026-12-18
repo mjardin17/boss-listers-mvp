@@ -105,11 +105,14 @@ PLATFORM_OWNER_TENANT_ID=... # optional: the owner's own workspace is not metere
 ```
 
 STOCK_SYNC_CRON_SECRET=...   # shared secret for the scheduled stock sync; same value as the Vault secret stock_sync_cron_secret
+POST_CHECK_CRON_SECRET=...   # shared secret for the scheduled post check; same value as the Vault secret post_check_cron_secret
 
 Database: apply `supabase/migrations/202612170001_setup_guide_and_trial.sql` before using the Setup Guide or the free trial.
 Apply `supabase/migrations/202612180001_stock_sync_schedule.sql` for automatic stock sync. Before it can run, store two secrets in Supabase Vault (names only here; values never go in the repo): `stock_sync_url` (the full URL of your app's `/api/cron/stock-sync`) and `stock_sync_cron_secret` (the same value as `STOCK_SYNC_CRON_SECRET`). The migration then schedules a check every 5 minutes.
 
 Automatic stock sync runs for each tenant whose Setup Guide switch is on, for each connected eBay or Shopify site, at the interval in `stock_sync_schedule` (default 15 minutes, 5 to 1440). Sites without a stock sync yet (Etsy, Amazon, TikTok Shop) are listed as not supported, not faked. A free trial whose actions are used up pauses automatic sync; scheduled runs themselves are not charged per run.
+
+Post checker (`/post-checker`): after each live post, the seven stores (eBay, Etsy, Amazon, TikTok Shop, Facebook Page, Instagram, Bonanza) are checked through their own APIs and marked landed, draft, missing, failed, could-not-check, or not checkable. Facebook Marketplace has no API and is shown as not checkable. Amazon, TikTok Shop and Bonanza are not checkable yet because their read calls need data the connection does not store. The scheduled check (`/api/cron/post-check`, every hour once `supabase/migrations/202612190001_post_checks.sql` is applied) only reads; it never reposts. Store Vault secrets `post_check_url` and `post_check_cron_secret`, and set `POST_CHECK_CRON_SECRET` on the server (values never go in the repo).
 
 ## ? Testing
 
