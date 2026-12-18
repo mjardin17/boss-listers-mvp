@@ -1,3 +1,5 @@
+process.env.PINTEREST_API_ENV = "standard";
+
 const assert = require("node:assert/strict");
 const { test, beforeEach, afterEach } = require("node:test");
 const fs = require("node:fs");
@@ -5,6 +7,7 @@ const path = require("node:path");
 
 const { POSTERS, PLATFORM_CONFIG } = require("../lib/socialMediaPosters");
 const { OAUTH_CONFIGS } = require("../lib/socialMediaAuth");
+const { getPinterestApiBase, createPinterestImagePinPayload } = require("../lib/socialMediaPosters");
 
 // Helper to create valid MP4 video buffer
 const createMockVideoBuffer = (sizeInKB = 10) => {
@@ -194,6 +197,8 @@ test("3. Confirmation: No v1 URLs appear anywhere in poster or auth config", () 
   assert.equal(oauth.authUrl, "https://www.pinterest.com/oauth/");
   assert.equal(oauth.tokenUrl, "https://api.pinterest.com/v5/oauth/token");
   assert.equal(oauth.apiBase, "https://api.pinterest.com/v5");
+  assert.match(oauth.redirectUri, /\/api\/channels\/pinterest\/callback$/);
+  assert.deepEqual(oauth.scope.split(","), ["boards:read", "boards:write", "pins:read", "pins:write", "user_accounts:read"]);
 
   // Static check on code files
   const postersCode = fs.readFileSync(path.join(__dirname, "../lib/socialMediaPosters.js"), "utf8");
@@ -472,4 +477,66 @@ test("10. Descriptive Errors: pin creation rejected naming the step", async () =
   } finally {
     global.fetch = origFetch;
   }
+});
+
+test("11. Pinterest image Pin: sends the real item photo, store link, title, description, board and alt text", async () => {
+  const calls = [];
+  const originalFetch = global.fetch;
+  global.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    return {
+      ok: true, status: 201,
+      json: async () => ({ id: "pin_image_100", board_id: "123456789", title: "Vintage Camera" }),
+      text: async () => "",
+    };
+  };
+  try {
+    const pin = {
+      product: { title: "Vintage Camera", sku: "CAM-100", description: "Real item description." },
+      imageUrl: "https://images.example.test/camera.jpg",
+      boardId: "123456789",
+      title: "Vintage Camera",
+      description: "A real camera for sale.",
+      link: "https://shop.example.test/items/CAM-100",
+      altText: "A silver vintage camera photographed on a plain background.",
+    };
+    const result = await POSTERS.pinterestImage(pin, "tenant-pinterest-token");
+    assert.equal(result.success, true);
+    assert.equal(result.pinId, "pin_image_100");
+    assert.equal(result.listingId, "pin_image_100");
+    assert.equal(result.url, "https://www.pinterest.com/pin/pin_image_100/");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.pinterest.com/v5/pins");
+    assert.equal(calls[0].options.headers.Authorization, "Bearer tenant-pinterest-token");
+    assert.deepEqual(JSON.parse(calls[0].options.body), {
+      board_id: "123456789",
+      title: "Vintage Camera",
+      description: "A real camera for sale.",
+      link: "https://shop.example.test/items/CAM-100",
+      alt_text: "A silver vintage camera photographed on a plain background.",
+      media_source: { source_type: "image_url", url: "https://images.example.test/camera.jpg" },
+    });
+  } finally { global.fetch = originalFetch; }
+});
+
+test("12. Pinterest environment switch routes Trial to Sandbox and Standard to production", () => {
+  const prior = process.env.PINTEREST_API_ENV;
+  try {
+    process.env.PINTEREST_API_ENV = "trial";
+    assert.equal(getPinterestApiBase(), "https://api-sandbox.pinterest.com/v5");
+    process.env.PINTEREST_API_ENV = "standard";
+    assert.equal(getPinterestApiBase(), "https://api.pinterest.com/v5");
+  } finally {
+    if (prior === undefined) delete process.env.PINTEREST_API_ENV;
+    else process.env.PINTEREST_API_ENV = prior;
+  }
+});
+
+test("13. Pinterest never builds a Pin for Base Set 2 Charizard 4/130", () => {
+  assert.throws(() => createPinterestImagePinPayload({
+    product: { title: "Base Set 2 Charizard 4/130", sku: "CARD-4-130" },
+    boardId: "123456789",
+    imageUrl: "https://images.example.test/card.jpg",
+    link: "https://shop.example.test/card",
+  }), /can't be listed or posted/);
 });

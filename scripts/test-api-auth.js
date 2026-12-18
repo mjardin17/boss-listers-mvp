@@ -24,6 +24,7 @@ const PUBLIC_ALLOWLIST = new Set([
   "channels/shopify/callback.js",
   "channels/amazon/callback.js",
   "channels/tiktok-shop/callback.js",
+  "channels/pinterest/callback.js", // OAuth callback (tenant-bound, one-time state)
   "oauth/[platform]/callback.js",
   "cron/stock-sync.js", // no customer session; constant-time STOCK_SYNC_CRON_SECRET check
   "cron/post-check.js", // no customer session; constant-time POST_CHECK_CRON_SECRET check; reads only

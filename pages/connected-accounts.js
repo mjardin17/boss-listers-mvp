@@ -117,7 +117,7 @@ function toPinterestRow(p) {
   return {
     label: "Pinterest",
     status: "needs_login",
-    detail: p.configured ? "App credentials are set up, but no account is connected yet." : "PINTEREST_CLIENT_ID / PINTEREST_CLIENT_SECRET are not set in the environment yet.",
+    detail: p.configured ? "App credentials are set up, but no account is connected yet." : "PINTEREST_APP_ID / PINTEREST_APP_SECRET are not set in the server environment yet.",
     canConnect: p.configured,
     canDisconnect: false,
   };
@@ -128,15 +128,16 @@ export default function ConnectedAccountsPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState({});
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const checkOne = useCallback(async (id) => {
     setBusy((prev) => ({ ...prev, [id]: "checking" }));
     try {
       if (id === "pinterest") {
-        const res = await authedFetch("/api/social/status?live=true");
+        const res = await authedFetch("/api/channels/pinterest/status");
         const data = await res.json();
         if (!data.ok) throw new Error(data.error);
-        setRows((prev) => ({ ...prev, pinterest: toPinterestRow(data.platforms.find((p) => p.id === "pinterest")) }));
+        setRows((prev) => ({ ...prev, pinterest: toPinterestRow(data) }));
       } else if (id === "facebook") {
         const res = await authedFetch("/api/channels/facebook/status?live=true");
         const data = await res.json();
@@ -164,6 +165,9 @@ export default function ConnectedAccountsPage() {
 
   useEffect(() => {
     if (!requireSession()) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pinterest") === "connected") setNotice("Pinterest connected successfully. Pins will use the selected Trial or Standard API environment.");
+    if (params.get("pinterest_error")) setError("Pinterest connection was not completed. Check the app scopes and redirect URI, then try Connect again.");
     checkAll();
   }, [checkAll]);
 
@@ -171,7 +175,7 @@ export default function ConnectedAccountsPage() {
     if (id === "pinterest") {
       setBusy((prev) => ({ ...prev, pinterest: "connecting" }));
       try {
-        const res = await authedFetch(`/api/oauth/authorize?platform=pinterest`);
+        const res = await authedFetch("/api/channels/pinterest/connect");
         const data = await res.json();
         if (!data.ok || !data.authUrl) throw new Error(data.error || "Could not start the connect flow");
         window.location.href = data.authUrl;
@@ -189,7 +193,7 @@ export default function ConnectedAccountsPage() {
     setBusy((prev) => ({ ...prev, [id]: "disconnecting" }));
     setError("");
     try {
-      const path = id === "pinterest" ? "/api/social/disconnect" : `/api/channels/${id}/disconnect`;
+      const path = id === "pinterest" ? "/api/channels/pinterest/disconnect" : `/api/channels/${id}/disconnect`;
       const res = await authedFetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -230,7 +234,8 @@ export default function ConnectedAccountsPage() {
         that platform, just now.
       </p>
 
-      {error && <p style={{ color: "#dc2626" }}>{error}</p>}
+      {error && <p role="alert" style={{ color: "#dc2626" }}>{error}</p>}
+      {notice && <p role="status" style={{ color: "#166534" }}>{notice}</p>}
 
       <button type="button" onClick={checkAll} disabled={loading} style={{ marginBottom: 16 }}>
         {loading ? "Checking all…" : "Refresh all"}

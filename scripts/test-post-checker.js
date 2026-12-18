@@ -1,4 +1,4 @@
-// Post checker: classifiers, per-store read checks, the seven-store report, the
+// Post checker: classifiers, per-store read checks, the eight-store report, the
 // one-tap retry rules, the scheduled check (never posts), and the migration and
 // route wiring. Runs on fakes only: no network, no database, no real store.
 const test = require("node:test");
@@ -143,6 +143,19 @@ test("Instagram check: a video post is landed and attached; a missing post is mi
   assert.equal(out2.state, STATES.MISSING);
 });
 
+test("Pinterest check reads the saved Pin by ID from the selected API environment", async () => {
+  const live = ctxWith([["api-sandbox.pinterest.com/v5/pins/pin-123", res(200, { id: "pin-123", board_id: "board-7", link: "https://shop.example/item", title: "Real product" })]]);
+  const out = await checks.checkRecord({ marketplace: "pinterest", listing_id: "pin-123", video_url: null }, { ...live.ctx, env: { ...ENV, PINTEREST_API_ENV: "trial" } });
+  assert.equal(out.state, STATES.LANDED);
+  assert.equal(out.url, "https://www.pinterest.com/pin/pin-123/");
+  assert.equal(out.boardId, "board-7");
+  assert.equal(out.storeLink, "https://shop.example/item");
+  assert.equal(live.calls[0].headers.Authorization, "Bearer pinterest-token-fake");
+
+  const missing = ctxWith([["api-sandbox.pinterest.com/v5/pins/gone", res(404, {})]]);
+  assert.equal((await checks.checkRecord({ marketplace: "pinterest", listing_id: "gone" }, { ...missing.ctx, env: { ...ENV, PINTEREST_API_ENV: "trial" } })).state, STATES.MISSING);
+});
+
 test("Facebook check: a rejected item is failed; a missing item is missing", async () => {
   const rejected = ctxWith([["graph.facebook.com", res(200, { id: "3", visibility: "published", review_status: "rejected" })]]);
   assert.equal((await checks.checkRecord({ marketplace: "facebook", listing_id: "3" }, rejected.ctx)).state, STATES.FAILED);
@@ -170,7 +183,7 @@ test("missing keys make the check unverified, not a crash", async () => {
 });
 
 test("Amazon, TikTok Shop and Bonanza are checkable: with nothing saved they say so and make no network call", async () => {
-  assert.equal(checks.STORES.filter((s) => s.checkable).length, 7);
+  assert.equal(checks.STORES.filter((s) => s.checkable).length, 8);
   // Amazon: no seller ID on the connection
   {
     const { ctx, calls } = ctxWith([]);
@@ -200,13 +213,13 @@ test("Amazon, TikTok Shop and Bonanza are checkable: with nothing saved they say
 });
 
 // ---------------------------------------------------------------------------
-// Seven-store report
+// Eight-store report
 // ---------------------------------------------------------------------------
 
-test("report always has seven store rows and the Facebook Marketplace note", () => {
-  assert.equal(checks.STORES.length, 7);
+test("report always has eight store rows and the Facebook Marketplace note", () => {
+  assert.equal(checks.STORES.length, 8);
   const report = service.buildSkuReport("SKU-9", "Test item", [], new Map());
-  assert.equal(report.stores.length, 7);
+  assert.equal(report.stores.length, 8);
   assert.ok(report.stores.every((r) => r.state === STATES.NOT_SENT));
   assert.equal(report.facebookMarketplace.state, STATES.NOT_CHECKABLE);
   assert.match(report.facebookMarketplace.detail, /no API/);

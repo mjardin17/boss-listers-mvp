@@ -297,7 +297,7 @@ test("every store is checkable now and carries no 'reason' for a missing read pa
     assert.equal(store.checkable, true, store.id);
     assert.equal(store.reason, undefined, store.id);
   }
-  assert.equal(checks.STORES.length, 7);
+  assert.equal(checks.STORES.length, 8);
   assert.equal(VIDEO_STATES.NOT_VERIFIABLE, "not_verifiable");
 });
 
