@@ -9,16 +9,16 @@ Set these **server-side only** in the Vercel project (and in the local server en
 - `PINTEREST_APP_ID`
 - `PINTEREST_APP_SECRET`
 - `SECRET_KEY` (used to encrypt tenant credentials)
-- `APP_URL` or `NEXT_PUBLIC_BASE_URL` to the canonical HTTPS production origin, for example `https://app.example.com` (origin only; no path or trailing route)
+- `APP_URL` (recommended) or `NEXT_PUBLIC_BASE_URL` set to `https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app` (origin only; no path or trailing route)
 - `PINTEREST_API_ENV=trial` while using Pinterest Trial/Sandbox; change it to `standard` after Standard access is granted.
 
 The redirect URI configured in Pinterest must match the value sent in OAuth exactly. Add these redirect URIs to the app:
 
 1. Local development: `http://localhost:3001/api/channels/pinterest/callback`
 2. Local development alternate host (only if used): `http://127.0.0.1:3001/api/channels/pinterest/callback`
-3. Production: `https://YOUR_CANONICAL_VERCEL_HOST/api/channels/pinterest/callback`
+3. Production: `https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app/api/channels/pinterest/callback`
 
-For item 3, replace `YOUR_CANONICAL_VERCEL_HOST` with the exact hostname configured as `APP_URL` (or `NEXT_PUBLIC_BASE_URL`) in Vercel; do not enter the placeholder literally. For example, if the configured origin is `https://boss-listers.example.com`, the exact URI is `https://boss-listers.example.com/api/channels/pinterest/callback`. Preview deployments are not accepted as the production URI. The code uses `/api/channels/pinterest/callback` on both production and localhost:3001.
+Set Vercel `APP_URL` to `https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app` so OAuth's `redirect_uri` matches this exact Pinterest app URI. Preview deployments are not accepted as the production URI. The code uses `/api/channels/pinterest/callback` on both production and localhost:3001.
 
 Never expose the app secret in browser code, a video, screenshots, source control, or an upgrade-form response. Tenant access and refresh tokens are encrypted at rest and scoped to the workspace. OAuth `state` is tenant/user-bound, expires after ten minutes, and is consumed once. The requested scopes are exactly `boards:read`, `boards:write`, `pins:read`, `pins:write`, and `user_accounts:read`. A callback lacking any requested scope is rejected.
 

@@ -155,8 +155,8 @@ Production `.env` should include:
 ```env
 # Core
 NODE_ENV=production
-NEXT_PUBLIC_BASE_URL=https://yourdomain.com
-APP_URL=https://yourdomain.com
+NEXT_PUBLIC_BASE_URL=https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app
+APP_URL=https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app
 
 # Supabase
 SUPABASE_URL=https://your-project.supabase.co
@@ -315,7 +315,7 @@ If issues occur:
 
 Document final production URLs for reference:
 
-- **App URL:** https://yourdomain.com
+- **App URL:** https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app
 - **Authorize:** https://yourdomain.com/api/oauth/authorize
 - **Instagram Callback:** https://yourdomain.com/api/oauth/instagram/callback
 - **TikTok Callback:** https://yourdomain.com/api/oauth/tiktok/callback
@@ -324,4 +324,4 @@ Document final production URLs for reference:
 - **Twitter Callback:** https://yourdomain.com/api/oauth/twitter/callback
 - **LinkedIn Callback:** https://yourdomain.com/api/oauth/linkedin/callback
 - **Snapchat Callback:** https://yourdomain.com/api/oauth/snapchat/callback
-- **Pinterest Callback:** https://yourdomain.com/api/oauth/pinterest/callback
+- **Pinterest Callback:** https://nextjs-boilerplate-massgains1731-3174s-projects.vercel.app/api/channels/pinterest/callback
