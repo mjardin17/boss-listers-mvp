@@ -169,13 +169,33 @@ test("missing keys make the check unverified, not a crash", async () => {
   assert.match(out.detail, /not configured/);
 });
 
-test("Amazon, TikTok Shop and Bonanza are not checkable and make no network call", async () => {
-  for (const marketplace of ["amazon", "tiktok", "bonanza"]) {
+test("Amazon, TikTok Shop and Bonanza are checkable: with nothing saved they say so and make no network call", async () => {
+  assert.equal(checks.STORES.filter((s) => s.checkable).length, 7);
+  // Amazon: no seller ID on the connection
+  {
     const { ctx, calls } = ctxWith([]);
-    const out = await checks.checkRecord({ marketplace, listing_id: "x" }, ctx);
-    assert.equal(out.state, STATES.NOT_CHECKABLE, marketplace);
-    assert.ok(out.detail.length > 10);
-    assert.equal(calls.length, 0, `${marketplace} must not call out`);
+    ctx.connection = async () => null;
+    const out = await checks.checkRecord({ marketplace: "amazon", sku: "S1", listing_id: "x" }, ctx);
+    assert.equal(out.state, STATES.UNVERIFIED);
+    assert.match(out.detail, /seller ID/);
+    assert.equal(calls.length, 0);
+  }
+  // TikTok Shop: no shop cipher on the connection
+  {
+    const { ctx, calls } = ctxWith([]);
+    ctx.connection = async () => ({});
+    const out = await checks.checkRecord({ marketplace: "tiktok", listing_id: "x" }, ctx);
+    assert.equal(out.state, STATES.UNVERIFIED);
+    assert.match(out.detail, /shop details/);
+    assert.equal(calls.length, 0);
+  }
+  // Bonanza: no dev ID on this server
+  {
+    const { ctx, calls } = ctxWith([], {});
+    const out = await checks.checkRecord({ marketplace: "bonanza", listing_id: "x" }, ctx);
+    assert.equal(out.state, STATES.UNVERIFIED);
+    assert.match(out.detail, /not configured/);
+    assert.equal(calls.length, 0);
   }
 });
 
@@ -223,6 +243,7 @@ function retryDeps({ records, fetchRoutes, product = GOOD_PRODUCT, postResult, e
   const deps = {
     listRecords: async () => records,
     saveCheck: async (a) => calls.saves.push(a),
+    connection: async () => null,
     getProduct: async () => product,
     recordOutcome: async (a) => {
       calls.outcome.push(a);
@@ -356,9 +377,12 @@ test("an exhausted metered trial stops a retry before the post", async () => {
   assert.equal(calls.post.length, 0);
 });
 
-test("a not-checkable store can be retried only after a recorded failed post", async () => {
+test("a store retry (Amazon) needs a recorded failed post first, and a live post is refused", async () => {
   const amazonFailed = { id: "rec-am", sku: "SKU-1", marketplace: "amazon", listing_id: null, status: "error", video_url: null };
   const ok = retryDeps({ records: [amazonFailed], postResult: { success: true, listingId: "AM-1" } });
+  // A repost needs Amazon to confirm the listing is gone: the check reads it with the saved seller ID, and Amazon answers 404.
+  ok.deps.connection = async () => ({ sellerId: "A1SELLERTEST" });
+  ok.deps.token = token;
   ok.deps.poster.postToAllPlatforms = async (t, p, platforms) => ({ [platforms[0]]: { success: true, listingId: "AM-1" } });
   const row = await service.retryStore({ session: SESSION, sku: "SKU-1", storeId: "amazon", confirm: service.LIVE_CONFIRM }, ok.deps);
   assert.equal(ok.calls.trialRecord, 1);

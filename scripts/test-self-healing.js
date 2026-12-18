@@ -460,7 +460,7 @@ test("health route: GET only, never cached, 503 only when the data directory fai
 // Banner logic and the client-side contract
 // ---------------------------------------------------------------------------
 
-test("reconnectItems: only needs_reconnect stores show; eBay, Amazon and TikTok get one tap, the rest link", () => {
+test("reconnectItems: only needs_reconnect stores show; eBay, Etsy, Amazon and TikTok get one tap, the rest link", () => {
   const items = view.reconnectItems([
     { platform: "ebay", label: "eBay", status: "needs_reconnect" },
     { platform: "amazon", label: "Amazon", status: "needs_reconnect" },
@@ -470,9 +470,9 @@ test("reconnectItems: only needs_reconnect stores show; eBay, Amazon and TikTok 
     { platform: "instagram", label: "Instagram", status: "ok" },
   ]);
   assert.deepEqual(items.map((i) => i.platform), ["ebay", "amazon", "tiktok", "etsy"]);
-  assert.deepEqual(items.map((i) => i.oneTap), [true, true, true, false]);
+  assert.deepEqual(items.map((i) => i.oneTap), [true, true, true, true]);
   assert.equal(items[2].channelKey, "tiktok-shop");
-  assert.equal(items[3].href, "/connected-accounts");
+  assert.equal(items[3].channelKey, "etsy");
 });
 
 test("reconnectItems: bad input gives an empty list", () => {
@@ -486,12 +486,12 @@ test("bannerHeading: singular and plural", () => {
   assert.equal(view.bannerHeading([]), "");
 });
 
-test("banner's one-tap channels exist in lib/clientOAuthConnect.js, for eBay, Amazon and TikTok only", () => {
+test("banner's one-tap channels exist in lib/clientOAuthConnect.js, for eBay, Etsy, Amazon and TikTok only", () => {
   const src = read("lib/clientOAuthConnect.js");
   for (const key of Object.values(view.ONE_TAP_CHANNEL)) {
     assert.match(src, new RegExp(`"?${key}"?: \\{ connectFn`), key);
   }
-  assert.deepEqual(Object.keys(view.ONE_TAP_CHANNEL).sort(), ["amazon", "ebay", "tiktok"]);
+  assert.deepEqual(Object.keys(view.ONE_TAP_CHANNEL).sort(), ["amazon", "ebay", "etsy", "tiktok"]);
 });
 
 test("banner component: reads /api/health with the signed-in token, has no password field, no storage, no keys", () => {
@@ -525,10 +525,11 @@ test("connectors: eBay, Etsy, Amazon and TikTok token loads are guarded; Faceboo
 test("connectors: the shared-token gate runs only on a real post, never on a dry run", () => {
   const src = read("lib/channels/apiConnectors.js");
   const gates = src.match(/envGate\("\w+"\)/g) || [];
-  assert.equal(gates.length, 3);
+  // Each store gates twice on a real post: once before the look-up (createListing) and once in the create body.
+  assert.equal(gates.length, 6);
   for (const g of gates) {
     const i = src.indexOf(g);
-    assert.match(src.slice(i - 40, i), /if \(!dryRun\)/, g);
+    assert.match(src.slice(Math.max(0, i - 200), i), /if \(!dryRun\)|dryRun \?\? true\)/, g);
   }
 });
 

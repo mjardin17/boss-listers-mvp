@@ -14,6 +14,8 @@
 // "authorized_code" (TikTok's own non-standard spelling), not the usual
 // OAuth "authorization_code".
 
+import { TikTokShopConnector } from "../../../../lib/channels/apiConnectors";
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -62,6 +64,17 @@ export default async function handler(req, res) {
 
   const shopName = tokenBody.data.seller_name || tokenBody.data.shop_name || null;
 
+  // The shop cipher and shop ID are saved now so the post checker can read
+  // products later. If this lookup fails the connection still saves; the
+  // checker then reports "reconnect" instead of guessing.
+  let shopDetails = {};
+  try {
+    const shops = await TikTokShopConnector.listAuthorizedShops(tokenBody.data.access_token);
+    if (shops[0]) shopDetails = { shopCipher: shops[0].cipher, shopId: shops[0].id };
+  } catch {
+    shopDetails = {};
+  }
+
   // 2. Store it — the RPC resolves the tenant from userAccessToken's
   // auth.uid(), not from anything in this request body.
   try {
@@ -77,7 +90,7 @@ export default async function handler(req, res) {
         p_environment: "production",
         p_refresh_token: tokenBody.data.refresh_token,
         p_account_identifier: shopName,
-        p_metadata: {},
+        p_metadata: shopDetails,
       }),
     });
     if (!rpcRes.ok) {
@@ -88,5 +101,5 @@ export default async function handler(req, res) {
     return res.status(502).json({ ok: false, error: `Failed to save connection: ${err.message}` });
   }
 
-  return res.status(200).json({ ok: true, accountIdentifier: shopName });
+  return res.status(200).json({ ok: true, accountIdentifier: shopName, shopDetailsSaved: Boolean(shopDetails.shopCipher) });
 }

@@ -6,7 +6,7 @@
  * Authentication: Requires authenticated Boss Listers user
  */
 
-const { InventorySyncService } = require("../../../lib/inventorySyncService");
+const { InventorySyncService, describeSyncRun } = require("../../../lib/inventorySyncService");
 const { resolveSession } = require("../../../lib/supabaseAuth");
 const { getTrialStatus } = require("../../../lib/trial/trialGate");
 const { getScheduleStatus, describeSchedule } = require("../../../lib/stockSyncScheduler");
@@ -72,6 +72,7 @@ export default async function handler(req, res) {
     }
 
     // Calculate minutes since last sync
+    const lastRun = describeSyncRun(lastSync);
     const minutesSinceLastSync = lastSync
       ? Math.floor((Date.now() - new Date(lastSync.started_at).getTime()) / 60000)
       : null;
@@ -98,6 +99,9 @@ export default async function handler(req, res) {
             // real arrays. Only parse if it actually came back as a string.
             errors: typeof lastSync.errors === "string" ? JSON.parse(lastSync.errors) : (lastSync.errors || []),
             conflicts: typeof lastSync.conflicts === "string" ? JSON.parse(lastSync.conflicts) : (lastSync.conflicts || []),
+            // Retry attempt (1 = first try) and the first error text of this run. Added keys.
+            attempt: lastRun.attempt,
+            lastError: lastRun.lastError,
             minutesSinceSync: minutesSinceLastSync,
           }
         : null,
@@ -110,6 +114,8 @@ export default async function handler(req, res) {
         itemsUpserted: log.items_upserted,
         itemsCreated: log.items_created,
         itemsUpdated: log.items_updated,
+        attempt: describeSyncRun(log).attempt,
+        lastError: describeSyncRun(log).lastError,
       })),
     });
   } catch (err) {
