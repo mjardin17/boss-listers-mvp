@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import inventory from "../../lib/supabaseInventory";
+const { isListable } = require("../../lib/listingGuards");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export async function GET() {
     const products = await inventory.listShoppingFeedProducts(tenantId);
     const rows = [["id", "title", "description", "link", "image_link", "availability", "price", "condition"]];
     for (const product of products) {
+      if (!isListable({ sku: product.sku, title: product.title, description: product.description })) continue; // Keep blocked inventory out of the public feed.
       if (!product.image_url || !/^https:\/\//i.test(product.image_url) || !product.link || !/^https:\/\//i.test(product.link)) continue;
       const price = Number(product.price);
       const quantity = Number(product.quantity);

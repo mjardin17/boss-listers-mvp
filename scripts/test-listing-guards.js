@@ -1,7 +1,7 @@
 // Hard block: the Base Set 2 Charizard 4/130 must never be listed or posted.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { findBlockedListing, assertListable } = require("../lib/listingGuards");
+const { findBlockedListing, isListable, assertListable } = require("../lib/listingGuards");
 
 test("blocks Base Set 2 Charizard 4/130 in common spellings", () => {
   const titles = [
@@ -39,6 +39,11 @@ test("ignores image URLs and photo data, so a picture can't trigger the rule", (
   };
   assert.equal(findBlockedListing(item), null);
   assert.doesNotThrow(() => assertListable(item));
+});
+
+test("public feed eligibility applies the same hard block as listing and posting", () => {
+  assert.equal(isListable({ sku: "CARD-1", title: "Charizard Base Set 2 4/130" }), false);
+  assert.equal(isListable({ sku: "LAMP-1", title: "Vintage lamp" }), true);
 });
 
 test("assertListable throws a 403 that does not name the blocked item", () => {
