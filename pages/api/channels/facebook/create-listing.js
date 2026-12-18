@@ -26,6 +26,9 @@ export default async function handler(req, res) {
   if (!session) return;
 
   const { product, dryRun = true, confirm, listingServiceToken } = req.body || {};
+  if (dryRun === false && confirm === "PUBLISH_LIVE" && session.role !== "owner") {
+    return res.status(403).json({ ok: false, error: "Only the workspace owner can approve a live Facebook listing." });
+  }
   try {
     assertListable(product);
   } catch (err) {

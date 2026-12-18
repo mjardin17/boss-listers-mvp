@@ -37,6 +37,9 @@ export default async function handler(req, res) {
   if (dryRun !== true) {
     session = await requireSession(req, res);
     if (!session) return;
+    if (confirm === "PUBLISH_LIVE" && session.role !== "owner") {
+      return res.status(403).json({ ok: false, error: "Only the workspace owner can approve a live eBay listing." });
+    }
   }
 
   if (!product || !policies) {

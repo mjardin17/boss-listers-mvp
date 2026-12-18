@@ -15,6 +15,7 @@ export default async function handler(req, res) {
   }
   const session = await requireSession(req, res);
   if (!session) return;
+  if (session.role !== "owner") return res.status(403).json({ ok: false, error: "Only the workspace owner can approve a live repost." });
   if (!enforceTenantRateLimit(session, res, "post-check-retry", { max: 10 })) return;
 
   const body = req.body || {};

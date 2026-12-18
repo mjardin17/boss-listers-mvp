@@ -21,6 +21,9 @@ export default async function handler(req, res) {
   if (!session) return;
 
   const { product, listing, dryRun = true, confirm } = req.body || {};
+  if (dryRun === false && confirm === "PUBLISH_LIVE" && session.role !== "owner") {
+    return res.status(403).json({ ok: false, error: "Only the workspace owner can approve a live Bonanza listing." });
+  }
   try {
     assertListable(product || listing);
   } catch (err) {

@@ -50,6 +50,9 @@ export default async function handler(req, res) {
   // Previews are free. A real call is a job: "active" is a live listing, a
   // draft target is a draft. Check the trial before the call.
   const isRealCall = dryRun === false;
+  if (isRealCall && targetState === "active" && session.role !== "owner") {
+    return res.status(403).json({ ok: false, error: "Only the workspace owner can approve a live Etsy listing." });
+  }
   const kind = targetState === "active" ? "publish" : "draft";
   if (isRealCall) {
     const gate = await gateTrialAction(session, res, kind);
