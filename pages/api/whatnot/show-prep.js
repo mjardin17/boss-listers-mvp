@@ -8,18 +8,24 @@ const { prepareShowItems, normalizeShowDate } = require("../../../lib/whatnotSho
 function enc(value) { return encodeURIComponent(String(value)); }
 async function getCandidates(tenantId, env = process.env) {
   const filters = enc(tenantId);
-  const [products, orders, orderItems, followers, whatnotLinks] = await Promise.all([
+  const [products, orders, orderItems, followers, listingRows] = await Promise.all([
     rest(env, "GET", `/products?select=id,sku,title,quantity,price,created_at,image_url,description,condition,ebay_listing_id,shopify_variant_id&tenant_id=eq.${filters}&quantity=gt.0&order=created_at.asc&limit=5000`),
     rest(env, "GET", `/orders?select=id,order_status,created_at&tenant_id=eq.${filters}&order=created_at.desc&limit=1000`),
     rest(env, "GET", `/order_items?select=order_id,sku,unit_price,quantity,created_at&tenant_id=eq.${filters}&order=created_at.desc&limit=5000`),
     rest(env, "GET", `/item_followers?select=sku,state&tenant_id=eq.${filters}&state=eq.active&limit=5000`),
-    rest(env, "GET", `/whatnot_product_links?select=sku&tenant_id=eq.${filters}&limit=5000`),
+    rest(env, "GET", `/marketplace_listings?select=created_at,marketplace,products!inner(sku)&tenant_id=eq.${filters}&status=in.(active,posted)&limit=5000`),
   ]);
-  const listedSkus = new Set((whatnotLinks || []).map((link) => String(link.sku)));
-  const candidates = (products || []).map((product) => ({
-    ...product,
-    listed: Boolean(product.ebay_listing_id || product.shopify_variant_id || listedSkus.has(String(product.sku))),
-  }));
+  const listedAtBySku = new Map();
+  for (const row of listingRows || []) {
+    const sku = String(row.products?.sku || "");
+    if (!sku || !row.created_at) continue;
+    const current = listedAtBySku.get(sku);
+    if (!current || Date.parse(row.created_at) < Date.parse(current)) listedAtBySku.set(sku, row.created_at);
+  }
+  const candidates = (products || []).map((product) => {
+    const listedAt = listedAtBySku.get(String(product.sku)) || (product.ebay_listing_id || product.shopify_variant_id ? product.created_at : null);
+    return { ...product, listed: Boolean(listedAt), listed_at: listedAt };
+  });
   return prepareShowItems({ products: candidates, orders: orders || [], orderItems: orderItems || [], followers: followers || [] });
 }
 

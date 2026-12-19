@@ -202,6 +202,7 @@ test("Show Prep and draft routes preserve draft-only policy, owner auth, and buy
   assert.match(ui, /no product was put into a Whatnot show/);
   assert.match(ui, /suggestedStartingBid/);
   assert.match(api, /new WhatnotConnector\(\)\.listShows/);
+  assert.match(api, /marketplace_listings\?select=created_at,marketplace,products!inner\(sku\)/);
   assert.doesNotMatch(api, /buyer_email|buyer_name|destination_address/);
   assert.match(api, /state: "prepared"/);
   assert.match(createRoute, /requireSession/);
