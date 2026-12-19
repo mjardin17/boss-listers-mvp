@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { checkEmpireKey, checkEmpireEditKey, checkBuddyKey, EMPIRE_KEY_OFF_ERROR, containsSensitiveText } = require("../lib/empireContract");
-const { getSales, getIssues, listBuilders, createBuilder, decide, getCardBrain } = require("../lib/empireRoutes");
+const { getSales, getIssues, listBuilders, createBuilder, decide, handleDecisionRequest, handleUndoRequest, getCardBrain } = require("../lib/empireRoutes");
 
 const ENV = { SUPABASE_URL: "https://db.test", SUPABASE_SERVICE_ROLE_KEY: "service-secret", EMPIRE_TENANT_ID: "tenant-test", EMPIRE_SHARED_KEY: "shared-secret", EMPIRE_EDIT_KEY: "edit-secret", EMPIRE_BOSSLISTERS_BUDDY_KEY: "buddy-secret" };
 const buyerName = "Marina Buyername";

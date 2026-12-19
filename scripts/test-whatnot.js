@@ -57,6 +57,7 @@ test("launch monitor probes the tenant Whatnot token and records its connection 
       ? [{ tenant_id: "tenant-1", marketplace: "whatnot" }]
       : [],
     saveHealth: async (row) => saved.push(row),
+    saveMonitorRun: async () => {},
     whatnot: { async testTenantConnection(tenantId) { assert.equal(tenantId, "tenant-1"); return { status: "connected", detail: "connected" }; } },
     now: Date.parse("2026-12-18T00:00:00Z"),
   });

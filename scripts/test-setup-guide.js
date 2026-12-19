@@ -22,13 +22,19 @@ const allDone = facts({
   autoSync: { enabled: true, lastSuccessfulSyncAt: "2026-12-16T10:00:00.000Z" },
   listings: { hasManualProduct: true, hasLivePublish: true },
   orders: { hasOrders: true },
+  setupChecks: {
+    whatnot: { status: "connected" },
+    pinterest: { status: "connected" },
+    empire: { keys: { shared: true, edit: true, buddy: true }, migration202612180001: { known: true, applied: true }, empireRoutesMigration: { known: true, applied: true } },
+    connectionMonitor: { scheduleConfigured: true, configured: true, migration: { known: true, applied: true }, recent: true, status: "ok", healthy: true, lastCheckedAt: "2026-12-17T11:00:00.000Z", checked: 2, warnings: 0 },
+  },
 });
 
 // ---------- steps definition ----------
 
-test("the guide has six steps in the agreed order", () => {
-  assert.deepEqual(STEP_IDS, ["account", "connect_sites", "auto_sync", "first_listing", "approve_listing", "see_sales"]);
-  assert.deepEqual(SETUP_STEPS.map((s) => s.order), [1, 2, 3, 4, 5, 6]);
+test("the guide includes the original six steps and the four real integration checks", () => {
+  assert.deepEqual(STEP_IDS, ["account", "connect_sites", "auto_sync", "first_listing", "approve_listing", "see_sales", "whatnot_setup", "pinterest_setup", "empire_routes", "connection_monitor"]);
+  assert.deepEqual(SETUP_STEPS.map((s) => s.order), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });
 
 test("every step points at an in-app page and says where to tap", () => {
@@ -134,7 +140,7 @@ test("evaluateSteps: nothing is done on empty facts, and the first step is curre
 
 test("evaluateSteps: a fully set-up customer has every step done and no current step", () => {
   const evaluated = checks.evaluateSteps(allDone);
-  assert.equal(evaluated.completed, 6);
+  assert.equal(evaluated.completed, 10);
   assert.equal(evaluated.currentStepId, null);
   assert.ok(evaluated.steps.every((s) => s.status === "done"));
 });
@@ -181,7 +187,7 @@ test("reconcileProgress never writes a step that is not done, and keeps the firs
   const previous = { account: { firstDoneAt: "2026-01-01T00:00:00.000Z" } };
   const changes = checks.reconcileProgress(previous, done, "2026-12-17T10:00:00.000Z");
   assert.ok(!changes.some((c) => c.stepId === "account"), "an earlier first-done date is kept");
-  assert.equal(changes.length, 5);
+  assert.equal(changes.length, 9);
 });
 
 test("reconcileProgress does not turn a step done when its check now fails", () => {
@@ -444,7 +450,7 @@ test("service.getGuideState: saves progress only for steps that passed, and repo
     probeSites: async () => [ebayConnected],
     now: () => "2026-12-17T12:00:00.000Z",
   });
-  assert.equal(state.steps.length, 6);
+  assert.equal(state.steps.length, 10);
   assert.equal(state.steps[0].done, true);
   assert.equal(state.steps[1].done, true);
   assert.equal(state.steps[2].done, false);
@@ -599,4 +605,51 @@ test("service.runFirstSync: an exhausted trial stops the sync before it starts",
   );
   assert.equal(ran, false);
   assert.equal(trialStore.rows.length, 10);
+});
+
+// ---------- Empire OS, partner integrations and monitor checks ----------
+const { readEmpireSetupChecks } = require("../lib/setupGuide/empireChecks");
+
+test("Whatnot and Pinterest setup steps require real connected checks", () => {
+  assert.equal(checks.checkWhatnotSetup(facts({ setupChecks: { whatnot: { status: "not_connected" } } })).done, false);
+  assert.equal(checks.checkWhatnotSetup(facts({ setupChecks: { whatnot: { status: "connected" } } })).done, true);
+  assert.equal(checks.checkPinterestSetup(facts({ setupChecks: { pinterest: { status: "error" } } })).done, false);
+  assert.equal(checks.checkPinterestSetup(facts({ setupChecks: { pinterest: { status: "connected" } } })).done, true);
+});
+
+test("Empire route setup reports key presence and migration state without exposing key values", async () => {
+  const secretEnv = { SUPABASE_URL: "https://db.test", SUPABASE_SERVICE_ROLE_KEY: "service-never-return", EMPIRE_SHARED_KEY: "shared-never-return", EMPIRE_EDIT_KEY: "edit-never-return", EMPIRE_BOSSLISTERS_BUDDY_KEY: "buddy-never-return" };
+  const restImpl = async (_env, method, route) => {
+    assert.equal(method, "GET");
+    if (route.includes("202612250001")) return [{ version: "202612250001" }];
+    if (route.includes("connection_monitor_runs") && route.includes("select=id")) return [{ id: "run-1" }];
+    if (route.includes("stock_sync_schedule")) return [{ id: true }];
+    if (route.includes("connection_monitor_runs")) return [{ status: "ok", checked: 3, warnings: 0, finished_at: "2026-12-18T11:30:00.000Z" }];
+    throw new Error("unknown query");
+  };
+  const setup = await readEmpireSetupChecks({ tenantId: "tenant-1" }, [{ id: "whatnot", status: "connected" }], {
+    env: secretEnv, restImpl, now: Date.parse("2026-12-18T12:00:00.000Z"), scheduleConfigured: true,
+    pinterestApi: {
+      getPinterestCredentials: async () => ({ token: "private" }),
+      refreshPinterestCredentialsIfNeeded: async () => ({ accessToken: "private" }),
+      pinterestEnvironment: () => ({ mode: "standard" }),
+      pinterestProfile: async () => ({ id: "profile-private" }),
+    },
+  });
+  assert.equal(setup.whatnot.status, "connected");
+  assert.equal(setup.pinterest.status, "connected");
+  assert.deepEqual(setup.empire.keys, { shared: true, edit: true, buddy: true });
+  assert.equal(setup.empire.migration202612180001.applied, true);
+  assert.equal(setup.empire.empireRoutesMigration.applied, true);
+  assert.equal(setup.connectionMonitor.healthy, true);
+  const serialized = JSON.stringify(setup);
+  for (const value of Object.values(secretEnv).filter((value) => value.includes("never-return"))) assert.equal(serialized.includes(value), false);
+  assert.equal(serialized.includes("profile-private"), false);
+});
+
+test("guide never marks Empire routes or the connection monitor done on unknown checks", () => {
+  const unknown = checks.evaluateSteps(facts({ signedIn: true, setupChecks: checks.emptyFacts().setupChecks }));
+  assert.equal(unknown.steps.find((step) => step.id === "empire_routes").done, false);
+  assert.equal(unknown.steps.find((step) => step.id === "connection_monitor").done, false);
+  assert.ok(unknown.steps.find((step) => step.id === "empire_routes").blockers.length >= 4);
 });

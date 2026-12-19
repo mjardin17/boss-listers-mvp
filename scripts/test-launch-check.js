@@ -52,6 +52,8 @@ test("scheduled trigger calls only the fixed monitor URL and sends secret in an 
 
 test("scheduled connection monitor detects broken/expiring accounts without returning tenant IDs or credentials", async () => {
   const saved = [];
+  const monitorRuns = [];
+  const monitorNow = Date.parse("2026-12-18T12:00:00.000Z");
   const report = await runScheduledLaunchMonitor({
     env: { SUPABASE_URL: "https://db.example.test", SUPABASE_SERVICE_ROLE_KEY: "db-secret", SECRET_KEY: "crypto-secret", PINTEREST_API_ENV: "standard" },
     restImpl: async (_env, method, route) => {
@@ -64,6 +66,8 @@ test("scheduled connection monitor detects broken/expiring accounts without retu
       throw new Error("unexpected route");
     },
     saveHealth: async (record) => saved.push(record),
+    saveMonitorRun: async (record) => monitorRuns.push(record),
+
     ebay: { testTenantConnection: async () => ({ status: "configuration_required", detail: "refresh token expired; reconnect" }) },
     etsy: { testTenantConnection: async () => ({ status: "configuration_required", detail: "Etsy did not respond" }) },
     pinterestApi: {
@@ -71,7 +75,7 @@ test("scheduled connection monitor detects broken/expiring accounts without retu
       pinterestProfile: async () => { throw new Error("must not call profile while refresh token is expiring"); },
       pinterestEnvironment: () => ({ mode: "standard" }),
     },
-    now: Date.now(),
+    now: monitorNow,
   });
   assert.equal(report.ok, true);
   assert.equal(report.checked, 3);
@@ -81,6 +85,9 @@ test("scheduled connection monitor detects broken/expiring accounts without retu
     { platform: "pinterest", status: "needs_reconnect", count: 1 },
   ]);
   assert.equal(saved.some((item) => item.tenantId === "tenant-private"), true);
+  assert.equal(monitorRuns.length, 1);
+  assert.deepEqual(monitorRuns[0], { status: "ok", checked: 3, warnings: 3, finished_at: new Date(monitorNow).toISOString() });
+  assert.equal(JSON.stringify(monitorRuns).includes("tenant-private"), false);
   const safeReport = JSON.stringify(report);
   assert.equal(safeReport.includes("tenant-private"), false);
   assert.equal(safeReport.includes("db-secret"), false);
