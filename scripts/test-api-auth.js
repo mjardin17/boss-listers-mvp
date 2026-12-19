@@ -86,7 +86,7 @@ const APP_PUBLIC_ALLOWLIST = new Set([
   "store-return/stripe-webhook/route.js", // Stripe signature verification with OUTPOST_STRIPE_WEBHOOK_SECRET
 ]);
 
-const APP_AUTH_MARKERS = /withSession|withOwnerSession|resolveSession|getUserFromToken/;
+const APP_AUTH_MARKERS = /withSession|withOwnerSession|resolveSession|getUserFromToken|requireEmpireKey|requireBuddyKey/;
 
 function listAppRoutes(dir) {
   if (!fs.existsSync(dir)) return [];
