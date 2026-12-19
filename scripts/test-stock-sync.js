@@ -75,7 +75,7 @@ function fakeStore({ schedule = { enabled: true, intervalMinutes: 15 }, autoSync
 }
 
 function recordingRunners() {
-  const calls = { ebay: [], shopify: [] };
+  const calls = { ebay: [], shopify: [], whatnot: [] };
   return {
     calls,
     runners: {
@@ -86,6 +86,10 @@ function recordingRunners() {
       shopify: async (args) => {
         calls.shopify.push(args);
         return { itemsSeen: 1, created: 1, updated: 0, errors: 0 };
+      },
+      whatnot: async (args) => {
+        calls.whatnot.push(args);
+        return { itemsSeen: 1, ordersApplied: 1, errors: 0 };
       },
     },
   };
@@ -134,6 +138,24 @@ test("runDueStockSyncs: a tenant with automatic sync on and a due eBay connectio
   assert.deepEqual(calls.ebay[0], { tenantId: "t1", userId: null, trigger: "scheduled", attempt: 1 });
   assert.equal(calls.shopify.length, 0, "Shopify is not connected, so it does not run");
   assert.deepEqual({ synced: out.synced, failed: out.failed, notDue: out.notDue }, { synced: 1, failed: 0, notDue: 0 });
+});
+
+test("runDueStockSyncs: Whatnot runs after the other connected stock sources on the same schedule", async () => {
+  const calls = [];
+  const out = await sched.runDueStockSyncs({
+    env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [
+      { tenantId: "t1", marketplace: "whatnot" },
+      { tenantId: "t1", marketplace: "shopify" },
+      { tenantId: "t1", marketplace: "ebay" },
+    ] }),
+    runners: Object.fromEntries(["ebay", "shopify", "whatnot"].map((site) => [site, async () => { calls.push(site); return {}; }])),
+    trialStatusFor: freeTrial,
+    now: nowDate,
+  });
+  assert.deepEqual(calls, ["ebay", "shopify", "whatnot"]);
+  assert.equal(out.synced, 3);
+  assert.equal(out.checked, 3);
 });
 
 test("runDueStockSyncs: a site that ran recently is not run again; a tenant with automatic sync off is skipped", async () => {
@@ -512,6 +534,48 @@ test("runShopifyInventorySync: updates an existing SKU and creates a new one, bo
   assert.equal(restCalls.find((c) => c.method === "POST").p, "/products");
   assert.equal(writes[0].body.marketplace, "shopify");
   assert.equal(writes[0].body.trigger_source, "scheduled");
+});
+
+test("runWhatnotInventorySync: paid Whatnot orders apply once, advance watermark, and push exact stock to all linked sites", async () => {
+  const calls = [];
+  const orderCreatedAt = new Date(Date.now() - 60_000).toISOString();
+  const logged = [];
+  const result = await engine.runWhatnotInventorySync({
+    tenantId: "tenant-whatnot",
+    trigger: "scheduled",
+    deps: {
+      connector: {
+        async importOrders(args) { calls.push(["importOrders", args]); return [{ id: "order-1", status: "paid", total: 12, currency: "USD", createdAt: orderCreatedAt, items: [{ sku: "SKU-1", quantity: 1, unitPrice: 12 }] }]; },
+        async setInventory(items) { calls.push(["whatnot", items]); return { results: [{ status: "applied" }] }; },
+        async getShow() { throw new Error("no prepared shows expected"); },
+      },
+      ebay: { async updateInventoryQuantityForSku(...args) { calls.push(["ebay", args]); return { updated: true }; } },
+      shopify: { async updateVariantQuantity(...args) { calls.push(["shopify", args]); return { updated: true }; } },
+      restCall: async (path, options = {}) => {
+        calls.push([options.method || "GET", path, options.body ? JSON.parse(options.body) : null]);
+        if (path.startsWith("/whatnot_order_sync_state?")) return [{ baseline_at: new Date(Date.now() - 86400000).toISOString(), last_seen_at: new Date(Date.now() - 120000).toISOString() }];
+        if (path === "/rpc/apply_whatnot_order_inventory") return { applied: true, itemsRecorded: 1 };
+        if (path === "/products?") return [];
+        if (path.startsWith("/products?")) return [{ sku: "SKU-1", quantity: 2, updated_at: orderCreatedAt, shopify_variant_id: "variant-1" }];
+        if (path.startsWith("/whatnot_product_links?")) return [{ sku: "SKU-1", whatnot_product_id: "product-1", whatnot_variant_id: "variant-1" }];
+        if (path.startsWith("/tenant_marketplace_connections?")) return [{ marketplace: "ebay", environment: "production" }, { marketplace: "shopify", environment: "production" }];
+        if (path.startsWith("/whatnot_show_prep_runs?")) return [];
+        if (path === "/rpc/advance_whatnot_order_sync_state") return null;
+        return null;
+      },
+      syncService: { async recordSyncLog(...args) { logged.push(args); } },
+    },
+  });
+  assert.equal(result.ordersApplied, 1);
+  assert.equal(result.itemsSold, 1);
+  assert.equal(result.whatnotUpdated, 1);
+  assert.equal(result.otherSitesUpdated, 2);
+  assert.ok(calls.some(([site, args]) => site === "ebay" && args[2] === 2));
+  assert.ok(calls.some(([site, args]) => site === "shopify" && args[2] === 2));
+  assert.ok(calls.some(([site, items]) => site === "whatnot" && items[0].quantity === 2));
+  assert.ok(calls.some(([method, path]) => method === "POST" && path === "/rpc/apply_whatnot_order_inventory"));
+  assert.ok(calls.some(([method, path, body]) => method === "POST" && path === "/rpc/advance_whatnot_order_sync_state" && body.p_seen_at === orderCreatedAt));
+  assert.equal(logged.length, 1);
 });
 
 test("runShopifyInventorySync: an empty store writes nothing", async () => {

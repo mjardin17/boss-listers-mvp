@@ -31,7 +31,7 @@ import ReconnectBanner from "../components/ReconnectBanner";
 // claim. Bonanza's API has no OAuth at all either, only static developer
 // keys pasted into .env.local.
 
-const MARKETPLACE_IDS = ["ebay", "etsy", "amazon", "tiktok-shop", "shopify"];
+const MARKETPLACE_IDS = ["ebay", "etsy", "amazon", "tiktok-shop", "shopify", "whatnot"];
 
 const LABELS = {
   ebay: "eBay",
@@ -39,6 +39,7 @@ const LABELS = {
   amazon: "Amazon Seller Central",
   "tiktok-shop": "TikTok Shop",
   shopify: "Shopify",
+  whatnot: "Whatnot",
   facebook: "Facebook Marketplace",
   bonanza: "Bonanza",
   pinterest: "Pinterest",
@@ -129,11 +130,31 @@ export default function ConnectedAccountsPage() {
   const [busy, setBusy] = useState({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [whatnotToken, setWhatnotToken] = useState("");
+  const [whatnotCategoryId, setWhatnotCategoryId] = useState("");
+  const [whatnotDimensionProfileId, setWhatnotDimensionProfileId] = useState("");
+  const [whatnotProfiles, setWhatnotProfiles] = useState([]);
+  const [whatnotDraftSku, setWhatnotDraftSku] = useState("");
 
   const checkOne = useCallback(async (id) => {
     setBusy((prev) => ({ ...prev, [id]: "checking" }));
     try {
-      if (id === "pinterest") {
+      if (id === "whatnot") {
+        const res = await authedFetch("/api/channels/whatnot/status?live=true");
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+        const live = data.live?.status === "connected";
+        setRows((prev) => ({ ...prev, whatnot: { label: LABELS.whatnot, status: live ? "connected" : data.connected ? "error" : "needs_login", detail: data.live?.detail || (data.connected ? "Saved token needs attention." : "No Whatnot personal access token is connected."), canConnect: true, canDisconnect: Boolean(data.connected) } }));
+        if (data.settings) {
+          setWhatnotCategoryId(data.settings.categoryId || "");
+          setWhatnotDimensionProfileId(data.settings.dimensionProfileId || "");
+        }
+        if (data.connected) {
+          const profileResponse = await authedFetch("/api/channels/whatnot/shipping-profiles");
+          const profileData = await profileResponse.json();
+          if (profileData.ok) setWhatnotProfiles(profileData.profiles || []);
+        }
+      } else if (id === "pinterest") {
         const res = await authedFetch("/api/channels/pinterest/status");
         const data = await res.json();
         if (!data.ok) throw new Error(data.error);
@@ -172,6 +193,30 @@ export default function ConnectedAccountsPage() {
   }, [checkAll]);
 
   async function handleConnect(id) {
+    if (id === "whatnot") {
+      if (!whatnotToken) { setError("Paste the Whatnot personal access token first."); return; }
+      setBusy((prev) => ({ ...prev, whatnot: "connecting" }));
+      setError("");
+      const token = whatnotToken;
+      try {
+        const response = await authedFetch("/api/channels/whatnot/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ personalAccessToken: token, categoryId: whatnotCategoryId, dimensionProfileId: whatnotDimensionProfileId }),
+        });
+        const data = await response.json();
+        setWhatnotToken("");
+        if (!data.ok) throw new Error(data.error || "Could not connect Whatnot.");
+        setNotice(`Whatnot connected${data.accountIdentifier ? ` as ${data.accountIdentifier}` : ""}. The personal access token is stored encrypted and is not shown again.`);
+        await checkOne("whatnot");
+      } catch (err) {
+        setWhatnotToken("");
+        setError(err.message || "Could not connect Whatnot.");
+      } finally {
+        setBusy((prev) => ({ ...prev, whatnot: null }));
+      }
+      return;
+    }
     if (id === "pinterest") {
       setBusy((prev) => ({ ...prev, pinterest: "connecting" }));
       try {
@@ -186,6 +231,48 @@ export default function ConnectedAccountsPage() {
       return;
     }
     TENANT_OAUTH_CHANNELS[id]?.connectFn();
+  }
+
+  async function handleSaveWhatnotSettings() {
+    setBusy((prev) => ({ ...prev, whatnot: "saving" }));
+    setError("");
+    try {
+      const response = await authedFetch("/api/channels/whatnot/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryId: whatnotCategoryId, dimensionProfileId: whatnotDimensionProfileId }),
+      });
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.error || "Could not save Whatnot settings.");
+      setNotice("Whatnot draft defaults saved.");
+    } catch (err) {
+      setError(err.message || "Could not save Whatnot settings.");
+    } finally {
+      setBusy((prev) => ({ ...prev, whatnot: null }));
+    }
+  }
+
+  async function handleCreateWhatnotDraft() {
+    const sku = whatnotDraftSku.trim();
+    if (!sku) { setError("Enter the inventory SKU to create a Whatnot draft."); return; }
+    if (!confirm(`Create a Whatnot product draft for SKU ${sku}? It will not be published or added to a show.`)) return;
+    setBusy((prev) => ({ ...prev, whatnot: "creatingDraft" }));
+    setError(""); setNotice("");
+    try {
+      const response = await authedFetch("/api/channels/whatnot/create-listing", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sku, confirm: "CREATE_WHATNOT_DRAFT" }),
+      });
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.error || "Could not create the Whatnot draft.");
+      setNotice(data.reused
+        ? `A matching Whatnot product already exists for ${sku}. No remote fields were changed; review its status in Whatnot.`
+        : `Whatnot draft created for ${sku}. It was not published or added to a show.`);
+    } catch (err) {
+      setError(err.message || "Could not create the Whatnot draft.");
+    } finally {
+      setBusy((prev) => ({ ...prev, whatnot: null }));
+    }
   }
 
   async function handleDisconnect(id) {
@@ -252,13 +339,59 @@ export default function ConnectedAccountsPage() {
                 <StatusPill status={row.status} />
               </div>
               <p style={{ fontSize: 13, color: "#4b5563", minHeight: 40 }}>{row.detail}</p>
+              {id === "whatnot" && (
+                <div style={{ display: "grid", gap: 8, margin: "8px 0 12px" }}>
+                  <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                    Whatnot personal access token
+                    <input type="password" autoComplete="new-password" value={whatnotToken} onChange={(event) => setWhatnotToken(event.target.value)} placeholder="Paste token, never shown again" style={{ padding: 8 }} />
+                  </label>
+                  <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                    Default Whatnot category ID
+                    <input type="text" inputMode="numeric" value={whatnotCategoryId} onChange={(event) => setWhatnotCategoryId(event.target.value)} placeholder="Category ID from Whatnot" style={{ padding: 8 }} />
+                  </label>
+                  <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                    Default shipping profile
+                    {whatnotProfiles.length ? (
+                      <select value={whatnotDimensionProfileId} onChange={(event) => setWhatnotDimensionProfileId(event.target.value)} style={{ padding: 8 }}>
+                        <option value="">Choose a Whatnot shipping profile</option>
+                        {whatnotProfiles.filter((profile) => profile.active).map((profile) => <option key={profile.id} value={profile.id}>{profile.name} ({profile.id})</option>)}
+                      </select>
+                    ) : (
+                      <input type="text" inputMode="numeric" value={whatnotDimensionProfileId} onChange={(event) => setWhatnotDimensionProfileId(event.target.value)} placeholder="Shipping profile ID" style={{ padding: 8 }} />
+                    )}
+                  </label>
+                  <small style={{ color: "#4b5563" }}>The token is sent only to the server for verification and encrypted storage. The personal access token should include the Seller API permissions you use (read:orders, read:inventory, write:inventory, and read:shows for Show Prep). Whatnot listings remain drafts and are never added to a show automatically.</small>
+                  {row.status === "connected" && (
+                    <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "end", marginTop: 4 }}>
+                      <label style={{ display: "grid", gap: 4, fontSize: 12 }}>Inventory SKU to draft
+                        <input type="text" value={whatnotDraftSku} onChange={(event) => setWhatnotDraftSku(event.target.value)} placeholder="Enter an existing Boss Listers SKU" style={{ padding: 8 }} />
+                      </label>
+                      <button type="button" disabled={isBusy || !whatnotDraftSku.trim()} onClick={handleCreateWhatnotDraft}>
+                        {busy.whatnot === "creatingDraft" ? "Creating draft…" : "Create Whatnot draft"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {row.canConnect && (
+                {row.canConnect && id !== "whatnot" && (
                   <button type="button" disabled={isBusy} onClick={() => handleConnect(id)}>
                     {busy[id] === "connecting"
                       ? "Connecting…"
                       : row.status === "connected" ? "Reconnect" : "Connect"}
                   </button>
+                )}
+                {id === "whatnot" && (
+                  <>
+                    <button type="button" disabled={isBusy || !whatnotToken} onClick={() => handleConnect("whatnot")}>
+                      {busy.whatnot === "connecting" ? "Connecting…" : row.status === "connected" ? "Reconnect Whatnot" : "Connect Whatnot"}
+                    </button>
+                    {row.status === "connected" && (
+                      <button type="button" disabled={isBusy} onClick={handleSaveWhatnotSettings}>
+                        {busy.whatnot === "saving" ? "Saving…" : "Save draft defaults"}
+                      </button>
+                    )}
+                  </>
                 )}
                 {row.canDisconnect && (
                   <button type="button" disabled={isBusy} onClick={() => handleDisconnect(id)}>

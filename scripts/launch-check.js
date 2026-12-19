@@ -53,19 +53,19 @@ function migrationPlan(migrations, appliedSet) {
 }
 
 async function getConnectedCounts(env, fetchImpl = fetch) {
-  const counts = { ebay: 0, etsy: 0, pinterest: 0 };
+  const counts = { ebay: 0, etsy: 0, pinterest: 0, whatnot: 0 };
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return { available: false, counts };
   try {
     const base = new URL(env.SUPABASE_URL);
     const headers = { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, Accept: "application/json" };
-    const marketplaceUrl = new URL("/rest/v1/tenant_marketplace_connections?select=marketplace&marketplace=in.(ebay,etsy)&limit=5000", base);
+    const marketplaceUrl = new URL("/rest/v1/tenant_marketplace_connections?select=marketplace&marketplace=in.(ebay,etsy,whatnot)&limit=5000", base);
     const pinterestUrl = new URL("/rest/v1/pinterest_connections?select=tenant_id&limit=5000", base);
     const [marketplaces, pinterest] = await Promise.all([
       fetchImpl(marketplaceUrl, { headers, signal: AbortSignal.timeout(8000) }),
       fetchImpl(pinterestUrl, { headers, signal: AbortSignal.timeout(8000) }),
     ]);
     if (!marketplaces.ok || !pinterest.ok) return { available: false, counts };
-    for (const row of await marketplaces.json()) if (row.marketplace === "ebay" || row.marketplace === "etsy") counts[row.marketplace]++;
+    for (const row of await marketplaces.json()) if (["ebay", "etsy", "whatnot"].includes(row.marketplace)) counts[row.marketplace]++;
     counts.pinterest = (await pinterest.json()).length;
     return { available: true, counts };
   } catch {
@@ -112,7 +112,8 @@ function printLaunchReport({ env, connections, migrations, routeLive, scheduleEn
     const status = missing.length ? `MISSING: ${missing.join(", ")}` : "ready";
     console.log(`- ${group.feature}${site}: ${status}`);
   }
-  if (!connections?.available) console.log("- Connected-account inventory: not verified (Supabase API unavailable or not configured).");
+  if (connections?.available) console.log(`- Whatnot connected seller accounts: ${connections.counts.whatnot} (personal access tokens are tenant-stored; no environment variable is needed).`);
+  else console.log("- Connected-account inventory: not verified (Supabase API unavailable or not configured).");
 
   console.log("\nSUPABASE MIGRATIONS");
   console.log(`- Applied-state source: ${appliedSource}`);

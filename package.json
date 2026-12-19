@@ -6,7 +6,7 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/test-core.js scripts/test-token-health.js scripts/test-api-auth.js scripts/test-launch-check.js scripts/test-multi-platform-poster.js scripts/test-listing-guards.js scripts/test-trial.js scripts/test-setup-guide.js scripts/test-stock-sync.js scripts/test-plans.js scripts/test-post-checker.js scripts/test-self-healing.js scripts/test-lookup-before-create.js scripts/test-connect-and-checks.js scripts/test-pinterest-v5.js tests/*.test.js && python scripts/test_card_brain_local.py && python scripts/test_commercial_cutter.py",
+    "test": "node --test scripts/test-core.js scripts/test-token-health.js scripts/test-api-auth.js scripts/test-launch-check.js scripts/test-multi-platform-poster.js scripts/test-listing-guards.js scripts/test-trial.js scripts/test-setup-guide.js scripts/test-stock-sync.js scripts/test-plans.js scripts/test-post-checker.js scripts/test-self-healing.js scripts/test-lookup-before-create.js scripts/test-connect-and-checks.js scripts/test-pinterest-v5.js scripts/test-whatnot.js tests/*.test.js && python scripts/test_card_brain_local.py && python scripts/test_commercial_cutter.py",
     "token-health": "node scripts/token-health.js",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
