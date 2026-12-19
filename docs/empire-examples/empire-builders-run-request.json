@@ -1,0 +1,6 @@
+{
+  "action": "run",
+  "chatName": "Arena builder",
+  "prompt": "Summarize the safe fixture.",
+  "approved": false
+}

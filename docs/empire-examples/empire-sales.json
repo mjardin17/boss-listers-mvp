@@ -3,36 +3,40 @@
   "complete": true,
   "sales": [
     {
-      "id": "sale-safe",
+      "id": "sale-fixture-1",
       "marketplace": "ebay",
-      "sku": "SAFE-SKU",
-      "soldAt": "2026-12-18T01:00:00Z",
+      "sku": "BL-FIXTURE-01",
+      "soldAt": "2026-12-18T12:00:00Z",
       "site": "ebay",
-      "title": "Sale",
-      "sold_at": "2026-12-18T01:00:00Z",
+      "title": "Vintage oak bookshelf",
+      "sold_at": "2026-12-18T12:00:00Z",
+      "ship_by": "2026-12-20T00:00:00.000Z",
+      "shipped": false,
       "status": "unfulfilled",
-      "price": 25,
-      "fee": null,
-      "shipping": null,
+      "price": 84,
+      "fee": 11.2,
+      "shipping": 9.5,
       "profit": null
     }
   ],
   "sources": {
     "ebay": {
       "ok": true,
-      "complete": true
+      "count": 1,
+      "error": null
     },
     "otherSites": {
       "ok": true,
-      "complete": true
+      "count": 0,
+      "error": null
     }
   },
   "needsShipping": [
     {
-      "id": "sale-safe",
+      "id": "sale-fixture-1",
       "marketplace": "ebay",
-      "sku": "SAFE-SKU",
-      "soldAt": "2026-12-18T01:00:00Z"
+      "sku": "BL-FIXTURE-01",
+      "soldAt": "2026-12-18T12:00:00Z"
     }
   ]
 }

@@ -1,7 +1,9 @@
 {
   "ok": true,
-  "id": "repricing-decision-1",
-  "decision": "approved",
+  "id": "decision-fixture-1",
+  "decision": "approve",
+  "status": "approved",
   "applied": false,
-  "reason": "Live changes are disabled (EMPIRE_LIVE is not 1)."
+  "reason": "Live changes are disabled (EMPIRE_LIVE is not 1).",
+  "route": "repricing"
 }

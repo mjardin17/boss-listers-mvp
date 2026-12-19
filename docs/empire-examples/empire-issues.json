@@ -2,17 +2,30 @@
   "ok": true,
   "issues": [
     {
-      "id": "return-safe",
+      "id": "issue-order-fixture",
+      "label": "ebay",
+      "title": "Order requires attention",
+      "action": "Review order",
+      "url": "https://www.ebay.com/orders",
+      "type": "orders",
+      "site": "ebay",
+      "status": "unfulfilled",
+      "summary": "Order requires attention",
+      "deadline": "2026-12-20T00:00:00.000Z",
+      "hours_left": 36
+    },
+    {
+      "id": "return-fixture-1",
       "label": "Return",
       "title": "Return requires review",
       "action": "Review return",
-      "url": "/store-return",
+      "url": "https://www.ebay.com/store-return",
       "type": "returns",
       "site": "store",
       "status": "open",
       "summary": "Return requires review",
-      "deadline": null,
-      "hours_left": null
+      "deadline": "2026-12-21T00:00:00.000Z",
+      "hours_left": 60
     }
   ],
   "sources": [
@@ -24,7 +37,7 @@
     {
       "site": "orders",
       "status": "ok",
-      "count": 0
+      "count": 1
     }
   ],
   "complete": true,

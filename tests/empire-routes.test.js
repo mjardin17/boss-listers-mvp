@@ -56,8 +56,10 @@ test("sales return real order data, known profit, null unknown profit and linked
     assert.equal(result.sales.length, 2);
     assert.equal(result.sales[0].profit, 45);
     assert.equal(result.sales[1].profit, null);
-    assert.equal(result.sources.otherSites.ok, true);
-    assert.equal(result.sources.otherSites.complete, false);
+    assert.equal(result.sources.otherSites.ok, false);
+    assert.equal(result.sources.otherSites.count, 2);
+    assert.equal(typeof result.sources.otherSites.error, "string");
+    assert.equal(Object.hasOwn(result.sources.otherSites, "complete"), false);
     assert.equal(result.sources.ebay.ok, true);
     assert.equal(result.sales[0].soldAt, "2026-12-01T00:00:00Z");
     assert.equal(result.sales[0].marketplace, "etsy");
@@ -105,14 +107,14 @@ test("builders GET is safe and POST run sends chatName with exact top-level cont
   });
   try {
     const listed = await listBuilders(ENV);
-    assert.deepEqual(listed.chats[0], { id: "chat-1", updated_at: "2026-12-01" });
+    assert.deepEqual(listed.chats[0], { id: "chat-1", name: "[redacted]", account: null });
     assert.equal(listed.complete, true);
-    const run = await createBuilder({ action: "run", chatName: "Empire campaign" }, { ...ENV, EMPIRE_BUDDY_BUILDER_URL: "https://buddy.test/run" });
+    const run = await createBuilder({ action: "run", chatName: "Empire campaign", prompt: "Summarize the safe example.", approved: false }, { ...ENV, EMPIRE_BUDDY_BUILDER_URL: "https://buddy.test/run" });
     assert.equal(run.status, 200);
-    assert.deepEqual(Object.keys(run.body).sort(), ["message", "reply", "runId", "sent", "stage"]);
-    assert.deepEqual(run.body, { stage: "done", reply: "Completed.", message: "Builder run completed.", sent: true, runId: "run-123" });
-    assert.deepEqual(sentBodies, [{ action: "run", chatName: "Empire campaign" }]);
-    const held = await createBuilder({ action: "run", chatName: buyerEmail }, { ...ENV, EMPIRE_BUDDY_BUILDER_URL: "https://buddy.test/run" });
+    assert.deepEqual(Object.keys(run.body).sort(), ["builderOk", "chat", "message", "ok", "prompt", "reply", "runId", "sent", "stage"]);
+    assert.deepEqual(run.body, { ok: true, builderOk: true, stage: "done", chat: { id: "", name: "Empire campaign" }, prompt: "Summarize the safe example.", reply: "Completed.", message: "Builder run completed.", sent: true, runId: "run-123" });
+    assert.deepEqual(sentBodies, [{ action: "run", chatName: "Empire campaign", prompt: "Summarize the safe example.", approved: false }]);
+    const held = await createBuilder({ action: "run", chatName: "Empire campaign", prompt: "Delete my old draft.", approved: false }, { ...ENV, EMPIRE_BUDDY_BUILDER_URL: "https://buddy.test/run" });
     assert.equal(held.body.stage, "needs_approval");
     scanLeak({ listed, run: run.body, held: held.body });
   } finally { restore(); }
@@ -162,5 +164,6 @@ test("Card Brain route is key-protected and route prefixes bypass page Basic Aut
   const cardRoute = fs.readFileSync(path.join(__dirname, "../app/api/empire/card-brain/route.js"), "utf8");
   assert.match(cardRoute, /requireEmpireKey/);
   const healthRoute = fs.readFileSync(path.join(__dirname, "../app/empire/health/route.js"), "utf8");
-  assert.match(healthRoute, /status: "ok"/);
+  assert.match(healthRoute, /status: "healthy"/);
+  assert.match(healthRoute, /details: \{ problems: \[\] \}/);
 });

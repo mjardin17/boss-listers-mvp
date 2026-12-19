@@ -1,7 +1,9 @@
 {
   "ok": true,
-  "id": "ads-decision-1",
-  "decision": "declined",
+  "id": "decision-fixture-1",
+  "decision": "decline",
+  "status": "declined",
   "applied": false,
-  "reason": "Proposal declined; selling site was not changed."
+  "reason": "Proposal declined; selling site was not changed.",
+  "route": "ads"
 }

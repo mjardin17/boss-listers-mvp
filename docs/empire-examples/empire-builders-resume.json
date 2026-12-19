@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "builderOk": true,
+  "stage": "done",
+  "chat": {
+    "id": "chat-fixture",
+    "name": "Arena builder"
+  },
+  "prompt": "",
+  "reply": "Completed.",
+  "message": "Builder run completed.",
+  "sent": false,
+  "runId": "run-fixture-1"
+}

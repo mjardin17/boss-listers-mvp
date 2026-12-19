@@ -2,6 +2,12 @@
   "ok": true,
   "complete": true,
   "builders": [],
-  "chats": [],
+  "chats": [
+    {
+      "id": "chat-fixture",
+      "name": "Arena builder",
+      "account": "Arena profile"
+    }
+  ],
   "notes": []
 }

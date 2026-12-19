@@ -2,10 +2,26 @@
   "ok": true,
   "complete": true,
   "counts": {
-    "total": 0,
-    "confirmed": 0,
+    "total": 1,
+    "confirmed": 1,
     "needs_review": 0
   },
-  "confirmed_lessons": [],
-  "cards": []
+  "confirmed_lessons": [
+    {
+      "text": "Check the set symbol before pricing a card."
+    }
+  ],
+  "cards": [
+    {
+      "batch_id": "batch-fixture",
+      "item_id": "item-fixture",
+      "status": "complete",
+      "fields": {
+        "set": "Example Set",
+        "cardNumber": "007"
+      },
+      "prices": null,
+      "decision": null
+    }
+  ]
 }

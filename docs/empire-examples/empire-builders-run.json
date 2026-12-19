@@ -1,7 +1,14 @@
 {
+  "ok": true,
+  "builderOk": true,
   "stage": "done",
+  "chat": {
+    "id": "chat-fixture",
+    "name": "Arena builder"
+  },
+  "prompt": "Summarize the safe fixture.",
   "reply": "Completed.",
   "message": "Builder run completed.",
   "sent": true,
-  "runId": "run-1"
+  "runId": "run-fixture-1"
 }

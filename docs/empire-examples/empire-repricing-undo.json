@@ -1,5 +1,5 @@
 {
   "ok": false,
-  "error": "Live changes are disabled (EMPIRE_LIVE is not 1).",
+  "error": "Applied repricing decision not found.",
   "applied": false
 }

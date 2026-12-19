@@ -1,5 +1,4 @@
 {
   "ok": true,
-  "task_id": "task-1",
-  "status": "submitted"
+  "runId": "buddy-run-fixture-1"
 }

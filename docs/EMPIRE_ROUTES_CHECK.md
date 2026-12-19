@@ -1,37 +1,43 @@
-# Empire OS routes — contract conformance
+# Empire OS route contract conformance
 
-Contract version: **2026-12-18.3**. The runtime hash is SHA-256 over the exported canonical field-list array in `lib/empireContract.js`; retrieve it from authenticated `GET /empire/contract-version`. See `docs/BOSSLISTERS_ROUTES.md` for the field contract and `docs/empire-examples/` for compact JSON examples.
+**Contract version:** `2026-12-19.1`
+
+**Field-list SHA-256:** `cb90acbeaa6d1ca5e6962dd3d33cc84a690dead5189279daed39b7ea49230276`
+
+**Canonical source:** `docs/BOSSLISTERS_ROUTES.md` (the exact supplied contract text)
+
+**Examples:** `docs/empire-examples/`, captured by the fake-only route fixture.
 
 ## Field-by-field verification
 
-| Route | Contract fields | Real response | Test | Status |
+| Route / operation | Contract fields and behavior | Implemented response | Verification | Status |
 |---|---|---|---|---|
-| `GET /empire/sales` | `ok`, `sales`, `sources.ebay.{ok,complete}`, `sources.otherSites.{ok,complete}`, `needsShipping`; each sale has `soldAt`, `marketplace`, `sku` | All listed names are serialized on success and auth/fallback responses. Existing aliases (`site`, `sold_at`, etc.) are retained. `sources` is an object, not an array. `needsShipping` is a safe list. | `GET /empire/sales` contract test checks real and error shapes, PII exclusion, and a <2s stale-cache response. | ✅ |
-| `GET /empire/issues` | `issues[]` with `label`, `title`, `action`, `url`; response `complete`, `notes` | Generic safe issue summaries with relative action URLs; buyer fields and raw free text are not returned. `complete` goes false when a source failed or is partial. | `GET /empire/issues` contract test checks each issue field, completeness, notes, auth errors and buyer-data exclusion. | ✅ |
-| `GET /api/empire/card-brain` | `counts`, `confirmed_lessons` | `counts` reports `total`, `confirmed`, `needs_review`; `confirmed_lessons` is built from tenant-scoped saved confirmations. `cards` remains as a compatibility field. | `GET /api/empire/card-brain` contract test checks success and auth-error shapes. | ✅ |
-| `GET /empire/builders` | Safe saved builder/chat summaries | `ok`, `complete`, `builders`, `chats`, `notes`; identifiers/timestamps only. | Builders contract test. | ✅ |
-| `POST /empire/builders` | Accepts `{ "action":"run", "chatName":"…" }`; top-level `stage`, `reply`, `message`, `sent`, `runId` | Exactly those five top-level keys, including validation/auth failures. Stage is limited to `done`, `needs_approval`, `needs_josh`, `no_box`, `timeout`, `failed`. Provider free text is not echoed. | Builders contract test includes success, invalid request and auth errors, with a fake Buddy endpoint. | ✅ |
-| `POST /empire/{shipping,repricing,ads}/{approve,decline}` | Success: `ok`, `id`, `decision`, `applied`; failures: `ok`, `error`, `applied`; unknown `404`, repeat `409` | All six route handlers use the same validated shape. Declines do not call sites; claims prevent repeat applies. | Contract tests execute all six routes through fake Supabase/connector responses, including `503`, `401`, `404`, and `409`. | ✅ |
-| `POST /empire/repricing/undo` | `ok`, `error` when unavailable, `applied` | Same key guard and stable result fields; live-disabled and unavailable paths remain `applied:false`. | Undo route contract test. | ✅ |
-| `GET /empire/contract-version` | `version`, `fieldListHash` | Stable version and SHA-256 hash derived from the ordered runtime field list. Requires the shared key; response contains no key values. | Hash is recalculated from `EMPIRE_CONTRACT_FIELDS` in the contract test; disabled/wrong-key statuses checked. | ✅ |
-| `GET /empire/health` | Public `{ok,status}` health response | `{ "ok": true, "status": "ok" }`; remains public. | Public health contract test. | ✅ |
+| `GET /empire/sales` | `ok`, `sources`, `sales`; source entries have `ok`, `count`, `error`; each sale has `id`, `sku`, `title`, `marketplace`, `price`, `fee`, `shipping`, `sold_at`, `ship_by`, `shipped`. | Source map is keyed by marketplace and includes the compatibility summaries `ebay` and `otherSites`; sale names and shipment values use the contract spellings. Buyer fields are excluded. | Fake-backed response fixture; field assertions; slow-source deadline/cache test. | ✅ |
+| `GET /empire/issues` | `ok`, `complete`, `notes`, `issues[]`; each issue has `id`, `label`, `title`, `deadline`, `action`, `url`. | Incomplete reads return notes and `complete:false`; action links are HTTPS; issue text is normalized rather than copied from raw buyer/source data. | Fake-backed response fixture; required-field, HTTPS URL, ordering, and sensitive-text tests. | ✅ |
+| `GET /empire/builders` | `ok`, `chats[]`; each chat has `id`, `name`, `account`. | Saved chats are returned with display name/account fields; unavailable fields are `null`, and unsafe labels are redacted. | Fake saved-chat connector fixture and builder route tests. | ✅ |
+| `POST /empire/builders` — `action:"run"` | Request: `action`, `chatName`, `prompt`, `approved`. Response: `ok`, `builderOk`, `chat.{id,name}`, `prompt`, `reply`, `message`, `sent`, `runId`, `stage`. | Prompt length is limited to 2,000 characters; risky actions are held unless approved; response text is fixed/sanitized, and output always uses one of the six contract stages. | Fixture runs with fake builder service; tests cover contract response, approval hold, invalid input, and auth. | ✅ |
+| `POST /empire/builders` — `action:"resume"` | Request: `action`, `runId`; resume reads a prior run and does not re-send its prompt. | Sends only the resume action and run ID to the fake builder service; `sent:false` in the fixture response. | Fixture includes a resume request/answer and asserts the run ID is retained without re-sending. | ✅ |
+| `POST /empire/{shipping,repricing,ads}/{approve,decline}` | Request `id`; response `ok`, `route`, `id`, `decision`, `status`, `applied`. `404` unknown, `409` already decided; decisions require shared and edit keys. | The decision name is the requested verb, `status` reports the stored/current state, and errors stay unapplied. Site actions remain gated by `EMPIRE_LIVE`. | All six routes run against fake storage; tests cover success, 503, 401, 404, 409 and assert no live calls. | ✅ |
+| `POST /empire/repricing/undo` | Safe undo result with `ok`, `error` when unavailable, and `applied`. | Missing, non-undoable, and live-disabled cases return safe unapplied errors. | Fake-backed route fixture and decision tests. | ✅ |
+| `POST /api/buddy/browser` | Request `action:"run-task"`, `task` (max 400); response `ok`, `runId`; separate Buddy bearer/cookie credential. | Returns only an allow-listed run ID; browser output and buyer details are never returned. | Fake Buddy endpoint fixture; auth and 400-character limit tests. | ✅ |
+| `GET /api/empire/card-brain` | `ok`, numeric-only `counts`, `confirmed_lessons[]` with `text`. | Tenant-scoped counts and text-only confirmed lessons; legacy `cards` stays as a compatibility field. | Fixture injects a fake Card Brain repository and asserts lesson/count fields. | ✅ |
+| `GET /empire/health` | Public route; status is `healthy` or `degraded`, with `details.problems`. | Healthy response is public and includes an empty problem list. | Public health route test and build route check. | ✅ |
+| `GET /empire/contract-version` | Authenticated `version`, `commitId`, exact sorted 63-name `fields`, and compact-JSON SHA-256 `hash`. | Version is `2026-12-19.1`; hash is `cb90acbeaa6d1ca5e6962dd3d33cc84a690dead5189279daed39b7ea49230276`. | Contract test asserts the exact field count, exact expected hash, version, commit ID, and auth statuses. | ✅ |
 
-## Latency and cached reads
+## Startup check, latency, and privacy
 
-Sales, issues, and builder-list reads return by the 1.3-second internal deadline (under two seconds including JSON response work). When an upstream site/source is slow, the handler returns the tenant-scoped last-good snapshot with top-level `complete:false`, `cachedAt` set to when that snapshot was taken, and a safe `notes` entry. Sales source `complete` flags are also set false on stale responses. Decision writes are deliberately never answered from cache; site-write calls have bounded timeouts so an uncertain write is not reported as applied.
+Next.js `instrumentation.js` runs a startup self-check over the fake-backed route-answer examples. It compares each of the 63 declared fields and logs exactly one plain line naming each missing field; it never logs response data or credentials. The contract test regenerates route answers with fake connectors and fails if committed examples drift. Refresh examples with `npm run empire:examples`.
 
-## Auth, statuses, and privacy
+Sales, issues, builders, and Card Brain reads use the bounded last-good response helper. Slow reads return under two seconds, set `complete:false` and `cachedAt`, include a safe note, and mark source reads as failed without adding non-contract `complete` flags inside source entries. No test lists or posts live marketplace content; `EMPIRE_LIVE` is disabled in the decision fixtures.
 
-- Shared reads/writes require `EMPIRE_SHARED_KEY` via `X-Empire-Key`; missing configuration returns `503`, wrong/missing request key returns `401`. Decision and builder writes additionally require `EMPIRE_EDIT_KEY` via `X-Edit-Key`.
-- Decisions return `404` for an unknown ID and `409` when already claimed/decided. Every failure returns `applied:false`; keys are never accepted in query/body values.
-- No response includes buyer names, emails, addresses, phone numbers, raw return text, or arbitrary Buddy output. Failures use generic messages; no credentials or request headers are logged.
-- Contract and example tests use fake fetch/database/service responses only; no live marketplace listing or posting occurs.
-- `/api/*` and `/empire/*` bypass optional page Basic Auth; routes still enforce their own key rules. `/empire/health` remains public.
+Shared routes use `EMPIRE_SHARED_KEY` / `X-Empire-Key`; decision routes additionally require `EMPIRE_EDIT_KEY` / `X-Edit-Key`; Buddy browser uses its independent bearer/cookie key. Keys are compared in constant time and never echoed or logged. The JSON examples and tests contain no secrets or buyer names, emails, addresses, or phone numbers.
 
-## Decision behavior retained
+## Verification commands
 
-Repricing uses existing site connectors and saves the old price for undo; shipping updates fulfillment only (no label purchase); ads updates existing eBay promoted listing rates. Unsupported site actions return `applied:false` with a plain site-specific reason. Later matching sales can carry `what_this_decision_earned` with elapsed days and known profit.
-
-## Verification
-
-`node --test tests/empire-contract.test.js tests/empire-decisions.test.js tests/empire-routes.test.js`, then `npm test`, `npm run typecheck`, `npm run build`, and `git diff --check`.
+```sh
+node --test tests/empire-contract.test.js tests/empire-decisions.test.js tests/empire-routes.test.js
+npm test
+npm run typecheck
+npm run build
+git diff --check
+```
