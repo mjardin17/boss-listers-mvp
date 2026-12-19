@@ -1,3 +1,5 @@
+"use client";
+
 // components/ReconnectBanner.tsx
 // Shows one banner when a store login needs reconnecting. Status comes from
 // GET /api/health (signed-in). The buttons start the existing OAuth connect for
@@ -14,6 +16,7 @@ type Store = { platform: string; label?: string; status: string };
 export default function ReconnectBanner() {
   const [items, setItems] = useState<ReturnType<typeof reconnectItems>>([]);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -45,13 +48,17 @@ export default function ReconnectBanner() {
       }}
     >
       <strong>{bannerHeading(items)}</strong>
-      <span style={{ flex: 1 }}>Sign in again so listings and stock keep syncing.</span>
+      <span style={{ flex: 1 }}>A marketplace connection is unavailable or needs attention. Reconnect to restore sync.</span>
       {items.map((item) =>
         item.oneTap && item.channelKey ? (
           <button
             key={item.platform}
             type="button"
-            onClick={() => TENANT_OAUTH_CHANNELS[item.channelKey as keyof typeof TENANT_OAUTH_CHANNELS].connectFn()}
+            onClick={() => {
+              setActionError(null);
+              void Promise.resolve(TENANT_OAUTH_CHANNELS[item.channelKey as keyof typeof TENANT_OAUTH_CHANNELS].connectFn())
+                .catch(() => setActionError(`Could not start ${item.label} reconnect. Open Connected accounts and try again.`));
+            }}
             style={{ cursor: "pointer", padding: "6px 12px", fontWeight: 600 }}
           >
             Reconnect {item.label}
@@ -62,6 +69,7 @@ export default function ReconnectBanner() {
           </a>
         ),
       )}
+      {actionError && <span role="status" style={{ width: "100%" }}>{actionError}</span>}
     </div>
   );
 }

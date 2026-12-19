@@ -47,11 +47,12 @@ export async function GET(
   {
     params
   }: {
-    params: {
+    params: Promise<{
       id: string;
-    };
+    }>;
   }
 ) {
+  const { id } = await params;
   const session =
     await requireSession(
       request
@@ -71,7 +72,7 @@ export async function GET(
 
   const project =
     await getVideoProject(
-      params.id,
+      id,
       session.tenantId
     );
 
@@ -97,11 +98,12 @@ export async function PUT(
   {
     params
   }: {
-    params: {
+    params: Promise<{
       id: string;
-    };
+    }>;
   }
 ) {
+  const { id } = await params;
   const session =
     await requireSession(
       request
@@ -127,7 +129,7 @@ export async function PUT(
       VideoProjectSchema.parse({
         ...body,
         id:
-          params.id
+          id
       });
 
     return NextResponse.json({

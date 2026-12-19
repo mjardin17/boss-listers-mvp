@@ -375,7 +375,7 @@ test("health: with a writable data directory, ok is true and the response keeps 
   assert.equal(report.error, undefined);
 });
 
-test("health: signed in, each of the 7 stores gets ok / needs_reconnect / down / unknown, shared ones from the owner tenant", async () => {
+test("health: signed in, each of the 8 stores gets ok / needs_reconnect / down / unknown, shared ones from the owner tenant", async () => {
   hv.resetHealthCacheForTests();
   const env = { PLATFORM_OWNER_TENANT_ID: "owner-1", ...PLACEHOLDER_SECRETS };
   const listHealth = async (tenantId) => {
@@ -390,7 +390,7 @@ test("health: signed in, each of the 7 stores gets ok / needs_reconnect / down /
     return [];
   };
   const report = await hv.buildHealthReport({ env, session: { tenantId: "t1" }, rest: okRest, listHealth, now: () => NOW, checkDataDir: noDisk });
-  assert.equal(report.stores.length, 7);
+  assert.equal(report.stores.length, 8);
   const byId = Object.fromEntries(report.stores.map((s) => [s.platform, s]));
   assert.equal(byId.ebay.status, "needs_reconnect");
   assert.equal(byId.etsy.status, "ok");
@@ -399,7 +399,8 @@ test("health: signed in, each of the 7 stores gets ok / needs_reconnect / down /
   assert.equal(byId.amazon.status, "unknown");
   assert.equal(byId.bonanza.status, "unknown");
   assert.equal(byId.tiktok.status, "unknown");
-  assert.deepEqual(report.stores.map((s) => s.platform), ["ebay", "etsy", "amazon", "tiktok", "facebook", "instagram", "bonanza"]);
+  assert.equal(byId.pinterest.status, "unknown");
+  assert.deepEqual(report.stores.map((s) => s.platform), ["ebay", "etsy", "amazon", "tiktok", "facebook", "instagram", "bonanza", "pinterest"]);
   assert.equal(byId.facebook.shared, true);
   assert.equal(byId.ebay.shared, false);
 });
@@ -460,19 +461,21 @@ test("health route: GET only, never cached, 503 only when the data directory fai
 // Banner logic and the client-side contract
 // ---------------------------------------------------------------------------
 
-test("reconnectItems: only needs_reconnect stores show; eBay, Etsy, Amazon and TikTok get one tap, the rest link", () => {
+test("reconnectItems: expired and broken connections warn; eBay, Etsy, Amazon, TikTok and Pinterest get one tap", () => {
   const items = view.reconnectItems([
     { platform: "ebay", label: "eBay", status: "needs_reconnect" },
     { platform: "amazon", label: "Amazon", status: "needs_reconnect" },
     { platform: "tiktok", label: "TikTok Shop", status: "needs_reconnect" },
     { platform: "etsy", label: "Etsy", status: "needs_reconnect" },
     { platform: "facebook", label: "Facebook (Page)", status: "down" },
+    { platform: "pinterest", label: "Pinterest", status: "needs_reconnect" },
     { platform: "instagram", label: "Instagram", status: "ok" },
   ]);
-  assert.deepEqual(items.map((i) => i.platform), ["ebay", "amazon", "tiktok", "etsy"]);
-  assert.deepEqual(items.map((i) => i.oneTap), [true, true, true, true]);
+  assert.deepEqual(items.map((i) => i.platform), ["ebay", "amazon", "tiktok", "etsy", "facebook", "pinterest"]);
+  assert.deepEqual(items.map((i) => i.oneTap), [true, true, true, true, false, true]);
   assert.equal(items[2].channelKey, "tiktok-shop");
   assert.equal(items[3].channelKey, "etsy");
+  assert.equal(items[5].channelKey, "pinterest");
 });
 
 test("reconnectItems: bad input gives an empty list", () => {
@@ -486,12 +489,12 @@ test("bannerHeading: singular and plural", () => {
   assert.equal(view.bannerHeading([]), "");
 });
 
-test("banner's one-tap channels exist in lib/clientOAuthConnect.js, for eBay, Etsy, Amazon and TikTok only", () => {
+test("banner's one-tap channels exist in lib/clientOAuthConnect.js, including Pinterest", () => {
   const src = read("lib/clientOAuthConnect.js");
   for (const key of Object.values(view.ONE_TAP_CHANNEL)) {
     assert.match(src, new RegExp(`"?${key}"?: \\{ connectFn`), key);
   }
-  assert.deepEqual(Object.keys(view.ONE_TAP_CHANNEL).sort(), ["amazon", "ebay", "etsy", "tiktok"]);
+  assert.deepEqual(Object.keys(view.ONE_TAP_CHANNEL).sort(), ["amazon", "ebay", "etsy", "pinterest", "tiktok"]);
 });
 
 test("banner component: reads /api/health with the signed-in token, has no password field, no storage, no keys", () => {
@@ -500,7 +503,8 @@ test("banner component: reads /api/health with the signed-in token, has no passw
   assert.doesNotMatch(src, /type="password"|localStorage|sessionStorage|OPENAI|api[_-]?key/i);
 });
 
-test("channels and connected-accounts pages both show the banner once", () => {
+test("dashboard, channels and connected-accounts pages show the reconnect warning", () => {
+  assert.match(read("app/dashboard/page.tsx"), /<ReconnectBanner \/>/);
   for (const page of ["pages/channels.js", "pages/connected-accounts.js"]) {
     const src = read(page);
     assert.equal(src.match(/<ReconnectBanner \/>/g).length, 1, page);
@@ -549,7 +553,10 @@ test("migration: the health table's platforms match the store labels in code", (
   const m = sql.match(/platform\s+text not null check \(platform in \(([^)]*)\)\)/);
   assert.ok(m, "platform check found");
   const fromSql = m[1].split(",").map((s) => s.trim().replace(/'/g, "")).sort();
-  assert.deepEqual(fromSql, Object.keys(health.STORE_LABELS).sort());
+  assert.deepEqual(fromSql, Object.keys(health.STORE_LABELS).filter((platform) => platform !== "pinterest").sort());
+  const pinterestSql = read("supabase/migrations/202612230001_launch_monitor_pinterest_health.sql");
+  assert.match(pinterestSql, /'pinterest'/);
+  assert.deepEqual(Object.keys(health.STORE_LABELS).sort(), [...fromSql, "pinterest"].sort());
 });
 
 test("migration 0002 is left alone", () => {

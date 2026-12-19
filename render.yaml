@@ -53,6 +53,46 @@ services:
         sync: false
       - key: NEXT_PUBLIC_APP_URL
         sync: false
+      - key: PINTEREST_APP_ID
+        sync: false
+      - key: PINTEREST_APP_SECRET
+        sync: false
+      - key: PINTEREST_API_ENV
+        sync: false
+      - key: NEXT_PUBLIC_EBAY_CLIENT_ID
+        sync: false
+      - key: NEXT_PUBLIC_EBAY_RUNAME
+        sync: false
+      - key: NEXT_PUBLIC_ETSY_KEYSTRING
+        sync: false
+      - key: NEXT_PUBLIC_ETSY_REDIRECT_URI
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_SECURE
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: STOCK_SYNC_CRON_SECRET
+        sync: false
+      - key: POST_CHECK_CRON_SECRET
+        sync: false
+      - key: STORE_RETURN_CRON_SECRET
+        sync: false
+      - key: LAUNCH_CHECK_CRON_SECRET
+        sync: false
+      - key: OUTPOST_STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STORE_RETURN_API_KEY
+        sync: false
+      - key: STORE_RETURN_HASH_SECRET
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: OPENROUTER_API_KEY
@@ -112,4 +152,21 @@ services:
       - key: NEXT_PUBLIC_AURAFIT_API_URL
         sync: false
       - key: ANTHROPIC_VISION_MODEL
+        sync: false
+
+  - type: cron
+    name: boss-listers-launch-check
+    runtime: node
+    plan: starter
+    branch: main
+    rootDir: .
+    schedule: "0 */6 * * *"
+    buildCommand: npm ci
+    startCommand: npm run launch-check -- --scheduled
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: LAUNCH_CHECK_BASE_URL
+        sync: false
+      - key: LAUNCH_CHECK_CRON_SECRET
         sync: false

@@ -6,11 +6,12 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/test-core.js scripts/test-token-health.js scripts/test-api-auth.js scripts/test-multi-platform-poster.js scripts/test-listing-guards.js scripts/test-trial.js scripts/test-setup-guide.js scripts/test-stock-sync.js scripts/test-plans.js scripts/test-post-checker.js scripts/test-self-healing.js scripts/test-lookup-before-create.js scripts/test-connect-and-checks.js scripts/test-pinterest-v5.js tests/*.test.js && python scripts/test_card_brain_local.py && python scripts/test_commercial_cutter.py",
+    "test": "node --test scripts/test-core.js scripts/test-token-health.js scripts/test-api-auth.js scripts/test-launch-check.js scripts/test-multi-platform-poster.js scripts/test-listing-guards.js scripts/test-trial.js scripts/test-setup-guide.js scripts/test-stock-sync.js scripts/test-plans.js scripts/test-post-checker.js scripts/test-self-healing.js scripts/test-lookup-before-create.js scripts/test-connect-and-checks.js scripts/test-pinterest-v5.js tests/*.test.js && python scripts/test_card_brain_local.py && python scripts/test_commercial_cutter.py",
     "token-health": "node scripts/token-health.js",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "check-connections": "node scripts/check-connections.js",
+    "launch-check": "node scripts/launch-check.js",
     "start": "next start -p 3001",
     "start:render": "next start -p $PORT"
   },
@@ -30,14 +31,13 @@
     "fs-extra": "^11.1.1",
     "jszip": "^3.10.1",
     "lucide-react": "^1.21.0",
-    "next": "14.2.5",
+    "next": "15.5.31",
     "nodemailer": "^10.6.7",
     "openai": "^6.38.0",
     "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "remotion": "^4.0.517",
-    "uuid": "^9.0.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -50,5 +50,9 @@
     "postcss": "^8.5.14",
     "tailwindcss": "^3.4.19",
     "typescript": "6.0.3"
+  },
+  "overrides": {
+    "postcss": "$postcss",
+    "semver": "7.8.6"
   }
 }

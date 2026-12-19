@@ -5,13 +5,14 @@ import {
 export const dynamic =
   "force-dynamic";
 
-export default function VideoStudioPage({
+export default async function VideoStudioPage({
   searchParams
 }: {
-  searchParams: {
+  searchParams: Promise<{
     project?: string;
-  };
+  }>;
 }) {
+  const resolvedSearchParams = await searchParams;
   // Sessions live in the browser (localStorage, see lib/clientAuth.js),
   // not a cookie — a server component has no way to resolve a tenantId
   // here, so this no longer fetches the project server-side. The client
@@ -22,7 +23,7 @@ export default function VideoStudioPage({
       <div className="mx-auto max-w-7xl">
         <VideoStudioClient
           projectId={
-            searchParams.project ||
+            resolvedSearchParams.project ||
             null
           }
         />
