@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "id": "shipping-decision-1",
+  "decision": "declined",
+  "applied": false,
+  "reason": "Proposal declined; selling site was not changed."
+}

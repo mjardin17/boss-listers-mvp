@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "id": "ads-decision-1",
+  "decision": "approved",
+  "applied": false,
+  "reason": "Live changes are disabled (EMPIRE_LIVE is not 1)."
+}

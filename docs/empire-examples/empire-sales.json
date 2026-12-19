@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "complete": true,
+  "sales": [
+    {
+      "id": "sale-safe",
+      "marketplace": "ebay",
+      "sku": "SAFE-SKU",
+      "soldAt": "2026-12-18T01:00:00Z",
+      "site": "ebay",
+      "title": "Sale",
+      "sold_at": "2026-12-18T01:00:00Z",
+      "status": "unfulfilled",
+      "price": 25,
+      "fee": null,
+      "shipping": null,
+      "profit": null
+    }
+  ],
+  "sources": {
+    "ebay": {
+      "ok": true,
+      "complete": true
+    },
+    "otherSites": {
+      "ok": true,
+      "complete": true
+    }
+  },
+  "needsShipping": [
+    {
+      "id": "sale-safe",
+      "marketplace": "ebay",
+      "sku": "SAFE-SKU",
+      "soldAt": "2026-12-18T01:00:00Z"
+    }
+  ]
+}

@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 const { empireJson } = require("../../../../lib/empireContract");
 const { handleDecisionRequest } = require("../../../../lib/empireRoutes");
 export const runtime = "nodejs";

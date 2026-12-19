@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "complete": true,
+  "counts": {
+    "total": 0,
+    "confirmed": 0,
+    "needs_review": 0
+  },
+  "confirmed_lessons": [],
+  "cards": []
+}

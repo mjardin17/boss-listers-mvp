@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "issues": [
+    {
+      "id": "return-safe",
+      "label": "Return",
+      "title": "Return requires review",
+      "action": "Review return",
+      "url": "/store-return",
+      "type": "returns",
+      "site": "store",
+      "status": "open",
+      "summary": "Return requires review",
+      "deadline": null,
+      "hours_left": null
+    }
+  ],
+  "sources": [
+    {
+      "site": "returns",
+      "status": "ok",
+      "count": 1
+    },
+    {
+      "site": "orders",
+      "status": "ok",
+      "count": 0
+    }
+  ],
+  "complete": true,
+  "notes": []
+}

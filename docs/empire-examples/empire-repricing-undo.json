@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "error": "Live changes are disabled (EMPIRE_LIVE is not 1).",
+  "applied": false
+}

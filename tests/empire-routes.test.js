@@ -56,9 +56,13 @@ test("sales return real order data, known profit, null unknown profit and linked
     assert.equal(result.sales.length, 2);
     assert.equal(result.sales[0].profit, 45);
     assert.equal(result.sales[1].profit, null);
-    const etsySource = result.sources.find((s) => s.site === "etsy");
-    assert.equal(etsySource.status, "partial");
-    assert.match(etsySource.note, /Live site read failed/);
+    assert.equal(result.sources.otherSites.ok, true);
+    assert.equal(result.sources.otherSites.complete, false);
+    assert.equal(result.sources.ebay.ok, true);
+    assert.equal(result.sales[0].soldAt, "2026-12-01T00:00:00Z");
+    assert.equal(result.sales[0].marketplace, "etsy");
+    assert.equal(result.sales[0].sku, null);
+    assert.ok(Array.isArray(result.needsShipping));
     scanLeak(result);
     scanLeak(logs);
   } finally { restore(); console.error = oldError; console.warn = oldWarn; }
@@ -79,34 +83,38 @@ test("issues are sorted soonest-first and expose only safe summaries", async () 
     const result = await getIssues(ENV);
     assert.equal(result.issues[0].id, "soonest");
     assert.equal(typeof result.issues[0].hours_left, "number");
+    assert.equal(typeof result.issues[0].label, "string");
+    assert.equal(typeof result.issues[0].title, "string");
+    assert.equal(typeof result.issues[0].action, "string");
+    assert.equal(typeof result.issues[0].url, "string");
+    assert.equal(typeof result.complete, "boolean");
+    assert.ok(Array.isArray(result.notes));
     scanLeak(result);
   } finally { restore(); }
 });
 
 // Acceptance 4: builder records are read from saved data; sensitive prompts
 // are held for approval and oversized prompts are rejected without a write.
-test("builders report unavailable chat reads and hold sensitive prompts", async () => {
-  const resumedBodies = [];
+test("builders GET is safe and POST run sends chatName with exact top-level contract fields", async () => {
+  const sentBodies = [];
   const restore = installFetch(async (url, options = {}) => {
-    if (url.includes("empire_builders?") && url.includes("id=eq.saved-run")) return response([{ id: "saved-run", status: "running", run_id: "buddy-run-1", approval_required: false }]);
     if (url.includes("empire_builders?")) return response([]);
     if (url.includes("buddy_saved_chats?")) return response([{ id: "chat-1", title: buyerName, updated_at: "2026-12-01" }]);
-    if (url.includes("/empire_builders") && options.method === "POST") return response([{ id: "builder-1", status: "approval_required", approval_required: true }], 201);
-    if (url === "https://buddy.test/resume") { resumedBodies.push(JSON.parse(options.body)); return response({ ok: true }); }
+    if (url === "https://buddy.test/run") { sentBodies.push(JSON.parse(options.body)); return response({ stage: "done", reply: buyerName, message: buyerEmail, sent: true, runId: "run-123" }); }
     throw new Error("unexpected call");
   });
   try {
     const listed = await listBuilders(ENV);
     assert.deepEqual(listed.chats[0], { id: "chat-1", updated_at: "2026-12-01" });
-    const held = await createBuilder({ prompt: "Use this access token: hidden-value" }, ENV);
-    assert.equal(held.status, 202);
-    assert.equal(held.body.builder.approval_required, true);
-    const tooLong = await createBuilder({ prompt: "x".repeat(401) }, ENV);
-    assert.equal(tooLong.status, 400);
-    const resumed = await createBuilder({ action: "resume", builder_id: "saved-run" }, { ...ENV, EMPIRE_BUILDER_RESUME_URL: "https://buddy.test/resume" });
-    assert.equal(resumed.status, 202);
-    assert.deepEqual(resumedBodies, [{ run_id: "buddy-run-1" }]);
-    scanLeak({ listed, held: held.body, resumed: resumed.body });
+    assert.equal(listed.complete, true);
+    const run = await createBuilder({ action: "run", chatName: "Empire campaign" }, { ...ENV, EMPIRE_BUDDY_BUILDER_URL: "https://buddy.test/run" });
+    assert.equal(run.status, 200);
+    assert.deepEqual(Object.keys(run.body).sort(), ["message", "reply", "runId", "sent", "stage"]);
+    assert.deepEqual(run.body, { stage: "done", reply: "Completed.", message: "Builder run completed.", sent: true, runId: "run-123" });
+    assert.deepEqual(sentBodies, [{ action: "run", chatName: "Empire campaign" }]);
+    const held = await createBuilder({ action: "run", chatName: buyerEmail }, { ...ENV, EMPIRE_BUDDY_BUILDER_URL: "https://buddy.test/run" });
+    assert.equal(held.body.stage, "needs_approval");
+    scanLeak({ listed, run: run.body, held: held.body });
   } finally { restore(); }
 });
 
@@ -146,6 +154,8 @@ test("Buddy authentication is separate and tasks are capped at 400 chars", () =>
 test("Card Brain route is key-protected and route prefixes bypass page Basic Auth", async () => {
   const result = await getCardBrain({ ...ENV, EMPIRE_TENANT_ID: "empire-no-such-test-tenant" });
   assert.deepEqual(result.cards, []);
+  assert.deepEqual(result.counts, { total: 0, confirmed: 0, needs_review: 0 });
+  assert.deepEqual(result.confirmed_lessons, []);
   scanLeak(result);
   const middleware = fs.readFileSync(path.join(__dirname, "../middleware.js"), "utf8");
   assert.match(middleware, /api\/\|empire\/\)/);

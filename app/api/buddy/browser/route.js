@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 const { requireBuddyKey, authFailure } = require("../../../../lib/requireEmpireKey");
 const { empireJson } = require("../../../../lib/empireContract");
 export const runtime = "nodejs";

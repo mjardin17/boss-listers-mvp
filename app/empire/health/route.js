@@ -1,5 +1,7 @@
-import { NextResponse } from "next/server";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { empireJson } = require("../../../lib/empireContract");
 export const runtime = "nodejs";
 export async function GET() {
-  return NextResponse.json({ ok: true, status: "ok" }, { headers: { "Cache-Control": "no-store" } });
+  return empireJson({ ok: true, status: "ok" });
 }
