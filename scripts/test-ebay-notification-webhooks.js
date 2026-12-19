@@ -215,7 +215,7 @@ test("public health GET handlers only inspect DATA_DIR and never create it", () 
   for (const file of ["../pages/api/health.js", "../pages/api/empire/health.js"]) {
     const source = fs.readFileSync(require.resolve(file), "utf8");
     assert.doesNotMatch(source, /ensureDir|mkdir|writeFile|appendFile/);
-    assert.match(source, /fs\.access/);
+    assert.match(source, /fs\.(?:promises\.)?access/);
   }
 });
 test("raw notification reader enforces its byte cap before verification", async () => {

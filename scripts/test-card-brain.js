@@ -650,7 +650,7 @@ test("13. sold prices slot stays empty and Card Brain never lists, posts, buys, 
     ...fs.readdirSync(path.join(root, "lib", "cardBrain")).map((f) => `lib/cardBrain/${f}`),
     ...fs.readdirSync(path.join(root, "pages", "api", "card-brain")).map((f) => `pages/api/card-brain/${f}`),
     "pages/api/empire/card-brain.js",
-    "pages/card-brain.js",
+    "pages/card-scanner.js",
   ];
   for (const file of files) {
     const code = fs.readFileSync(path.join(root, file), "utf8");
