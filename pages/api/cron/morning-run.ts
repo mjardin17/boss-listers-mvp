@@ -553,12 +553,16 @@ export function buildMorningSteps({
       if (!snapshot.ok) throw new Error(`Connection Keeper snapshot failed (HTTP ${snapshot.status}).`);
       const health = await getConnectionHealth(tenantId, process.env, undefined as any);
       const needsYou = health?.whatNeedsMe || [];
+      const channels = Array.isArray(health?.channels) ? health.channels : [];
+      const okCount = channels.filter((c: any) => c.status === "ok" || c.status === "connected").length;
+      const brokenCount = channels.filter((c: any) => c.status && c.status !== "ok" && c.status !== "connected").length;
       return {
         detail: `${auto ? `${auto} ` : ""}${
           needsYou.length
             ? `${needsYou.length} connection issue${needsYou.length === 1 ? "" : "s"} need attention.`
             : "Connection Keeper refreshed account health."
         }`.trim(),
+        connectionCounts: { ok: okCount, broken: brokenCount || needsYou.length },
         ...(needsYou.length
           ? {
               approvals: needsYou.map((item: any) => ({
@@ -632,8 +636,22 @@ export function buildMorningSteps({
     weekly_profit: async () => weeklyStep(db, tenantId, runDate, timezone, history),
     morning_message: async () => {
       const { result } = (await runTool("morning_money", {}, deps)) as any;
+      const { readLastInventorySync, formatSyncProof } = require("../../../lib/buddy/syncProof");
+      const keeperStep = (await db
+        .from("connection_keeper_status")
+        .select("status")
+        .then((r: any) => r.data || [])
+        .catch(() => [])) as any[];
+      const okCount = keeperStep.filter((r) => r.status === "ok" || r.status === "connected").length;
+      const brokenCount = keeperStep.filter((r) => r.status && r.status !== "ok" && r.status !== "connected").length;
+      const syncProof = formatSyncProof({
+        sync: readLastInventorySync(),
+        connections: { ok: okCount, broken: brokenCount },
+      });
+      const baseDetail = result?.message || result?.summary || JSON.stringify(result).slice(0, 1200);
       return {
-        detail: result?.message || result?.summary || JSON.stringify(result).slice(0, 1200),
+        detail: `${baseDetail}\n${syncProof}`.trim(),
+        syncProof,
         morningMessage: result,
       };
     },
