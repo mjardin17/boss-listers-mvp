@@ -4,6 +4,7 @@ const { requireSession } = require("../../../lib/requireSession");
 const { readAllStorefronts } = require("../../../lib/storefrontsAll");
 const { listItems } = require("../../../lib/intake/store");
 const { getConnectionHealth } = require("../../../lib/connectionKeeper");
+const { readLastSyncReport, formatSyncReportLine } = require("../../../lib/buddy/syncProof");
 const { createClient } = require("@supabase/supabase-js");
 
 export default async function handler(req, res) {
@@ -55,5 +56,10 @@ export default async function handler(req, res) {
       }
     }
   } catch { /* Morning Run summary is additive; retain the rest of Buddy Live. */ }
-  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe, morningRun, listingDrafts });
+  const lastSyncSummary = readLastSyncReport();
+  const syncReport = {
+    line: formatSyncReportLine(lastSyncSummary),
+    summary: lastSyncSummary,
+  };
+  return res.status(200).json({ ok: true, alerts: alerts.slice(-200), whatNeedsMe, morningRun, listingDrafts, syncReport });
 }

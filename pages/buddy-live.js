@@ -19,6 +19,7 @@ export default function BuddyLive() {
     [alerts, setAlerts] = useState([]),
     [whatNeedsMe, setWhatNeedsMe] = useState([]),
     [morningRun, setMorningRun] = useState(null),
+    [syncReport, setSyncReport] = useState(null),
     [morningActionStatus, setMorningActionStatus] = useState({}),
     [repeatDraftStatus, setRepeatDraftStatus] = useState({}),
     [pending, setPending] = useState([]),
@@ -37,6 +38,7 @@ export default function BuddyLive() {
       if (!j.ok) return;
       setWhatNeedsMe(Array.isArray(j.whatNeedsMe) ? j.whatNeedsMe : []);
       setMorningRun(j.morningRun || null);
+      setSyncReport(j.syncReport || null);
       setListingDrafts(j.listingDrafts || []);
       const fresh = (j.alerts || []).filter((a) => !seen.current.has(a.id));
       fresh.forEach((a) => seen.current.add(a.id));
@@ -233,6 +235,11 @@ export default function BuddyLive() {
       <Head><title>Buddy</title><meta name="apple-mobile-web-app-capable" content="yes" /><meta name="apple-mobile-web-app-title" content="Buddy" /></Head>
       <h1>Buddy Live</h1>
       <p>Keep this page open. Alerts refresh every minute.</p>
+      {syncReport?.line && (
+        <p role="status" style={{ padding: "8px 12px", background: "#172334", border: "1px solid #354052", borderRadius: 8 }}>
+          {syncReport.line}
+        </p>
+      )}
       <p><a href="/buddy-memory" style={{ color: "#ffca76" }}>Buddy’s Memory →</a></p>
       <button
         onClick={() => {

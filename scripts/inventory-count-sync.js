@@ -42,6 +42,7 @@ const { planNewListings, newListingsStep } = require("../lib/ebayNewListings");
 const { ordersStep } = require("../lib/ebayOrderSync");
 const { feesStep } = require("../lib/ebayFinances");
 const { EtsyConnector, TikTokShopConnector } = require("../lib/channels/apiConnectors");
+const { summarizeSyncRun, formatSyncReportLine } = require("../lib/buddy/syncProof");
 
 const CONFIRM_WORD = "SYNC_ONE_ITEM";
 const AUTO_CONFIRM_WORD = "SYNC_ALL_SAFE";
@@ -241,7 +242,19 @@ async function main() {
   printPlan(plan, args.sku);
   if (args.auto) {
     const result = await runAuto({ plan, ebay, tenantId, rest, ebayWrites: config.ebayWritesEnabled === true });
-    if (whatnot) result.whatnot = await whatnotQuantityStep({ whatnot, ebay, tenantId, blocked: plan.blocked, products, groupModes });
+    if (whatnot) {
+      result.whatnot = await whatnotQuantityStep({ whatnot, ebay, tenantId, blocked: plan.blocked, products, groupModes });
+      const created = await whatnotCreateStep({ whatnot, ebay, tenantId, blocked: plan.blocked, config });
+      result.whatnot = {
+        ...result.whatnot,
+        ebayLive: created.ebayLive,
+        alreadyOnWhatnot: created.alreadyOnWhatnot,
+        adopted: created.adopted,
+        created: created.created,
+        skipped: created.skipped,
+        failed: [...result.whatnot.failed, ...created.failed],
+      };
+    }
     // Then the recorded Etsy/TikTok listings follow the count back down (and up).
     const etsyQty = await etsyQuantityStep({ tenantId, products });
     const tiktokQty = await tiktokQuantityStep({ products });
@@ -252,8 +265,13 @@ async function main() {
       for (const a of added.added) console.log(`  NEW ${a.sku}: ${a.title} (${a.quantity})`);
       for (const h of added.held) console.log(`  HELD ${h.sku}: ${h.reason}`);
     }
+    const freshProducts = added?.added.length
+      ? await rest(`products?select=id,sku,title,quantity,status,ebay_listing_id,last_ebay_quantity&tenant_id=eq.${tenantId}&limit=5000`).catch(() => products)
+      : products;
+    const channelCreates = await channelNewItemsStep({ ebay, tenantId, products: freshProducts, blocked: plan.blocked, config });
+    if (channelCreates && Object.keys(channelCreates).length) result.channelCreates = channelCreates;
     // Orders last, with freshly read products, so a sale of an item saved a moment ago finds its SKU.
-    const orders = await ordersStep({ tenantId, rest, products: added?.added.length ? await rest(`products?select=sku,ebay_listing_id&tenant_id=eq.${tenantId}&limit=5000`).catch(() => products) : products });
+    const orders = await ordersStep({ tenantId, rest, products: freshProducts });
     if (orders) {
       result.orders = orders;
       result.failed.push(...orders.failed);
@@ -466,6 +484,86 @@ async function whatnotQuantityStep({ whatnot, ebay, tenantId, blocked, products 
   for (const f of [...s.failed, ...qty.failed]) console.log(`  WHATNOT FAILED ${f.sku || f.order || ""}: ${f.reason}`);
   console.log(`WHATNOT: orders read ${s.ordersRead}, eBay lowered ${s.ebayLowered.length}, Whatnot lowered ${qty.lowered.length}, raised ${qty.raised.length}, held ${s.held.length + qty.held.length}, failed ${s.failed.length + qty.failed.length}.`);
   return { ordersRead: s.ordersRead, ebayLowered: s.ebayLowered, lowered: qty.lowered, raised: qty.raised, held: [...s.held, ...qty.held], failed: [...s.failed, ...qty.failed] };
+}
+
+/**
+ * Whatnot leg, part 3: every live eBay item not yet on Whatnot gets created as a stock listing
+ * (buy_it_now, reserve_for_live: false, never in a show). Looks up by SKU first so duplicates
+ * cannot happen; skipped items (unknown category, missing weight, no photo) are saved for Needs Josh.
+ * Never throws.
+ */
+async function whatnotCreateStep({ whatnot, ebay, tenantId, blocked, config = {}, deps = {} }) {
+  const ws = require("../lib/whatnotSync");
+  let out = { ebayLive: (ebay.listings || []).length, alreadyOnWhatnot: 0, adopted: [], created: [], skipped: [], failed: [] };
+  if (config.whatnotCreateNewItems === false) return out;
+  try {
+    let cachedToken = null;
+    const getItem = deps.getItem || (async (itemId) => {
+      if (!cachedToken) cachedToken = await ebay.fetcher.connector._getAccessToken(tenantId);
+      return ws.getEbayItem(ebay.fetcher, cachedToken, itemId);
+    });
+    out = await ws.createMissingWhatnotItems({
+      whatnot: whatnot.whatnot,
+      syncState: whatnot.syncState,
+      listings: ebay.listings || [],
+      getItem,
+      blocked,
+      digitalSkus: config.digitalSkus || [],
+      live: deps.live !== undefined ? deps.live : true,
+      limit: deps.limit !== undefined ? deps.limit : Infinity,
+      saveSync: deps.saveSync || ws.saveState,
+      logChange: deps.logChange || logWhatnotChange,
+      catalogIndex: deps.catalogIndex || null,
+    });
+  } catch (err) {
+    out.failed.push({ reason: `Whatnot creates: ${String(err.message).slice(0, 200)}` });
+  }
+  for (const c of out.created) console.log(`  WHATNOT CREATED ${c.sku}: ${c.title} -> product ${c.productId || "(dry-run)"} ($${c.price}, qty ${c.quantity})`);
+  for (const a of out.adopted) console.log(`  WHATNOT ADOPTED ${a.sku}: already on Whatnot as product ${a.productId}`);
+  for (const s of out.skipped) console.log(`  WHATNOT SKIPPED ${s.sku}: ${s.reason}`);
+  for (const f of out.failed) console.log(`  WHATNOT CREATE FAILED ${f.sku || ""}: ${f.reason}`);
+  console.log(`WHATNOT NEW: eBay live ${out.ebayLive}, already on Whatnot ${out.alreadyOnWhatnot} (adopted ${out.adopted.length}), created ${out.created.length}, skipped ${out.skipped.length}, failed ${out.failed.length}.`);
+  return out;
+}
+
+/**
+ * Other connected stock channels (Facebook Catalog, Bonanza, Etsy, TikTok Shop, WooCommerce, Amazon):
+ * applies the same lookup-before-create new-item rule so a new eBay item reaches every connected site.
+ * Never throws.
+ */
+async function channelNewItemsStep({ ebay, tenantId, products = [], blocked, config = {}, deps = {} }) {
+  if (config.channelCreateNewItems === false) return null;
+  const { syncNewItemsToConnectedChannels } = require("../lib/channelNewItems");
+  const ws = require("../lib/whatnotSync");
+  try {
+    let cachedToken = null;
+    const getItem = deps.getItem || (async (itemId) => {
+      if (!cachedToken) cachedToken = await ebay.fetcher.connector._getAccessToken(tenantId);
+      return ws.getEbayItem(ebay.fetcher, cachedToken, itemId);
+    });
+    const byChannel = await syncNewItemsToConnectedChannels({
+      tenantId,
+      listings: ebay.listings || [],
+      products,
+      getItem,
+      blocked,
+      digitalSkus: config.digitalSkus || [],
+      live: deps.live !== undefined ? deps.live : true,
+      limit: deps.limit !== undefined ? deps.limit : Infinity,
+      env: deps.env || process.env,
+      channelState: deps.channelState || null,
+      saveState: deps.saveState || null,
+      logChange: deps.logChange || logWhatnotChange,
+      adapters: deps.adapters || null,
+    });
+    for (const [id, r] of Object.entries(byChannel)) {
+      console.log(`CHANNEL NEW (${id}): eBay live ${r.ebayLive}, already on site ${r.alreadyOnSite} (adopted ${r.adopted.length}), created ${r.created.length}, skipped ${r.skipped.length}, failed ${r.failed.length}.`);
+    }
+    return byChannel;
+  } catch (err) {
+    console.log(`CHANNEL NEW FAILED: ${String(err.message).slice(0, 200)}`);
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------- Etsy + TikTok
@@ -770,7 +868,25 @@ function logWhatnotChange(change) {
 
 /** One line per run, so anyone can see when it last ran and what it did. */
 function logRun(result, ebayLive) {
-  appendLog({ at: new Date().toISOString(), ebayLive, blocked: result.blocked, applied: result.applied, ebayChanged: result.ebayChanged || [], held: result.held, failed: result.failed, ...(result.newListings ? { newListings: result.newListings } : {}), ...(result.orders ? { orders: result.orders } : {}), ...(result.fees ? { fees: result.fees } : {}), ...(result.whatnot ? { whatnot: result.whatnot } : {}), ...(result.etsy ? { etsy: result.etsy } : {}), ...(result.tiktok ? { tiktok: result.tiktok } : {}) });
+  const entry = {
+    at: new Date().toISOString(),
+    ebayLive,
+    blocked: result.blocked,
+    applied: result.applied,
+    ebayChanged: result.ebayChanged || [],
+    held: result.held,
+    failed: result.failed,
+    ...(result.newListings ? { newListings: result.newListings } : {}),
+    ...(result.orders ? { orders: result.orders } : {}),
+    ...(result.fees ? { fees: result.fees } : {}),
+    ...(result.whatnot ? { whatnot: result.whatnot } : {}),
+    ...(result.channelCreates ? { channelCreates: result.channelCreates } : {}),
+    ...(result.etsy ? { etsy: result.etsy } : {}),
+    ...(result.tiktok ? { tiktok: result.tiktok } : {}),
+  };
+  appendLog(entry);
+  console.log(formatSyncReportLine(summarizeSyncRun(entry)));
+  return entry;
 }
 
 module.exports = {
@@ -781,6 +897,8 @@ module.exports = {
   runAuto,
   whatnotSalesStep,
   whatnotQuantityStep,
+  whatnotCreateStep,
+  channelNewItemsStep,
   makeWhatnotDbLower,
   etsySalesStep,
   etsyQuantityStep,

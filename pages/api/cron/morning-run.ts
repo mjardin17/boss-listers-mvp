@@ -636,7 +636,12 @@ export function buildMorningSteps({
     weekly_profit: async () => weeklyStep(db, tenantId, runDate, timezone, history),
     morning_message: async () => {
       const { result } = (await runTool("morning_money", {}, deps)) as any;
-      const { readLastInventorySync, formatSyncProof } = require("../../../lib/buddy/syncProof");
+      const {
+        readLastInventorySync,
+        readLastSyncReport,
+        formatSyncProof,
+        formatSyncReportLine,
+      } = require("../../../lib/buddy/syncProof");
       const keeperStep = (await db
         .from("connection_keeper_status")
         .select("status")
@@ -648,10 +653,12 @@ export function buildMorningSteps({
         sync: readLastInventorySync(),
         connections: { ok: okCount, broken: brokenCount },
       });
+      const syncReportLine = formatSyncReportLine(readLastSyncReport());
       const baseDetail = result?.message || result?.summary || JSON.stringify(result).slice(0, 1200);
       return {
-        detail: `${baseDetail}\n${syncProof}`.trim(),
+        detail: `${baseDetail}\n${syncProof}\n${syncReportLine}`.trim(),
         syncProof,
+        syncReportLine,
         morningMessage: result,
       };
     },
