@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "cards": [
+    {
+      "id": "card-oddish-lost-origin-test",
+      "frontImage": "uploads/oddish-lost-origin-test-placeholder.png",
+      "backImage": null,
+      "fields": {
+        "cardGame": "Pok\u00e9mon TCG",
+        "sport": null,
+        "league": null,
+        "player": "Oddish",
+        "team": null,
+        "set": "Sword & Shield\u2014Lost Origin",
+        "subset": null,
+        "series": null,
+        "cardNumber": "001/196",
+        "year": "2022",
+        "manufacturer": null,
+        "brand": null,
+        "parallel": null,
+        "variant": null,
+        "foil": null,
+        "holo": null,
+        "refractor": null,
+        "reverseHolo": null,
+        "serialNumber": null,
+        "printRun": null,
+        "rookieCard": null,
+        "autograph": null,
+        "memorabilia": null,
+        "patch": null,
+        "edition": null,
+        "language": null,
+        "graded": null,
+        "gradingCompany": null,
+        "grade": null,
+        "certificationNumber": null,
+        "conditionNotes": null,
+        "frontOcrText": null,
+        "backOcrText": null,
+        "identificationStatus": "confirmed"
+      },
+      "location": "Test fixture only",
+      "onHand": 1,
+      "listed": 0,
+      "needsReview": false,
+      "createdAt": "2026-11-22T00:00:00.000Z"
+    }
+  ]
+}

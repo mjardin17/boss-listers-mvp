@@ -17,7 +17,6 @@ import {
 import { getSupabaseBrowserClient } from "../saas/supabaseClient";
 import { generateKeywordMetrics } from "../../lib/youtube-keywords/scoring";
 import {
-  researchKeywordAction,
   saveKeywordAction
 } from "./actions";
 import type { KeywordMetric, SortKey } from "../../lib/youtube-keywords/types";
@@ -86,21 +85,22 @@ export default function KeywordResearchDashboard() {
   }
 
   function handleResearch() {
+    const seed = seedKeyword.trim();
+    if (seed.length < 2 || seed.length > 120) {
+      setResults([]);
+      setError("Enter a seed keyword between 2 and 120 characters.");
+      return;
+    }
     setError("");
-    startTransition(async () => {
-      if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") {
-        setResults(generateKeywordMetrics(seedKeyword));
-        return;
-      }
-
-      const response = await researchKeywordAction(seedKeyword);
-      if (!response.ok) {
+    startTransition(() => {
+      try {
+        const metrics = generateKeywordMetrics(seed);
+        setResults(metrics);
+        if (!metrics.length) setError("No keyword ideas came back for that search.");
+      } catch (researchError) {
         setResults([]);
-        setError(response.error);
-        return;
+        setError(researchError instanceof Error ? researchError.message : "Keyword research failed.");
       }
-
-      setResults(response.data);
     });
   }
 

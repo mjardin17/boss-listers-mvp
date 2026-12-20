@@ -1,6 +1,10 @@
 import { Html, Head, Main, NextScript } from "next/document";
 
-export default function Document() {
+const PAGE_MANIFESTS = { "/buddy-live": "/manifest-buddy.json", "/home": "/manifest-home.json" };
+
+export default function Document(props) {
+  // One manifest per page, so each home-screen icon opens its own page.
+  const manifest = PAGE_MANIFESTS[props.__NEXT_DATA__?.page] || "/manifest.json";
   return (
     <Html lang="en">
       <Head>
@@ -11,7 +15,7 @@ export default function Document() {
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content="Boss Listers" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <link rel="manifest" href="/manifest.json" />
+        <link rel="manifest" href={manifest} />
         <link rel="icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
       </Head>

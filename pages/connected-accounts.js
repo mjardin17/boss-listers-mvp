@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/router";
 import { requireSession, authedFetch } from "../lib/clientAuth";
 import { TENANT_OAUTH_CHANNELS } from "../lib/clientOAuthConnect";
 import ReconnectBanner from "../components/ReconnectBanner";
@@ -136,6 +137,8 @@ function toPinterestRow(p) {
 }
 
 export default function ConnectedAccountsPage() {
+  const router = useRouter();
+  const reconnectStarted = useRef(false);
   const [rows, setRows] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState({});
@@ -304,6 +307,19 @@ export default function ConnectedAccountsPage() {
     }
     TENANT_OAUTH_CHANNELS[id]?.connectFn();
   }
+
+  // Alerts and phone shortcuts may deep-link straight to this page. Reuse the
+  // same existing OAuth launchers as the Connect buttons, once per visit.
+  useEffect(() => {
+    if (!router.isReady || !requireSession() || reconnectStarted.current) return;
+    const requested = typeof router.query.connect === "string" ? router.query.connect : "";
+    if (!requested) return;
+    if (["amazon", "etsy", "tiktok-shop"].includes(requested)) return;
+    if (requested.startsWith("social-") || requested === "pinterest" || requested === "whatnot" || TENANT_OAUTH_CHANNELS[requested]) {
+      reconnectStarted.current = true;
+      void handleConnect(requested);
+    }
+  }, [router.isReady, router.query.connect]);
 
   async function handleSavePinterestBoard() {
     if (!pinterestBoardId) { setError("Choose a Pinterest board first."); return; }

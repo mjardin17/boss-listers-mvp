@@ -10,6 +10,22 @@ function json(body, status = 200) {
 }
 async function bodyOf(response) { return response.json(); }
 
+async function callPagesApi(handler, url, init = {}) {
+  const request = new Request(url, init);
+  const req = { method: request.method, headers: Object.fromEntries(request.headers), body: init.body ? JSON.parse(init.body) : {}, query: Object.fromEntries(new URL(url).searchParams), url };
+  let statusCode = 200;
+  let body = null;
+  const headers = {};
+  const res = {
+    setHeader(name, value) { headers[name] = value; return this; },
+    status(code) { statusCode = code; return this; },
+    json(value) { body = value; return this; },
+    redirect(code, target) { statusCode = code; headers.Location = target; return this; },
+  };
+  await handler(req, res);
+  return new Response(JSON.stringify(body), { status: statusCode, headers: { "Content-Type": "application/json", ...headers } });
+}
+
 async function captureEmpireRouteAnswers() {
   const envBefore = { ...process.env };
   const oldFetch = global.fetch;
@@ -83,10 +99,10 @@ async function captureEmpireRouteAnswers() {
     const sales = await import("../../app/empire/sales/route.js");
     const issues = await import("../../app/empire/issues/route.js");
     const builders = await import("../../app/empire/builders/route.js");
-    const card = await import("../../app/api/empire/card-brain/route.js");
+    const card = await import("../../pages/api/empire/card-brain.js");
     const contract = await import("../../app/empire/contract-version/route.js");
     const health = await import("../../app/empire/health/route.js");
-    const buddy = await import("../../app/api/buddy/browser/route.js");
+    const buddy = await import("../../pages/api/buddy/browser.js");
 
     results["empire-sales.json"] = await bodyOf(await sales.GET(getRequest("/empire/sales")));
     results["empire-issues.json"] = await bodyOf(await issues.GET(getRequest("/empire/issues")));
@@ -97,14 +113,14 @@ async function captureEmpireRouteAnswers() {
     const resumeRequest = { action: "resume", runId: "run-fixture-1" };
     results["empire-builders-resume-request.json"] = resumeRequest;
     results["empire-builders-resume.json"] = await bodyOf(await builders.POST(postRequest("/empire/builders", resumeRequest)));
-    results["api-empire-card-brain.json"] = await bodyOf(await card.GET(getRequest("/api/empire/card-brain")));
+    results["api-empire-card-brain.json"] = await bodyOf(await callPagesApi(card.default, "https://boss.contract.fixture/api/empire/card-brain", { headers: { "X-Empire-Key": SHARED } }));
     results["empire-contract-version.json"] = await bodyOf(await contract.GET(getRequest("/empire/contract-version")));
     results["empire-health.json"] = await bodyOf(await health.GET());
     const buddyRequestBody = { action: "run-task", task: "Read the safe fixture page." };
     results["api-buddy-browser-request.json"] = buddyRequestBody;
-    results["api-buddy-browser.json"] = await bodyOf(await buddy.POST(new Request("https://boss.contract.fixture/api/buddy/browser", {
+    results["api-buddy-browser.json"] = await bodyOf(await callPagesApi(buddy.default, "https://boss.contract.fixture/api/buddy/browser", {
       method: "POST", headers: { Authorization: `Bearer ${BUDDY}`, "Content-Type": "application/json" }, body: JSON.stringify(buddyRequestBody),
-    })));
+    }));
 
     results["empire-decision-request.json"] = { id: "decision-fixture-1" };
     const decisionPaths = [

@@ -75,7 +75,8 @@ export default function Login() {
         }
         setSession({ accessToken: auth.access_token, refreshToken: auth.refresh_token, email });
       }
-      window.location.href = "/capture";
+      const next = new URLSearchParams(window.location.search).get("next");
+      window.location.href = next && next.startsWith("/") && !next.startsWith("//") ? next : "/capture";
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {

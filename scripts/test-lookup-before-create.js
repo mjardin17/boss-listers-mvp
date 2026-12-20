@@ -456,9 +456,9 @@ test("Bonanza with a booth ID: a sold or ended item with the SKU does not block 
 // ---------------------------------------------------------------------------
 
 test("the seven store creates all run lookup-before-create through the shared guard", () => {
-  const src = read("lib/channels/apiConnectors.js");
+  const src = [read("lib/channels/apiConnectors.js"), read("lib/channels/BonanzaConnector.js"), read("lib/channels/TikTokShopConnector.js")].join("\n");
   assert.equal((src.match(/guardedCreate\(\{/g) || []).length, 7);
-  assert.equal((src.match(/require\("\.\/createGuard"\)/g) || []).length, 1);
+  assert.ok((src.match(/require\("\.\/createGuard"\)/g) || []).length >= 1);
 });
 
 // ---------------------------------------------------------------------------

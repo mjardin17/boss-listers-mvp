@@ -110,10 +110,11 @@ test("Whatnot create makes a draft only, looks up SKU first, and does not mutate
   assert.equal(calls.filter((call) => call.method === "PATCH").length, 1, "a matched existing listing is not modified");
 });
 
-test("Whatnot refuses a missing draft default or an incomplete lookup", async () => {
+test("Whatnot refuses a missing tenant, draft default, or an incomplete lookup", async () => {
   const noDefaults = new WhatnotConnector({ fetchImpl: async () => jsonResponse({ data: [], next_cursor: null }), sleep: async () => {} });
   noDefaults._getAccessToken = async () => "token";
   noDefaults.getTenantMetadata = async () => ({});
+  await assert.rejects(noDefaults.createListing({ sku: "S1", title: "item", price: 1, imageUrl: "https://images.example/a.jpg" }, { dryRun: false, confirm: "CREATE_WHATNOT_DRAFT" }), { code: "whatnot_not_connected" });
   await assert.rejects(noDefaults.createListing({ sku: "S1", title: "item", price: 1, imageUrl: "https://images.example/a.jpg" }, { tenantId: "t1", dryRun: false, confirm: "CREATE_WHATNOT_DRAFT" }), { code: "draft_configuration_missing" });
   const failLookup = new WhatnotConnector({ fetchImpl: async () => new Response("no", { status: 503 }), sleep: async () => {} });
   failLookup._getAccessToken = async () => "token";
@@ -200,6 +201,7 @@ test("Show Prep and draft routes preserve draft-only policy, owner auth, and buy
   const createRoute = read("pages/api/channels/whatnot/create-listing.js");
   const accounts = read("pages/connected-accounts.js");
   const genericTest = read("pages/api/channels/test.js");
+  const connector = read("lib/channels/WhatnotConnector.js");
   assert.match(ui, /no product was put into a Whatnot show/);
   assert.match(ui, /suggestedStartingBid/);
   assert.match(api, /new WhatnotConnector\(\)\.listShows/);
@@ -209,7 +211,10 @@ test("Show Prep and draft routes preserve draft-only policy, owner auth, and buy
   assert.match(createRoute, /requireSession/);
   assert.match(createRoute, /session\.role !== "owner"/);
   assert.match(createRoute, /CREATE_WHATNOT_DRAFT/);
-  assert.match(createRoute, /tenant_id=eq/);
+  assert.match(createRoute, /tenantId: session\.tenantId/);
+  assert.match(connector, /if \(!tenantId\) throw new WhatnotListingError\("whatnot_not_connected"/);
+  assert.match(connector, /on_conflict=tenant_id,sku/);
+  assert.match(connector, /tenant_id: tenantId/);
   assert.doesNotMatch(createRoute, /PUBLISH_LIVE|console\.(log|error)/);
   assert.match(accounts, /Create Whatnot draft/);
   assert.match(accounts, /CREATE_WHATNOT_DRAFT/);

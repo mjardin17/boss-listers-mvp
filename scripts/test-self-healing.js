@@ -520,7 +520,7 @@ test("dashboard, channels and connected-accounts pages show the reconnect warnin
 // ---------------------------------------------------------------------------
 
 test("connectors: eBay, Etsy, Amazon and TikTok token loads are guarded; Facebook, Instagram and Bonanza calls are gated", () => {
-  const src = read("lib/channels/apiConnectors.js");
+  const src = [read("lib/channels/apiConnectors.js"), read("lib/channels/BonanzaConnector.js"), read("lib/channels/TikTokShopConnector.js")].join("\n");
   for (const plat of ["ebay", "etsy", "amazon", "tiktok"]) {
     assert.match(src, new RegExp(`guardToken\\(\\{ platform: "${plat}"`), plat);
   }
@@ -530,7 +530,7 @@ test("connectors: eBay, Etsy, Amazon and TikTok token loads are guarded; Faceboo
 });
 
 test("connectors: the shared-token gate runs only on a real post, never on a dry run", () => {
-  const src = read("lib/channels/apiConnectors.js");
+  const src = [read("lib/channels/apiConnectors.js"), read("lib/channels/BonanzaConnector.js"), read("lib/channels/TikTokShopConnector.js")].join("\n");
   const gates = src.match(/envGate\("\w+"\)/g) || [];
   // Each store gates twice on a real post: once before the look-up (createListing) and once in the create body.
   assert.equal(gates.length, 6);
