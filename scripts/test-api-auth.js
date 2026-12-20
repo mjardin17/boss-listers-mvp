@@ -39,6 +39,7 @@ const PUBLIC_ALLOWLIST = new Set([
   "cron/post-check.js", // no customer session; constant-time POST_CHECK_CRON_SECRET check; reads only
   "cron/store-return.js", // constant-time STORE_RETURN_CRON_SECRET; runs consent-gated mail and drafts
   "cron/launch-check.js", // constant-time LAUNCH_CHECK_CRON_SECRET; live read-only connection checks
+  "cron/social-connections.js", // constant-time SOCIAL_CONNECTION_CRON_SECRET; refreshes tokens and performs read-only checks
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token

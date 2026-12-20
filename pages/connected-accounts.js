@@ -33,6 +33,16 @@ import ReconnectBanner from "../components/ReconnectBanner";
 
 const MARKETPLACE_IDS = ["ebay", "etsy", "amazon", "tiktok-shop", "shopify", "whatnot"];
 
+const SOCIAL_LABELS = {
+  "social-tiktok": "TikTok",
+  "social-twitter": "X",
+  "social-youtube": "YouTube",
+  "social-threads": "Threads",
+  "social-linkedin": "LinkedIn",
+  "social-instagram": "Instagram",
+  "social-facebook": "Facebook",
+};
+
 const LABELS = {
   ebay: "eBay",
   etsy: "Etsy",
@@ -46,11 +56,12 @@ const LABELS = {
 };
 
 const STATUS_META = {
-  connected: { label: "Connected", color: "#16a34a" },
-  needs_login: { label: "Needs login", color: "#d97706" },
+  connected: { label: "Working", color: "#16a34a" },
+  not_used: { label: "Not used", color: "#6b7280" },
+  needs_login: { label: "Needs one tap", color: "#d97706" },
   not_available: { label: "Not available", color: "#6b7280" },
   checking: { label: "Checking…", color: "#6b7280" },
-  error: { label: "Error", color: "#dc2626" },
+  error: { label: "Needs one tap", color: "#dc2626" },
 };
 
 function StatusPill({ status }) {
@@ -135,11 +146,27 @@ export default function ConnectedAccountsPage() {
   const [whatnotDimensionProfileId, setWhatnotDimensionProfileId] = useState("");
   const [whatnotProfiles, setWhatnotProfiles] = useState([]);
   const [whatnotDraftSku, setWhatnotDraftSku] = useState("");
+  const [pinterestBoards, setPinterestBoards] = useState([]);
+  const [pinterestBoardId, setPinterestBoardId] = useState("");
 
   const checkOne = useCallback(async (id) => {
+    if (["amazon", "etsy", "tiktok-shop"].includes(id)) {
+      const label = LABELS[id];
+      setRows((prev) => ({ ...prev, [id]: { label, status: "not_used", detail: `${label} is not used for this workspace.`, canConnect: false, canDisconnect: false } }));
+      return;
+    }
     setBusy((prev) => ({ ...prev, [id]: "checking" }));
     try {
-      if (id === "whatnot") {
+      if (id.startsWith("social-")) {
+        const platformId = id.slice("social-".length);
+        const response = await authedFetch("/api/social/status?live=true");
+        const data = await response.json();
+        if (!data.ok) throw new Error(data.error || "Could not check social login.");
+        const item = data.platforms.find((platform) => platform.id === platformId);
+        const live = item?.live?.status === "connected";
+        const status = live ? "connected" : item?.connected ? "error" : "needs_login";
+        setRows((prev) => ({ ...prev, [id]: { label: SOCIAL_LABELS[id], status, detail: item?.live?.detail || (item?.connected ? "Login needs attention." : "Not connected yet."), canConnect: Boolean(item?.configured), canDisconnect: false } }));
+      } else if (id === "whatnot") {
         const res = await authedFetch("/api/channels/whatnot/status?live=true");
         const data = await res.json();
         if (!data.ok) throw new Error(data.error);
@@ -159,6 +186,18 @@ export default function ConnectedAccountsPage() {
         const data = await res.json();
         if (!data.ok) throw new Error(data.error);
         setRows((prev) => ({ ...prev, pinterest: toPinterestRow(data) }));
+        setPinterestBoardId(data.selectedBoardId || "");
+        if (data.connected) {
+          const boardRes = await authedFetch("/api/channels/pinterest/boards");
+          const boardData = await boardRes.json();
+          if (boardData.ok) {
+            setPinterestBoards(boardData.boards || []);
+            setPinterestBoardId(boardData.selectedBoardId || data.selectedBoardId || "");
+          }
+        } else {
+          setPinterestBoards([]);
+          setPinterestBoardId("");
+        }
       } else if (id === "facebook") {
         const res = await authedFetch("/api/channels/facebook/status?live=true");
         const data = await res.json();
@@ -177,12 +216,31 @@ export default function ConnectedAccountsPage() {
     }
   }, []);
 
+  const checkSocialAll = useCallback(async () => {
+    try {
+      const response = await authedFetch("/api/social/status?live=true");
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.error || "Could not check social logins.");
+      const socialRows = {};
+      for (const [id, label] of Object.entries(SOCIAL_LABELS)) {
+        const platformId = id.slice("social-".length);
+        const item = data.platforms.find((platform) => platform.id === platformId);
+        const live = item?.live?.status === "connected";
+        socialRows[id] = { label, status: live ? "connected" : item?.connected ? "error" : "needs_login", detail: item?.live?.detail || (item?.connected ? "Login needs attention." : "Not connected yet."), canConnect: Boolean(item?.configured), canDisconnect: false };
+      }
+      setRows((prev) => ({ ...prev, ...socialRows }));
+    } catch (err) {
+      setError(err.message || "Could not check social logins.");
+    }
+  }, []);
+
   const checkAll = useCallback(async () => {
     setLoading(true);
     setError("");
     await Promise.all([...MARKETPLACE_IDS, "facebook", "bonanza", "pinterest"].map(checkOne));
+    await checkSocialAll();
     setLoading(false);
-  }, [checkOne]);
+  }, [checkOne, checkSocialAll]);
 
   useEffect(() => {
     if (!requireSession()) return;
@@ -193,6 +251,20 @@ export default function ConnectedAccountsPage() {
   }, [checkAll]);
 
   async function handleConnect(id) {
+    if (id.startsWith("social-")) {
+      const platform = id.slice("social-".length);
+      setBusy((prev) => ({ ...prev, [id]: "connecting" }));
+      try {
+        const response = await authedFetch(`/api/oauth/authorize?platform=${encodeURIComponent(platform)}`);
+        const data = await response.json();
+        if (!response.ok || !data.ok || !data.authUrl) throw new Error(data.error || "Could not start sign-in.");
+        window.location.href = data.authUrl;
+      } catch (err) {
+        setError(err.message || "Could not start sign-in.");
+        setBusy((prev) => ({ ...prev, [id]: null }));
+      }
+      return;
+    }
     if (id === "whatnot") {
       if (!whatnotToken) { setError("Paste the Whatnot personal access token first."); return; }
       setBusy((prev) => ({ ...prev, whatnot: "connecting" }));
@@ -231,6 +303,25 @@ export default function ConnectedAccountsPage() {
       return;
     }
     TENANT_OAUTH_CHANNELS[id]?.connectFn();
+  }
+
+  async function handleSavePinterestBoard() {
+    if (!pinterestBoardId) { setError("Choose a Pinterest board first."); return; }
+    setBusy((prev) => ({ ...prev, pinterest: "savingBoard" }));
+    setError("");
+    try {
+      const response = await authedFetch("/api/channels/pinterest/boards", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardId: pinterestBoardId }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Pinterest board.");
+      setNotice(`Pinterest board saved${data.boardName ? `: ${data.boardName}` : ""}.`);
+    } catch (err) {
+      setError(err.message || "Could not save Pinterest board.");
+    } finally {
+      setBusy((prev) => ({ ...prev, pinterest: null }));
+    }
   }
 
   async function handleSaveWhatnotSettings() {
@@ -295,7 +386,7 @@ export default function ConnectedAccountsPage() {
     }
   }
 
-  const orderedIds = [...MARKETPLACE_IDS, "facebook", "bonanza", "pinterest"];
+  const orderedIds = [...MARKETPLACE_IDS, "facebook", "bonanza", "pinterest", ...Object.keys(SOCIAL_LABELS)];
 
   return (
     <div className="app-shell">
@@ -339,6 +430,19 @@ export default function ConnectedAccountsPage() {
                 <StatusPill status={row.status} />
               </div>
               <p style={{ fontSize: 13, color: "#4b5563", minHeight: 40 }}>{row.detail}</p>
+              {id === "pinterest" && row.status === "connected" && (
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "end", margin: "8px 0 12px" }}>
+                  <label style={{ display: "grid", gap: 4, fontSize: 12 }}>Default Pinterest board
+                    <select value={pinterestBoardId} onChange={(event) => setPinterestBoardId(event.target.value)} style={{ padding: 8 }}>
+                      <option value="">Choose a board</option>
+                      {pinterestBoards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" disabled={isBusy || !pinterestBoardId} onClick={handleSavePinterestBoard}>
+                    {busy.pinterest === "savingBoard" ? "Saving…" : "Save board"}
+                  </button>
+                </div>
+              )}
               {id === "whatnot" && (
                 <div style={{ display: "grid", gap: 8, margin: "8px 0 12px" }}>
                   <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
