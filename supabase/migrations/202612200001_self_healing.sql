@@ -9,7 +9,7 @@
 create table if not exists public.store_connection_health (
   id          uuid primary key default gen_random_uuid(),
   tenant_id   uuid not null references public.tenants (id) on delete cascade,
-  platform    text not null check (platform in ('ebay','etsy','amazon','tiktok','facebook','instagram','bonanza')),
+  platform    text not null check (platform in ('ebay','etsy','amazon','tiktok','facebook','instagram','bonanza','whatnot','pinterest','youtube','shopify','x','threads','mercari','poshmark','walmart','google_merchant','woocommerce')),
   status      text not null check (status in ('ok','needs_reconnect','down','not_connected','unknown')),
   reason_code text,
   checked_at  timestamptz not null default now(),
