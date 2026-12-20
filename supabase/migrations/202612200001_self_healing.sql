@@ -2,7 +2,7 @@
 -- Self-healing: per-store connection health, and retry bookkeeping on
 -- recorded posts.
 --
--- NOT APPLIED BY THE REPO. The owner applies it in Supabase. Until then the
+-- APPLIED to Boss listers prod 2026-12-20 (Josh approved). Until applied the
 -- app works and reports the health table as unavailable.
 -- ============================================================
 
@@ -33,3 +33,6 @@ create policy "store_health_tenant_read"
 
 alter table public.marketplace_listings
   add column if not exists check_attempts integer not null default 0;
+
+grant select, insert, update, delete on public.store_connection_health to service_role;
+grant select on public.store_connection_health to authenticated;
