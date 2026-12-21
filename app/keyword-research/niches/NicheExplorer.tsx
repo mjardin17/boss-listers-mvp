@@ -12,7 +12,7 @@ import {
   Radar,
   Star
 } from "lucide-react";
-import { getSupabaseBrowserClient } from "../../saas/supabaseClient";
+import { getValidSession } from "../../../lib/clientAuth";
 import { generateTopPerformingNiches } from "../../../lib/youtube-keywords/niches";
 import { getTopPerformingNiches, trackNicheAction } from "./actions";
 import type {
@@ -49,25 +49,10 @@ function competitionRank(level: CompetitionLevel) {
 }
 
 async function getAccessToken() {
-  if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") {
-    return "playwright-mock-token";
-  }
-
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) throw new Error("Supabase is not configured.");
-
-  let session = (await supabase.auth.getSession()).data.session;
-  if (!session) {
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    session = data.session;
-  }
-
-  if (!session?.access_token) {
-    throw new Error("Unable to start a Supabase session.");
-  }
-
-  return session.access_token;
+  if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") return "playwright-mock-token";
+  const session = await getValidSession("/keyword-research/niches");
+  if (!session?.accessToken) throw new Error("Sign in to track niches.");
+  return session.accessToken;
 }
 
 export default function NicheExplorer() {
@@ -146,10 +131,7 @@ export default function NicheExplorer() {
     setTrackingNiche(niche.nicheName);
 
     try {
-      if (
-        process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1" ||
-        !getSupabaseBrowserClient()
-      ) {
+      if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") {
         setTrackedNiches((current) => ({
           ...current,
           [niche.nicheName]: true

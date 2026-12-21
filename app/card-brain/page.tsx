@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getSupabaseBrowserClient } from "../saas/supabaseClient";
+import { authedFetch, getValidSession } from "../../lib/clientAuth";
 import imageCompression from "browser-image-compression";
 
 type CardFields = { set?: string | null; cardNumber?: string | null; name?: string | null; player?: string | null; variant?: string | null; edition?: string | null; language?: string | null; graded?: boolean | null; gradingCompany?: string | null; grade?: string | null; conditionNotes?: string | null; [key: string]: unknown };
@@ -12,18 +12,6 @@ type Rules = { rawLowPercent: number | null; rawHighPercent: number | null; grad
 const CARD_BRAIN_GRADES = ["10", "9", "8", "7"] as const;
 type EditFields = { set: string; cardNumber: string; variant: string; language: string; graded: string; gradingCompany: string; grade: string };
 
-async function accessToken() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) throw new Error("Supabase auth is not configured for this workspace.");
-  let session = (await supabase.auth.getSession()).data.session;
-  if (!session) {
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    session = data.session;
-  }
-  if (!session?.access_token) throw new Error("Could not start an authenticated session.");
-  return session.access_token;
-}
 function money(value: unknown) { return typeof value === "number" && Number.isFinite(value) ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value) : "—"; }
 function priceLabel(result: any) { return result?.market == null ? "Unavailable" : money(result.market); }
 function editDefaults(fields: CardFields): EditFields {
@@ -31,7 +19,6 @@ function editDefaults(fields: CardFields): EditFields {
 }
 
 export default function CardBrainPage() {
-  const [token, setToken] = useState("");
   const [fronts, setFronts] = useState<File[]>([]);
   const [backs, setBacks] = useState<File[]>([]);
   const [batch, setBatch] = useState<Batch | null>(null);
@@ -48,15 +35,13 @@ export default function CardBrainPage() {
   const [error, setError] = useState("");
 
   const request = useCallback(async (url: string, init: RequestInit = {}) => {
-    const currentToken = token || await accessToken();
-    if (!token) setToken(currentToken);
-    const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${currentToken}`);
-    const response = await fetch(url, { ...init, headers });
+    const session = await getValidSession("/card-brain");
+    if (!session?.accessToken) throw new Error("Sign in to use Card Brain.");
+    const response = await authedFetch(url, init, "/card-brain");
     const data = await response.json();
     if (!response.ok || data.ok === false) throw new Error(data.error || `Request failed (${response.status}).`);
     return data;
-  }, [token]);
+  }, []);
   const loadBatch = useCallback(async (id: string) => {
     const data = await request(`/api/card-brain/batches/${id}`);
     setBatch(data.batch);
@@ -185,7 +170,7 @@ export default function CardBrainPage() {
         const values = editFields[item.id] || editDefaults(current);
         const candidates = item.identification?.candidates || [];
         return <article key={item.id} className="rounded-2xl border border-zinc-700 bg-zinc-950 p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-bold">Photo {item.ordinal}: {item.filename}</p><p className="mt-1 text-xs text-amber-200">{item.error || item.identification?.error || "Manual confirmation required."}</p></div><span className="rounded-lg bg-zinc-800 px-2 py-1 text-xs capitalize">{item.identification?.status || item.status}</span></div>
-          <div className="mt-3 flex flex-wrap gap-3"><CardPhoto token={token} batchId={batch.id} itemId={item.id} side="front" /><CardPhoto token={token} batchId={batch.id} itemId={item.id} side="back" optional /></div>
+          <div className="mt-3 flex flex-wrap gap-3"><CardPhoto batchId={batch.id} itemId={item.id} side="front" /><CardPhoto batchId={batch.id} itemId={item.id} side="back" optional /></div>
           {candidates.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{candidates.map((candidate, index) => <button key={`${candidate.set}-${candidate.cardNumber}-${index}`} onClick={() => { setSelectedCandidates((old) => ({ ...old, [item.id]: candidate })); updateEdit(item.id, editDefaults(candidate)); }} className="rounded-lg border border-zinc-700 px-3 py-2 text-left text-xs hover:border-emerald-400"><b>{candidate.name || candidate.player || "Card candidate"}</b><span className="block text-zinc-400">{candidate.set || "Set unknown"} · #{candidate.cardNumber || "?"} · {candidate.variant || "variant unknown"}</span>{typeof candidate.similarity === "number" && <span className="block text-zinc-500">cosine similarity {candidate.similarity.toFixed(3)} (not confidence)</span>}</button>)}</div>}
           <div className="mt-4 grid gap-3 sm:grid-cols-4">{([["set", "Set"], ["cardNumber", "Card number"], ["variant", "Variant / finish"], ["language", "Language"]] as const).map(([field, label]) => <label key={field} className="text-xs font-semibold text-zinc-400">{label}<input value={values[field]} onChange={(event) => updateEdit(item.id, { ...values, [field]: event.target.value })} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-2.5 text-sm text-white" /></label>)}
             <label className="text-xs font-semibold text-zinc-400">Grade status<select value={values.graded} onChange={(event) => updateEdit(item.id, { ...values, graded: event.target.value })} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 p-2.5 text-sm text-white"><option value="unknown">Not confirmed</option><option value="raw">Raw / ungraded</option><option value="graded">Graded / slabbed</option></select></label>
@@ -216,19 +201,18 @@ function PriceCard({ title, result, detail }: { title: string; result: any; deta
   return <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3"><p className="text-xs font-bold">{title}</p><p className="mt-1 text-lg font-black">{priceLabel(result)}</p><p className="mt-1 text-[11px] leading-4 text-zinc-500">{result?.explanation || detail || "No price data returned."}</p></div>;
 }
 
-function CardPhoto({ token, batchId, itemId, side, optional = false }: { token: string; batchId: string; itemId: string; side: "front" | "back"; optional?: boolean }) {
+function CardPhoto({ batchId, itemId, side, optional = false }: { batchId: string; itemId: string; side: "front" | "back"; optional?: boolean }) {
   const [source, setSource] = useState("");
   const [missing, setMissing] = useState(false);
   useEffect(() => {
     let active = true;
     let objectUrl = "";
-    if (!token) return () => { active = false; };
-    void fetch(`/api/card-brain/batches/${batchId}/images/${itemId}?side=${side}`, { headers: { Authorization: `Bearer ${token}` } })
+    void authedFetch(`/api/card-brain/batches/${batchId}/images/${itemId}?side=${side}`, {}, "/card-brain")
       .then(async (response) => { if (!response.ok) throw new Error("Photo unavailable"); return response.blob(); })
       .then((blob) => { if (active) { objectUrl = URL.createObjectURL(blob); setSource(objectUrl); } })
       .catch(() => { if (active) setMissing(true); });
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [token, batchId, itemId, side]);
+  }, [batchId, itemId, side]);
   if (missing && optional) return null;
   return source ? <img src={source} alt={`${side} of uploaded card`} className="h-44 w-32 rounded-lg border border-zinc-700 bg-zinc-900 object-contain" /> : <div className="flex h-44 w-32 items-center justify-center rounded-lg border border-dashed border-zinc-700 bg-zinc-900 px-2 text-center text-xs text-zinc-500">{missing ? `${side} photo unavailable` : `Loading ${side} photo…`}</div>;
 }

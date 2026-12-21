@@ -14,7 +14,7 @@ import {
   Sparkles,
   TrendingUp
 } from "lucide-react";
-import { getSupabaseBrowserClient } from "../saas/supabaseClient";
+import { getValidSession } from "../../lib/clientAuth";
 import { generateKeywordMetrics } from "../../lib/youtube-keywords/scoring";
 import {
   saveKeywordAction
@@ -33,21 +33,9 @@ const columns: Array<{ key: SortKey; label: string; align?: "left" | "right" }> 
 ];
 
 async function getAccessToken() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) throw new Error("Supabase is not configured.");
-
-  let session = (await supabase.auth.getSession()).data.session;
-  if (!session) {
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    session = data.session;
-  }
-
-  if (!session?.access_token) {
-    throw new Error("Unable to start a Supabase session.");
-  }
-
-  return session.access_token;
+  const session = await getValidSession("/keyword-research");
+  if (!session?.accessToken) throw new Error("Sign in to save keywords.");
+  return session.accessToken;
 }
 
 export default function KeywordResearchDashboard() {
