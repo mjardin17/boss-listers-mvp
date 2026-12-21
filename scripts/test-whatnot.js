@@ -6,6 +6,7 @@ const { WhatnotConnector, WHATNOT_API_BASE, normalizeOrderItem, orderIsSale, saf
 const health = require("../lib/channels/connectionHealth");
 const { prepareShowItems, median, normalizeShowDate } = require("../lib/whatnotShowPrep");
 const { runScheduledLaunchMonitor } = require("../lib/launchMonitor");
+const whatnotSync = require("../lib/whatnotSync");
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 
 class TestWhatnotConnector extends WhatnotConnector {
@@ -22,6 +23,105 @@ test("Whatnot uses the production Seller REST v2 base and validates PAT shape wi
   assert.equal(safeTokenShape("personal-token-123"), true);
   assert.equal(safeTokenShape("with whitespace"), false);
   assert.equal(safeTokenShape("x".repeat(4097)), false);
+});
+
+test("legacy 15-minute Whatnot sync uses the real connector with WHATNOT_API_TOKEN and no tenant id", async () => {
+  const previousToken = process.env.WHATNOT_API_TOKEN;
+  const previousFetch = global.fetch;
+  process.env.WHATNOT_API_TOKEN = "env-whatnot-token";
+  const calls = [];
+  global.fetch = async (url, options = {}) => {
+    const parsed = new URL(url);
+    const method = options.method || "GET";
+    const body = options.body ? JSON.parse(options.body) : null;
+    calls.push({ path: `${parsed.pathname}${parsed.search}`, method, body, auth: options.headers?.Authorization });
+    if (parsed.pathname === `${new URL(WHATNOT_API_BASE).pathname}/products` && method === "GET") {
+      return jsonResponse({ data: [{ id: "existing-product", external_id: "SKU-1" }], next_cursor: null });
+    }
+    if (parsed.pathname.endsWith("/users/me") && method === "GET") return jsonResponse({ id: "seller-1", username: "josh", display_name: "Josh" });
+    if (parsed.pathname.endsWith("/orders") && method === "GET") {
+      return jsonResponse({ data: [{ id: "order-1", status: "paid", created_at: new Date().toISOString() }], next_cursor: null });
+    }
+    if (parsed.pathname.endsWith("/orders/order-1/items") && method === "GET") {
+      return jsonResponse({ data: [{ id: "line-1", product_id: "existing-product", quantity: 1 }], next_cursor: null });
+    }
+    if (parsed.pathname.endsWith("/variants") && method === "GET") {
+      return jsonResponse({ data: [{ id: parsed.pathname.includes("created-product") ? "created-variant" : "existing-variant", inventory: { available_quantity: 4 } }], next_cursor: null });
+    }
+    if (parsed.pathname.endsWith("/inventory/set") && method === "POST") {
+      return jsonResponse({ results: (body.items || []).map((item) => ({ variant_id: item.variant_id, status: "applied", previous_quantity: 1, new_quantity: item.quantity })) }, 207);
+    }
+    if (parsed.pathname.endsWith("/products") && method === "POST") return jsonResponse({ id: "created-product", url: "https://whatnot.example/created" }, 201);
+    if (parsed.pathname.endsWith("/variants") && method === "PATCH") return jsonResponse({ variants: body.variants }, 207);
+    if (parsed.pathname.endsWith("/merchandising/products/created-product") && method === "POST") return jsonResponse({ transaction_type: "buy_it_now" });
+    throw new Error(`Unexpected legacy Whatnot request: ${method} ${parsed.pathname}`);
+  };
+  try {
+    const connector = new WhatnotConnector();
+    assert.equal(connector.getConnectionStatus instanceof Function, true);
+    assert.equal((await connector.getConnectionStatus()).status, "configuration_required");
+    const probe = await connector.testConnection();
+    assert.equal(probe.status, "connected");
+    assert.match(probe.detail, /@josh/);
+    const catalog = await whatnotSync.loadWhatnotCatalogIndex(connector);
+    assert.equal(catalog.byExternalId.get("SKU-1").id, "existing-product");
+    const quantities = await whatnotSync.pushWhatnotQuantities({
+      whatnot: connector,
+      syncState: { items: { "SKU-1": { productId: "existing-product", quantity: 4, createdAt: new Date().toISOString() } } },
+      ebayMap: new Map(),
+      listingIdFor: () => null,
+      whyGone: async () => "sold",
+    });
+    assert.equal(quantities.lowered.length, 1);
+    assert.equal(calls.some((call) => call.method === "POST" && call.path.endsWith("/inventory/set") && call.body.items[0].quantity === 0), true);
+    const orders = await whatnotSync.applyWhatnotOrders({
+      whatnot: connector,
+      syncState: { items: { "SKU-1": { productId: "existing-product", createdAt: new Date().toISOString() } } },
+      ordersState: { checkpoint: null, orders: {}, items: {} },
+      ebayMap: new Map([["listing-1", 1]]),
+      listingIdFor: () => "listing-1",
+      enabled: false,
+    });
+    assert.equal(orders.ordersRead, 1);
+    assert.equal(orders.held.length, 1);
+    const listing = await connector.createListing({
+      title: "Sync-compatible card",
+      sku: "SKU-2",
+      price: 12,
+      quantity: 2,
+      category_id: "265",
+      dimension_profile: { dimensions: { length: 6, width: 4, height: 1 }, weight: { value: 4, unit: "ounce" } },
+      image_urls: ["https://images.example/card.jpg"],
+    }, { dryRun: false, confirm: "PUBLISH_LIVE" });
+    assert.deepEqual({ ok: listing.ok, published: listing.published, listingId: listing.listingId }, { ok: true, published: true, listingId: "created-product" });
+    assert.ok(calls.some((call) => call.method === "POST" && call.path.endsWith("/inventory/set")));
+    assert.ok(calls.some((call) => call.method === "GET" && call.path.startsWith(`${new URL(WHATNOT_API_BASE).pathname}/orders`)));
+    assert.ok(calls.every((call) => call.auth === "Bearer env-whatnot-token"));
+    assert.ok(calls.every((call) => !call.path.includes("whatnot_product_links")));
+  } finally {
+    global.fetch = previousFetch;
+    if (previousToken === undefined) delete process.env.WHATNOT_API_TOKEN;
+    else process.env.WHATNOT_API_TOKEN = previousToken;
+  }
+});
+
+test("tenant-scoped Whatnot requests never fall back to WHATNOT_API_TOKEN", async () => {
+  const previousToken = process.env.WHATNOT_API_TOKEN;
+  process.env.WHATNOT_API_TOKEN = "shared-env-token";
+  const calls = [];
+  const connector = new WhatnotConnector({ fetchImpl: async (...args) => { calls.push(args); return jsonResponse({}); } });
+  connector._getAccessToken = async () => { throw Object.assign(new Error("tenant token unavailable"), { code: "tenant_token_unavailable" }); };
+  health.setStoreForTests({ async upsertHealth() {} });
+  try {
+    await assert.rejects(connector.request("GET", "/products", { tenantId: "tenant-1" }), { code: "tenant_auth_required" });
+    await assert.rejects(connector.syncInventory([{ variant_id: "variant-1", quantity: 2 }], { tenantId: "tenant-1" }), { code: "tenant_auth_required" });
+    await assert.rejects(connector.createListing({ sku: "S1", title: "Card", price: 2, imageUrl: "https://images.example/card.jpg" }, { tenantId: "tenant-1", dryRun: false, confirm: "CREATE_WHATNOT_DRAFT", sleep: async () => {} }), { code: "tenant_token_unavailable" });
+    assert.equal(calls.length, 0);
+  } finally {
+    health.setStoreForTests(null);
+    if (previousToken === undefined) delete process.env.WHATNOT_API_TOKEN;
+    else process.env.WHATNOT_API_TOKEN = previousToken;
+  }
 });
 
 test("Whatnot token probe sends Bearer auth and returns only seller display metadata", async () => {
@@ -114,7 +214,7 @@ test("Whatnot refuses a missing tenant, draft default, or an incomplete lookup",
   const noDefaults = new WhatnotConnector({ fetchImpl: async () => jsonResponse({ data: [], next_cursor: null }), sleep: async () => {} });
   noDefaults._getAccessToken = async () => "token";
   noDefaults.getTenantMetadata = async () => ({});
-  await assert.rejects(noDefaults.createListing({ sku: "S1", title: "item", price: 1, imageUrl: "https://images.example/a.jpg" }, { dryRun: false, confirm: "CREATE_WHATNOT_DRAFT" }), { code: "whatnot_not_connected" });
+  await assert.rejects(noDefaults.createListing({ sku: "S1", title: "item", price: 1, imageUrl: "https://images.example/a.jpg" }, { dryRun: false, confirm: "CREATE_WHATNOT_DRAFT" }), { code: "whatnot_not_configured" });
   await assert.rejects(noDefaults.createListing({ sku: "S1", title: "item", price: 1, imageUrl: "https://images.example/a.jpg" }, { tenantId: "t1", dryRun: false, confirm: "CREATE_WHATNOT_DRAFT" }), { code: "draft_configuration_missing" });
   const failLookup = new WhatnotConnector({ fetchImpl: async () => new Response("no", { status: 503 }), sleep: async () => {} });
   failLookup._getAccessToken = async () => "token";

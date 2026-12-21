@@ -72,6 +72,15 @@ test("live posting passes dryRun:false and confirm, and keeps the platform's own
   assert.deepStrictEqual(out.instagram, { success: true, listingId: "IG1", url: "https://instagram.test/p/IG1" });
 });
 
+test("Whatnot live poster uses the tenant draft approval without dropping tenant scope", async () => {
+  let call;
+  const poster = new MultiPlatformPoster();
+  poster.whatnot = { async createListing(product, options) { call = { product, options }; return { ok: true, draft: true, published: false, id: "draft-1", url: "https://whatnot.example/draft-1" }; } };
+  await poster.postToAllPlatforms("tenant-1", { sku: "S1", title: "Card", price: 10, quantity: 1, image_url: "https://img.example/card.jpg" }, ["whatnot"], { live: true });
+  assert.equal(call.product.tenantId, "tenant-1");
+  assert.deepEqual([call.options.dryRun, call.options.confirm], [false, "CREATE_WHATNOT_DRAFT"]);
+});
+
 test("a live platform that returns no id is not reported as posted", async () => {
   const poster = new MultiPlatformPoster();
   poster.shopify = { createListing: async () => ({}) };

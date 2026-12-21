@@ -140,10 +140,24 @@ test("runDueStockSyncs: a tenant with automatic sync on and a due eBay connectio
   assert.deepEqual({ synced: out.synced, failed: out.failed, notDue: out.notDue }, { synced: 1, failed: 0, notDue: 0 });
 });
 
-test("runDueStockSyncs: Whatnot runs after the other connected stock sources on the same schedule", async () => {
+test("runDueStockSyncs ignores Whatnot unless the tenant engine is explicitly enabled", async () => {
   const calls = [];
   const out = await sched.runDueStockSyncs({
     env: {},
+    store: fakeStore({ autoSyncTenants: ["t1"], connections: [{ tenantId: "t1", marketplace: "whatnot" }] }),
+    runners: { whatnot: async () => { calls.push("whatnot"); } },
+    trialStatusFor: freeTrial,
+    now: nowDate,
+  });
+  assert.deepEqual(calls, []);
+  assert.equal(out.checked, 0);
+  assert.equal(out.synced, 0);
+});
+
+test("runDueStockSyncs: explicitly enabled Whatnot runs after the other connected stock sources", async () => {
+  const calls = [];
+  const out = await sched.runDueStockSyncs({
+    env: { WHATNOT_TENANT_INVENTORY_SYNC_ENABLED: "true" },
     store: fakeStore({ autoSyncTenants: ["t1"], connections: [
       { tenantId: "t1", marketplace: "whatnot" },
       { tenantId: "t1", marketplace: "shopify" },
@@ -536,6 +550,57 @@ test("runShopifyInventorySync: updates an existing SKU and creates a new one, bo
   assert.equal(writes[0].body.trigger_source, "scheduled");
 });
 
+test("runWhatnotInventorySync is off unless explicitly enabled", async () => {
+  const result = await engine.runWhatnotInventorySync({
+    tenantId: "tenant-whatnot",
+    deps: { env: {}, restCall: async () => { throw new Error("disabled sync must not read or write"); } },
+  });
+  assert.equal(result.skipped, "disabled_by_default");
+  assert.equal(result.whatnotUpdated, 0);
+  assert.equal(result.otherSitesUpdated, 0);
+});
+
+test("runWhatnotInventorySync skips missing/null stock and only pushes known quantities", async () => {
+  const calls = [];
+  const result = await engine.runWhatnotInventorySync({
+    tenantId: "tenant-whatnot",
+    deps: {
+      env: { WHATNOT_TENANT_INVENTORY_SYNC_ENABLED: "true" },
+      connector: {
+        async importOrders() { return []; },
+        async setInventory(items) { calls.push(["whatnot", items]); return { results: items.map(() => ({ status: "applied" })) }; },
+      },
+      ebay: { async updateInventoryQuantityForSku(...args) { calls.push(["ebay", args]); return { updated: true }; } },
+      shopify: { async updateVariantQuantity(...args) { calls.push(["shopify", args]); return { updated: true }; } },
+      restCall: async (path) => {
+        if (path.startsWith("/whatnot_order_sync_state?")) return [{ baseline_at: "2026-12-18T00:00:00.000Z", last_seen_at: "2026-12-18T00:00:00.000Z" }];
+        if (path.startsWith("/products?")) return [
+          { sku: "NULL", quantity: null, shopify_variant_id: "variant-null" },
+          { sku: "MISSING", shopify_variant_id: "variant-missing" },
+          { sku: "ZERO", quantity: 0, shopify_variant_id: "variant-zero" },
+        ];
+        if (path.startsWith("/whatnot_product_links?")) return [
+          { sku: "NULL", whatnot_variant_id: "v-null" },
+          { sku: "MISSING", whatnot_variant_id: "v-missing" },
+          { sku: "ZERO", whatnot_variant_id: "v-zero" },
+        ];
+        if (path.startsWith("/tenant_marketplace_connections?")) return [
+          { marketplace: "ebay", environment: "production" },
+          { marketplace: "shopify", environment: "production" },
+        ];
+        if (path.startsWith("/whatnot_show_prep_runs?")) return [];
+        return null;
+      },
+      syncService: { async recordSyncLog() {} },
+    },
+  });
+  assert.equal(result.whatnotUpdated, 1);
+  assert.equal(result.otherSitesUpdated, 2);
+  assert.deepEqual(calls.find(([site]) => site === "whatnot")[1].map((item) => [item.sku, item.quantity]), [["ZERO", 0]]);
+  assert.deepEqual(calls.filter(([site]) => site === "ebay").map(([, args]) => [args[1], args[2]]), [["ZERO", 0]]);
+  assert.deepEqual(calls.filter(([site]) => site === "shopify").map(([, args]) => [args[1], args[2]]), [["variant-zero", 0]]);
+});
+
 test("runWhatnotInventorySync: paid Whatnot orders apply once, advance watermark, and push exact stock to all linked sites", async () => {
   const calls = [];
   const orderCreatedAt = new Date(Date.now() - 60_000).toISOString();
@@ -544,6 +609,7 @@ test("runWhatnotInventorySync: paid Whatnot orders apply once, advance watermark
     tenantId: "tenant-whatnot",
     trigger: "scheduled",
     deps: {
+      env: { WHATNOT_TENANT_INVENTORY_SYNC_ENABLED: "true" },
       connector: {
         async importOrders(args) { calls.push(["importOrders", args]); return [{ id: "order-1", status: "paid", total: 12, currency: "USD", createdAt: orderCreatedAt, items: [{ sku: "SKU-1", quantity: 1, unitPrice: 12 }] }]; },
         async setInventory(items) { calls.push(["whatnot", items]); return { results: [{ status: "applied" }] }; },
