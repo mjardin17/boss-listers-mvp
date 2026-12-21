@@ -10,7 +10,7 @@ process.env.CARD_BRAIN_DATA_DIR = DATA_DIR;
 process.env.CARDBRAIN_SOLD_COMPS_API_KEY = '';
 process.env.CARDBRAIN_SOLD_COMPS_API_URL = '';
 process.env.PRICECHARTING_API_TOKEN = '';
-const { tcgdexPrice, robustMedian, withoutOutliers, getCardSourcePrices } = require('../lib/cardBrainPricing');
+const { tcgdexPrice, robustMedian, withoutOutliers, getCardSourcePrices, GRADERS, GRADES } = require('../lib/cardBrainPricing');
 const { validateRules, calculateOfferItem } = require('../lib/cardBrainOffers');
 const { isProhibitedForSale } = require('../lib/cardSaleSafety');
 const { createBatch, startBatchUpload, appendBatchUpload, completeBatchUpload, getBatch, getBatchImage } = require('../lib/cardBrainBatch');
@@ -106,7 +106,68 @@ test('sold-comp aggregation uses exact raw/grade slot and outlier-trimmed low ba
   assert.equal(response.combined.lowConfidenceValue, 1);
   assert.equal(response.soldComps.raw.status, 'verified_sales');
   assert.ok(calls.includes('raw'));
-  assert.ok(calls.includes('PSA 9'));
+  assert.deepEqual(GRADERS, ['PSA', 'BGS', 'CGC', 'SGC']);
+  assert.deepEqual(GRADES, ['10', '9', '8', '7']);
+  assert.equal(GRADERS.length * GRADES.length, 16);
+  for (const grader of GRADERS) {
+    assert.equal(Object.keys(response.soldComps[grader]).length, GRADES.length);
+    assert.equal(Object.keys(response.pricecharting[grader]).length, GRADES.length);
+    for (const grade of GRADES) {
+      assert.ok(calls.includes(`${grader} ${grade}`), `SoldComps requested ${grader} ${grade}`);
+      assert.equal(response.soldComps[grader][grade].status, 'verified_sales', `${grader} ${grade} mock sales are surfaced`);
+    }
+  }
+});
+
+test('grade 7 sold-comp selection stays on the exact confirmed grader and grade', async () => {
+  const oldKey = process.env.CARDBRAIN_SOLD_COMPS_API_KEY;
+  const oldUrl = process.env.CARDBRAIN_SOLD_COMPS_API_URL;
+  process.env.CARDBRAIN_SOLD_COMPS_API_KEY = 'unit-test-key';
+  process.env.CARDBRAIN_SOLD_COMPS_API_URL = 'https://sold.invalid/api';
+  try {
+    const result = await getCardSourcePrices({ set: 'Set', cardNumber: '4', variant: 'normal', graded: true, gradingCompany: 'BGS', grade: '7' }, 'set-4', { fetchImpl: async (input) => {
+      const url = new URL(input);
+      if (url.hostname === 'api.tcgdex.net') return { ok: false, status: 404 };
+      const price = url.searchParams.get('grade') === 'BGS 7' ? 77 : url.searchParams.get('grade') === 'PSA 7' ? 17 : 5;
+      return { ok: true, json: async () => ({ currency: 'USD', sales: [{ price, currency: 'USD' }] }) };
+    } });
+    assert.equal(result.soldComps.BGS['7'].market, 77);
+    assert.equal(result.soldComps.PSA['7'].market, 17);
+    assert.equal(result.combined.market, 77);
+    assert.deepEqual(result.combined.sources, ['sold_comps']);
+  } finally {
+    if (oldKey === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_KEY; else process.env.CARDBRAIN_SOLD_COMPS_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_URL; else process.env.CARDBRAIN_SOLD_COMPS_API_URL = oldUrl;
+  }
+});
+
+test('Card Brain price grid renders grades 10, 9, 8, 7 in that order', async () => {
+  const page = await fs.readFile(path.join(__dirname, '..', 'app/card-brain/page.tsx'), 'utf8');
+  assert.match(page, /CARD_BRAIN_GRADES = \["10", "9", "8", "7"\]/);
+  assert.match(page, /CARD_BRAIN_GRADES\.map\(\(grade\)/);
+});
+
+test('PriceCharting Grade 7-7.5 tier stays blank for every grader with the same non-substitution explanation', async () => {
+  const oldToken = process.env.PRICECHARTING_API_TOKEN;
+  const oldKey = process.env.CARDBRAIN_SOLD_COMPS_API_KEY;
+  const oldUrl = process.env.CARDBRAIN_SOLD_COMPS_API_URL;
+  process.env.PRICECHARTING_API_TOKEN = 'unit-test-pricecharting-token';
+  delete process.env.CARDBRAIN_SOLD_COMPS_API_KEY;
+  delete process.env.CARDBRAIN_SOLD_COMPS_API_URL;
+  try {
+    const result = await getCardSourcePrices({}, null, { fetchImpl: async () => { throw new Error('No provider call expected without card identity.'); } });
+    const explanation = result.pricecharting.PSA['7'].explanation;
+    assert.match(explanation, /intentionally left blank rather than substituting another grade/i);
+    for (const grader of GRADERS) {
+      assert.equal(result.pricecharting[grader]['7'].status, 'unavailable');
+      assert.equal(result.pricecharting[grader]['7'].market, null);
+      assert.equal(result.pricecharting[grader]['7'].explanation, explanation);
+    }
+  } finally {
+    if (oldToken === undefined) delete process.env.PRICECHARTING_API_TOKEN; else process.env.PRICECHARTING_API_TOKEN = oldToken;
+    if (oldKey === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_KEY; else process.env.CARDBRAIN_SOLD_COMPS_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_URL; else process.env.CARDBRAIN_SOLD_COMPS_API_URL = oldUrl;
+  }
 });
 
 test('durable upload stages bounded chunks, resumes by index, and isolates tenants', async (t) => {
