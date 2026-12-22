@@ -17,6 +17,7 @@ export default async function handler(req, res) {
       accountIdentifier: profile.username ? `@${profile.username}` : stored.accountIdentifier,
       apiEnvironment: credentials.apiEnvironment,
       scopes: credentials.scopes,
+      selectedBoardId: credentials.selectedBoardId || null,
       live: { status: "connected", detail: `Pinterest is connected as @${profile.username || "account"}.` },
     });
   } catch (error) {

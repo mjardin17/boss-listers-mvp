@@ -14,6 +14,8 @@ type StoreRow = {
   detail: string;
   videoState: string;
   listingUrl?: string | null;
+  postedAt?: string | null;
+  proofUrl?: string | null;
   canRetry?: boolean;
   retryHint?: string | null;
 };
@@ -121,6 +123,11 @@ export default function PostChecker() {
                     <span> · {VIDEO_LABEL[row.videoState] || row.videoState}</span>
                   )}
                   <div style={{ fontSize: 13, color: "#555" }}>{row.detail}</div>
+                  {row.postedAt && row.proofUrl && (
+                    <div style={{ fontSize: 13, marginTop: 3 }}>
+                      Posted {new Date(row.postedAt).toLocaleDateString()} · <a href={row.proofUrl} target="_blank" rel="noreferrer">View live listing proof</a>
+                    </div>
+                  )}
                   {row.canRetry && (
                     <div style={{ marginTop: 4 }}>
                       <div style={{ fontSize: 13 }}>{row.retryHint}</div>

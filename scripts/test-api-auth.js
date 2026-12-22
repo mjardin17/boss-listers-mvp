@@ -14,11 +14,15 @@ const API_ROOT = path.join(__dirname, "..", "pages", "api");
 // Reviewed as intentionally public: they authenticate by other means
 // (signature/state/secret) or expose nothing.
 const PUBLIC_ALLOWLIST = new Set([
+  "outpost/checkout.js", // public storefront form; catalog pricing and promotion IDs server-side only
+  "outpost/webhook.js", // raw Stripe signature; paid sessions only
+  "ads-webhook.js", // timestamped raw-body HMAC
   "health.js",
+  "empire/health.js", // Empire OS health: what is set up, no data or values
   "debug-buckets.js", // returns 410
   "channels/payhip/webhook.js", // constant-time signature check
-  "channels/ebay/account-deletion.js", // eBay challenge + verification token
-  "inventory/ebay-webhook.js", // HMAC signature on POST
+  "channels/ebay/account-deletion.js", // public GET challenge; POST requires eBay's X-EBAY-SIGNATURE
+  "inventory/ebay-webhook.js", // public GET challenge; POST requires eBay's X-EBAY-SIGNATURE
   "channels/ebay/callback.js", // OAuth callback (state validated inside)
   "channels/etsy/callback.js",
   "channels/shopify/callback.js",
@@ -35,10 +39,16 @@ const PUBLIC_ALLOWLIST = new Set([
   "store-return/loyalty.js", // shared server-to-server STORE_RETURN_API_KEY; buyer email is server-only
   "store-return/shelfline.js", // shared SHELFLINE_FEED_KEY; no raw email or coupon values returned
   "oauth/[platform]/callback.js",
+  "public/app-icon.js", // the public 1024px app icon for developer portals, no data
+  "market/search.js", // HomeCount lookups: constant-time check of the shared x-sync-key (HOMECOUNT_SYNC_KEY)
+  "dropship/cron.js", // pg_cron has no user session: constant-time check of x-dropship-cron-secret (DROPSHIP_CRON_SECRET), same pattern as market/search.js
+  "app-customizer/webhook.js", // Stripe webhook signature verification (STRIPE_WEBHOOK_SECRET)
+  "app-customizer/report-error.js", // per-copy shared x-copy-report-token
   "cron/stock-sync.js", // no customer session; constant-time STOCK_SYNC_CRON_SECRET check
   "cron/post-check.js", // no customer session; constant-time POST_CHECK_CRON_SECRET check; reads only
   "cron/store-return.js", // constant-time STORE_RETURN_CRON_SECRET; runs consent-gated mail and drafts
   "cron/launch-check.js", // constant-time LAUNCH_CHECK_CRON_SECRET; live read-only connection checks
+  "cron/social-connections.js", // constant-time SOCIAL_CONNECTION_CRON_SECRET; refreshes tokens and performs read-only checks
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token
@@ -54,7 +64,7 @@ const TOKEN_FORWARDING_ALLOWLIST = new Set([
   "social/disconnect.js",
 ]);
 
-const AUTH_MARKERS = /requireSession|requireOwnerSession|resolveSession/;
+const AUTH_MARKERS = /requireSession|requireOwnerSession|resolveSession|requireEmpireKey|checkReadKey|checkEditKey/;
 
 function listFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

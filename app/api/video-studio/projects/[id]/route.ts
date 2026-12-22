@@ -47,9 +47,7 @@ export async function GET(
   {
     params
   }: {
-    params: Promise<{
-      id: string;
-    }>;
+    params: Promise<{ id: string }>;
   }
 ) {
   const { id } = await params;
@@ -98,9 +96,7 @@ export async function PUT(
   {
     params
   }: {
-    params: Promise<{
-      id: string;
-    }>;
+    params: Promise<{ id: string }>;
   }
 ) {
   const { id } = await params;

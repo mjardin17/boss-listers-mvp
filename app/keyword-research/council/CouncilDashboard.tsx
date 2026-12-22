@@ -13,7 +13,7 @@ import {
   Send,
   Sparkles
 } from "lucide-react";
-import { getSupabaseBrowserClient } from "../../saas/supabaseClient";
+import { getValidSession } from "../../../lib/clientAuth";
 import { getCouncilConsultations, submitToCouncil } from "./actions";
 import type {
   CouncilConsultation,
@@ -139,25 +139,10 @@ function ExpertCard({ response }: { response: CouncilExpertResponse }) {
 }
 
 async function getAccessToken() {
-  if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") {
-    return "playwright-mock-token";
-  }
-
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) return "";
-
-  let session = (await supabase.auth.getSession()).data.session;
-  if (!session) {
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    session = data.session;
-  }
-
-  if (!session?.access_token) {
-    throw new Error("Unable to start a Supabase session.");
-  }
-
-  return session.access_token;
+  if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") return "playwright-mock-token";
+  const session = await getValidSession("/keyword-research/council");
+  if (!session?.accessToken) throw new Error("Sign in to use the Council.");
+  return session.accessToken;
 }
 
 export default function CouncilDashboard() {
@@ -312,7 +297,7 @@ export default function CouncilDashboard() {
                 {error}
               </p>
             ) : null}
-            {!getSupabaseBrowserClient() ? (
+            {!process.env.NEXT_PUBLIC_SUPABASE_URL ? (
               <p className="mt-3 rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-sm font-semibold text-amber-100">
                 Supabase is not configured. Council feedback will run in preview mode and will not be saved.
               </p>

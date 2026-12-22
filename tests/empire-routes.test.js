@@ -146,7 +146,7 @@ test("Buddy authentication is separate and tasks are capped at 400 chars", () =>
   assert.equal(checkBuddyKey(request({ authorization: "Bearer buddy-secret" }), ENV).ok, true);
   assert.equal(checkBuddyKey(request({ "X-Empire-Key": ENV.EMPIRE_SHARED_KEY }), ENV).status, 401);
   assert.equal(containsSensitiveText("access token"), true);
-  const route = fs.readFileSync(path.join(__dirname, "../app/api/buddy/browser/route.js"), "utf8");
+  const route = fs.readFileSync(path.join(__dirname, "../pages/api/buddy/browser.js"), "utf8");
   assert.match(route, /task\.length > 400/);
   assert.doesNotMatch(route, /console\.(log|error)/);
 });
@@ -161,7 +161,7 @@ test("Card Brain route is key-protected and route prefixes bypass page Basic Aut
   scanLeak(result);
   const middleware = fs.readFileSync(path.join(__dirname, "../middleware.js"), "utf8");
   assert.match(middleware, /api\/\|empire\/\)/);
-  const cardRoute = fs.readFileSync(path.join(__dirname, "../app/api/empire/card-brain/route.js"), "utf8");
+  const cardRoute = fs.readFileSync(path.join(__dirname, "../pages/api/empire/card-brain.js"), "utf8");
   assert.match(cardRoute, /requireEmpireKey/);
   const healthRoute = fs.readFileSync(path.join(__dirname, "../app/empire/health/route.js"), "utf8");
   assert.match(healthRoute, /status: "healthy"/);

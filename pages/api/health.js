@@ -8,6 +8,7 @@
 // Public on purpose: Render and uptime monitors call it without a login. The
 // store list is withheld unless the caller is signed in.
 
+const fs = require("fs");
 const { resolveSession } = require("../../lib/supabaseAuth");
 const { buildHealthReport } = require("../../lib/health");
 const { rest } = require("../../lib/supabaseRest");
@@ -19,6 +20,14 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
   res.setHeader("Cache-Control", "no-store");
+  // Check write access to persistent disk
+  const dataDir = process.env.DATA_DIR || 'data';
+  try {
+    await fs.promises.access(dataDir, fs.constants.W_OK);
+  } catch {
+    // Liveness checks must not initialize or mutate the application data directory.
+    return res.status(503).json({ ok: false, error: 'Data directory is not writable or does not exist' });
+  }
 
   const header = (req.headers && req.headers.authorization) || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;

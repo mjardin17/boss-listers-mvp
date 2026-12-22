@@ -1,4 +1,5 @@
-# Optional local recognition dependencies. Install in an isolated Python env.
+# Optional local recognition and vision-test dependencies. Install in an isolated Python env.
+opencv-python-headless>=4.8,<5
 numpy>=1.26,<3
 Pillow>=10,<12
 onnxruntime>=1.18,<2

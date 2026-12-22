@@ -1,32 +1,36 @@
-// GET /api/channels/whatnot/status?live=true. Never returns token material.
-const { requireSession } = require("../../../../lib/requireSession");
-const { WhatnotConnector } = require("../../../../lib/channels/WhatnotConnector");
+// GET /api/channels/whatnot/status?live=true
+// Returns Whatnot connection status from the shared WHATNOT_API_TOKEN
+// personal access token (Seller Hub → Seller API). There is no per-tenant
+// OAuth Connect button — the token is pasted into .env.local.
+//
+// ?live=true calls testConnection() (GET /users/me). Without it, this
+// route only reports whether the env var is present.
+
+const { WhatnotConnector } = require("../../../../lib/channels/apiConnectors");
+
+const connector = new WhatnotConnector();
+
+const { requireOwnerSession } = require("../../../../lib/requireSession");
 
 export default async function handler(req, res) {
-  if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
-  const session = await requireSession(req, res);
+  const session = await requireOwnerSession(req, res);
   if (!session) return;
+
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+
   try {
-    const rpc = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/get_marketplace_connection_status`, {
-      method: "POST",
-      headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: req.headers.authorization, "Content-Type": "application/json" },
-      body: JSON.stringify({ p_marketplace: "whatnot" }),
-      signal: AbortSignal.timeout(10_000),
+    const status = req.query.live === "true"
+      ? await connector.testConnection()
+      : await connector.getConnectionStatus();
+    return res.status(200).json({ ok: true, ...status });
+  } catch (err) {
+    console.error("[api/channels/whatnot/status]", err.message);
+    return res.status(err.statusCode || 500).json({
+      ok: false,
+      error: err.message,
     });
-    if (!rpc.ok) return res.status(502).json({ ok: false, error: `Whatnot status check failed (HTTP ${rpc.status}).` });
-    const rows = await rpc.json();
-    const row = Array.isArray(rows) ? rows[0] : rows;
-    const connected = Boolean(row?.connected);
-    let live = null;
-    let settings = null;
-    if (connected) {
-      const connector = new WhatnotConnector();
-      if (req.query.live === "true") live = await connector.testTenantConnection(session.tenantId);
-      const metadata = await connector.getTenantMetadata(session.tenantId).catch(() => ({}));
-      settings = { categoryId: metadata.whatnot_category_id || "", dimensionProfileId: metadata.whatnot_dimension_profile_id || "" };
-    }
-    return res.status(200).json({ ok: true, connected, accountIdentifier: row?.account_identifier || null, live, settings });
-  } catch {
-    return res.status(502).json({ ok: false, error: "Whatnot status check failed." });
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { requireSession, authedFetch } from "../../lib/clientAuth";
 
@@ -15,12 +15,24 @@ export default function EbayCallback() {
   const router = useRouter();
   const [status, setStatus] = useState("working"); // working | success | error
   const [message, setMessage] = useState("Connecting your eBay account…");
+  const processed = useRef(false);
 
   useEffect(() => {
-    if (!router.isReady) return;
-    if (!requireSession()) return;
+    if (processed.current) return;
+    processed.current = true;
+    if (!requireSession()) {
+      setStatus("error");
+      setMessage("You are signed out on this address. Sign in here, then start Connect eBay again from Channels.");
+      return;
+    }
 
-    const { code, state, error: oauthError } = router.query;
+    // Read the browser URL directly as well as the router query. This avoids
+    // waiting forever when a callback arrives on a Tailscale/custom host before
+    // Next has hydrated its route query.
+    const search = new URLSearchParams(window.location.search);
+    const code = search.get("code") || router.query.code;
+    const state = search.get("state") || router.query.state;
+    const oauthError = search.get("error") || router.query.error;
 
     if (oauthError) {
       setStatus("error");
@@ -49,6 +61,7 @@ export default function EbayCallback() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
+      signal: AbortSignal.timeout(30000),
     })
       .then(async (res) => {
         const data = await res.json();
@@ -65,7 +78,7 @@ export default function EbayCallback() {
         setMessage(err.message);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when router is ready
-  }, [router.isReady]);
+  }, []);
 
   return (
     <div className="app-shell" style={{ maxWidth: 480, paddingTop: "4rem", textAlign: "center" }}>
