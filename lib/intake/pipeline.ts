@@ -6,7 +6,8 @@
 
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
-import { getItem, updateItem, withLog, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
+import { getItem, updateItem, withLog, readAll, listItems, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
+import { depsForIntake } from "./server";
 
 export type IntakeDeps = {
   /** Fetches a photo and returns it ready for a vision model. */
@@ -180,8 +181,9 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
   }
 }
 
-/** Walks every waiting item of this tenant forward, up to `maxSteps` stages in total. */
-export async function runQueue(tenantId: string, ids: string[], deps: IntakeDeps, maxSteps = 6): Promise<IntakeItem[]> {
+/** Walks every waiting item of this tenant forward. No per-run cap: the drain
+ *  worker keeps going until the queue is empty or a rate limit stops it. */
+export async function runQueue(tenantId: string, ids: string[], deps: IntakeDeps, maxSteps = Infinity): Promise<IntakeItem[]> {
   const out: IntakeItem[] = [];
   let steps = 0;
   for (const id of ids) {
@@ -194,3 +196,71 @@ export async function runQueue(tenantId: string, ids: string[], deps: IntakeDeps
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Self-running drain worker (same pattern as lib/cardBrainBatch.js)
+// ---------------------------------------------------------------------------
+
+let workerRunning = false;
+let workerScheduled = false;
+let depsCache: IntakeDeps | null = null;
+const WORKER_INTERVAL_MS = 750;
+
+async function getDeps(): Promise<IntakeDeps> {
+  if (!depsCache) depsCache = await depsForIntake();
+  return depsCache;
+}
+
+/** Schedule a background drain. Safe to call from any request handler; only one
+ *  timer is ever pending and only one drain runs at a time. */
+export function scheduleWorker() {
+  if (workerScheduled) return;
+  workerScheduled = true;
+  setTimeout(() => {
+    workerScheduled = false;
+    void drainAllQueues();
+  }, WORKER_INTERVAL_MS).unref?.();
+}
+
+/** Reset any items left in "working" after a crash back to "queued". */
+export async function recoverQueue(): Promise<void> {
+  const all = readAll();
+  let dirty = false;
+  for (const item of all) {
+    if (item.status === "working") {
+      updateItem(item.tenantId, item.id, () => ({ status: "queued", error: null }));
+      dirty = true;
+    }
+  }
+  if (dirty) scheduleWorker();
+}
+
+/** Drain one tenant's queued items. Returns true if more queued items remain. */
+export async function drainQueue(tenantId: string, deps: IntakeDeps): Promise<boolean> {
+  const waiting = listItems(tenantId).filter((i) => i.status === "queued").map((i) => i.id);
+  if (!waiting.length) return false;
+  await runQueue(tenantId, waiting, deps);
+  const stillWaiting = listItems(tenantId).filter((i) => i.status === "queued").map((i) => i.id);
+  return stillWaiting.length > 0;
+}
+
+/** Drain every tenant's queued items once, then reschedule if more work remains. */
+export async function drainAllQueues(): Promise<void> {
+  if (workerRunning) return;
+  workerRunning = true;
+  try {
+    const deps = await getDeps();
+    const all = readAll();
+    const tenants = [...new Set(all.map((i) => i.tenantId))];
+    let moreWork = false;
+    for (const tenantId of tenants) {
+      const stillWaiting = await drainQueue(tenantId, deps);
+      if (stillWaiting) moreWork = true;
+    }
+    if (moreWork) scheduleWorker();
+  } finally {
+    workerRunning = false;
+  }
+}
+
+void recoverQueue();

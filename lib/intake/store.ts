@@ -53,7 +53,7 @@ const MAX_LOG = 40;
 
 const filePath = () => process.env.INTAKE_FILE || path.join(process.cwd(), "data", "intake-items.json");
 
-function readAll(): IntakeItem[] {
+export function readAll(): IntakeItem[] {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath(), "utf8"));
     return Array.isArray(parsed) ? parsed : [];

@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 const crypto = require("node:crypto");
 import { executeChecker } from "../checker";
-export const config = { maxDuration: 600 };
+export const config = { maxDuration: 300 };
 function constantTimeEqual(a:string,b:string){const left=Buffer.from(a||"");const right=Buffer.from(b||"");return left.length===right.length&&crypto.timingSafeEqual(left,right);}
 export default async function handler(req:NextApiRequest,res:NextApiResponse){
  if(req.method!=="GET"&&req.method!=="POST"){res.setHeader("Allow","GET, POST");return res.status(405).json({ok:false,error:"Method not allowed"});}
