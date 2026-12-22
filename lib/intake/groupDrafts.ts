@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { findBlockedListing } from "../listingGuards";
 
 export type GroupVariation = {
   /** Intake item id this variation represents. */
@@ -111,6 +112,10 @@ export function addVariation(tenantId: string, itemId: string, groupKey: string,
   // Don't duplicate an item already in the group
   if (draft.variations.some((v) => v.itemId === itemId)) return draft;
   if (draft.variations.length >= MAX_ITEMS) return draft; // full — caller should split
+  // Hard block: a Base Set 2 Charizard 4/130 can never enter a group draft,
+  // whatever lane it was classified in.
+  const blocked = findBlockedListing({ title: variation.name, sku: itemId });
+  if (blocked) return null;
   const next: GroupDraft = {
     ...draft,
     variations: [...draft.variations, { itemId, ...variation, splitToSolo: false }],

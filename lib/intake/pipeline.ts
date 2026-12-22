@@ -64,6 +64,13 @@ function cardMatch(card: any): boolean {
   return n.includes(FORBIDDEN_CARD.name) && s.includes(FORBIDDEN_CARD.set) && num.includes(FORBIDDEN_CARD.number);
 }
 
+// Mirrors lib/listingGuards.js: Base Set 2 Charizard 4/130 is blocked from
+// every listing path, detected from title text even when no card field exists.
+function isBlockedCharizard(draft: any): boolean {
+  const t = blobOf(draft);
+  return /charizard/.test(t) && (/(^|[^0-9])0*4\s*\/\s*130(?![0-9])/.test(t) || /base\s*set\s*(2|two)(?![0-9])/.test(t));
+}
+
 function isLikelyTH(draft: any): boolean {
   const t = blobOf(draft);
   return TH_TERMS.some((k) => t.includes(k));
@@ -106,7 +113,7 @@ export function classify(draft: any): Classified {
   // --- Trading cards (Pokémon, sports, Magic, ...) ---
   if (card || t.includes("card") || t.includes("pokemon") || t.includes("trading card")) {
     // Never put Base Set 2 Charizard 4/130 in any group or draft
-    if (card && cardMatch(card)) {
+    if (cardMatch(card) || isBlockedCharizard(draft)) {
       return { lane: "cards", groupKey: null, solo: true, soloReason: "Base Set 2 Charizard 4/130 — never grouped, never drafted" };
     }
     // Holos and hits = solo
