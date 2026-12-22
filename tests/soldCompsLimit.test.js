@@ -1,5 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+// Fresh, isolated credit state so other test files (which exhaust the shared
+// data/ credit file) cannot block these lookups.
+const TMP_DIR = path.join(os.tmpdir(), `soldcomps-limit-tests-${crypto.randomUUID()}`);
+fs.mkdirSync(TMP_DIR, { recursive: true });
+process.env.INTAKE_FILE = path.join(TMP_DIR, 'intake.json');
+process.env.SOLDCOMPS_CACHE_DIR = path.join(TMP_DIR, 'cache');
+fs.mkdirSync(process.env.SOLDCOMPS_CACHE_DIR, { recursive: true });
+
 const { soldCompsGrade, creditStatus, usageStatus, DEFAULT_LIMIT, MAX_CREDITS_PER_SEARCH } = require('../lib/intake/soldComps');
 
 test('DEFAULT_LIMIT is 1 so each lookup costs about 21 credits (20 search + 1 sale returned)', () => {
