@@ -14,10 +14,9 @@ import {
   Sparkles,
   TrendingUp
 } from "lucide-react";
-import { getSupabaseBrowserClient } from "../saas/supabaseClient";
+import { getValidSession } from "../../lib/clientAuth";
 import { generateKeywordMetrics } from "../../lib/youtube-keywords/scoring";
 import {
-  researchKeywordAction,
   saveKeywordAction
 } from "./actions";
 import type { KeywordMetric, SortKey } from "../../lib/youtube-keywords/types";
@@ -34,21 +33,9 @@ const columns: Array<{ key: SortKey; label: string; align?: "left" | "right" }> 
 ];
 
 async function getAccessToken() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) throw new Error("Supabase is not configured.");
-
-  let session = (await supabase.auth.getSession()).data.session;
-  if (!session) {
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    session = data.session;
-  }
-
-  if (!session?.access_token) {
-    throw new Error("Unable to start a Supabase session.");
-  }
-
-  return session.access_token;
+  const session = await getValidSession("/keyword-research");
+  if (!session?.accessToken) throw new Error("Sign in to save keywords.");
+  return session.accessToken;
 }
 
 export default function KeywordResearchDashboard() {
@@ -86,21 +73,22 @@ export default function KeywordResearchDashboard() {
   }
 
   function handleResearch() {
+    const seed = seedKeyword.trim();
+    if (seed.length < 2 || seed.length > 120) {
+      setResults([]);
+      setError("Enter a seed keyword between 2 and 120 characters.");
+      return;
+    }
     setError("");
-    startTransition(async () => {
-      if (process.env.NEXT_PUBLIC_PLAYWRIGHT_MOCK_SUPABASE === "1") {
-        setResults(generateKeywordMetrics(seedKeyword));
-        return;
-      }
-
-      const response = await researchKeywordAction(seedKeyword);
-      if (!response.ok) {
+    startTransition(() => {
+      try {
+        const metrics = generateKeywordMetrics(seed);
+        setResults(metrics);
+        if (!metrics.length) setError("No keyword ideas came back for that search.");
+      } catch (researchError) {
         setResults([]);
-        setError(response.error);
-        return;
+        setError(researchError instanceof Error ? researchError.message : "Keyword research failed.");
       }
-
-      setResults(response.data);
     });
   }
 

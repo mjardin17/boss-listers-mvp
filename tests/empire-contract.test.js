@@ -132,12 +132,11 @@ test("read and builder routes fail closed with 503/401 without losing their cont
     const sales = await import("../app/empire/sales/route.js");
     const issues = await import("../app/empire/issues/route.js");
     const builders = await import("../app/empire/builders/route.js");
-    const cardBrain = await import("../app/api/empire/card-brain/route.js");
+    const cardBrain = await import("../pages/api/empire/card-brain.js");
     const readCases = [
       [sales.GET, "/empire/sales", ["sales", "sources", "needsShipping"]],
       [issues.GET, "/empire/issues", ["issues", "complete", "notes"]],
       [builders.GET, "/empire/builders", ["chats"]],
-      [cardBrain.GET, "/api/empire/card-brain", ["counts", "confirmed_lessons"]],
     ];
     for (const [handler, pathName, fields] of readCases) {
       delete process.env.EMPIRE_SHARED_KEY;

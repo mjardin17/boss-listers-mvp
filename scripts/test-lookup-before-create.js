@@ -437,7 +437,7 @@ test("Bonanza with a booth ID: a booth item with the SKU is reused; no add is se
   } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
 });
 
-test("Bonanza with a booth ID: a sold or ended item with the SKU does not block a new listing", async () => {
+test("Bonanza with a booth ID: a sold item with the SKU is adopted; no new listing is created", async () => {
   process.env.BONANZA_BOOTH_ID = "booth-test";
   const f = stubFetch((url, opts) => {
     const body = JSON.parse(opts.body);
@@ -446,8 +446,114 @@ test("Bonanza with a booth ID: a sold or ended item with the SKU does not block 
   });
   try {
     const out = await new BonanzaConnector().createListing({ sku: "SKU-BON-3", title: "Vase", price: 12 }, { dryRun: false, confirm: "PUBLISH_LIVE", sleep: noSleep });
-    assert.equal(out.reused, false);
-    assert.equal(out.listingId, "BON-NEW");
+    assert.equal(out.reused, true);
+    assert.equal(out.listingId, "BON-OLD");
+    assert.equal(f.calls.filter((c) => c.body && c.body.includes("addFixedPriceItemRequest")).length, 0, "no add for an existing booth item");
+  } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
+});
+
+test("Bonanza import copy without a SKU is adopted by eBay item id; never re-listed", async () => {
+  process.env.BONANZA_BOOTH_ID = "booth-test";
+  let addCalls = 0;
+  const f = stubFetch((url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.getBoothItemsRequest) {
+      return reply(200, { getBoothItemsResponse: { items: [{ itemID: "BON-9", ebayId: 444555666, title: "Vintage Card", status: "for_sale" }], totalEntries: 1 } });
+    }
+    addCalls += 1;
+    return reply(200, { addFixedPriceItemResponse: { itemId: "BON-NEW" } });
+  });
+  try {
+    const out = await new BonanzaConnector().createListing({ sku: undefined, title: "Vintage Card", price: 12, ebayListingId: "444555666" }, { dryRun: false, confirm: "PUBLISH_LIVE", sleep: noSleep });
+    assert.equal(out.reused, true);
+    assert.equal(out.listingId, "BON-9");
+    assert.equal(addCalls, 0, "no add when an eBay-id match is found");
+  } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
+});
+
+test("Bonanza import copy without a SKU is adopted by normalised title; never re-listed", async () => {
+  process.env.BONANZA_BOOTH_ID = "booth-test";
+  let addCalls = 0;
+  const f = stubFetch((url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.getBoothItemsRequest) {
+      return reply(200, { getBoothItemsResponse: { items: [{ itemID: "BON-10", sku: null, ebayId: null, title: "  Grinch   Ornaments  ", status: "ready_to_post" }], totalEntries: 1 } });
+    }
+    addCalls += 1;
+    return reply(200, { addFixedPriceItemResponse: { itemId: "BON-NEW" } });
+  });
+  try {
+    const out = await new BonanzaConnector().createListing({ sku: undefined, title: "Grinch Ornaments", price: 12 }, { dryRun: false, confirm: "PUBLISH_LIVE", sleep: noSleep });
+    assert.equal(out.reused, true);
+    assert.equal(out.listingId, "BON-10");
+    assert.equal(addCalls, 0, "no add when a title match is found");
+  } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
+});
+
+test("Bonanza duplicate titles on the booth: create nothing, report skipped", async () => {
+  process.env.BONANZA_BOOTH_ID = "booth-test";
+  let addCalls = 0;
+  const f = stubFetch((url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.getBoothItemsRequest) {
+      return reply(200, { getBoothItemsResponse: { items: [
+        { itemID: "BON-11", title: "Base Set Charizard", status: "for_sale" },
+        { itemID: "BON-12", title: "Base Set Charizard", status: "reserved" },
+      ], totalEntries: 2 } });
+    }
+    addCalls += 1;
+    return reply(200, { addFixedPriceItemResponse: { itemId: "BON-NEW" } });
+  });
+  try {
+    await assert.rejects(
+      new BonanzaConnector().createListing({ sku: "SKU-X", title: "Base Set Charizard", price: 12 }, { dryRun: false, confirm: "PUBLISH_LIVE", sleep: noSleep }),
+      /Multiple Bonanza items titled/,
+    );
+    assert.equal(addCalls, 0, "no add when booth has duplicate titles");
+  } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
+});
+
+test("Bonanza booth not online (HTTP 500 BoothNotOnline): reports waiting, not failed lookup", async () => {
+  process.env.BONANZA_BOOTH_ID = "booth-test";
+  let addCalls = 0;
+  const f = stubFetch((url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.getBoothItemsRequest) {
+      return reply(500, { getBoothItemsResponse: { errorMessage: { error: { type: "Bonapitit::BoothNotOnline", message: "The booth is not activated yet." } } } });
+    }
+    addCalls += 1;
+    return reply(200, { addFixedPriceItemResponse: { itemId: "BON-NEW" } });
+  });
+  try {
+    const out = await new BonanzaConnector().createListing({ sku: "SKU-X", title: "Vase", price: 12 }, { dryRun: false, confirm: "PUBLISH_LIVE", sleep: noSleep });
+    assert.equal(out.ok, false);
+    assert.equal(out.skipped, true);
+    assert.equal(out.reason, "waiting: booth not activated yet");
+    assert.equal(addCalls, 0, "no add when booth is not activated");
+  } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
+});
+
+test("Bonanza failed second page of booth lookup: create nothing", async () => {
+  process.env.BONANZA_BOOTH_ID = "booth-test";
+  let page = 0;
+  let addCalls = 0;
+  const f = stubFetch((url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.getBoothItemsRequest) {
+      page += 1;
+      if (page === 1) {
+        return reply(200, { getBoothItemsResponse: { items: [], totalEntries: 250 } }); // hasMore: page 2 needed
+      }
+      throw new Error("Bonanza page 2 blew up");
+    }
+    addCalls += 1;
+    return reply(200, { addFixedPriceItemResponse: { itemId: "BON-NEW" } });
+  });
+  try {
+    await assert.rejects(
+      new BonanzaConnector().createListing({ sku: "SKU-X", title: "Vase", price: 12 }, { dryRun: false, confirm: "PUBLISH_LIVE", sleep: noSleep }),
+    );
+    assert.equal(addCalls, 0, "no add when a lookup page fails");
   } finally { f.restore(); delete process.env.BONANZA_BOOTH_ID; }
 });
 
@@ -456,9 +562,9 @@ test("Bonanza with a booth ID: a sold or ended item with the SKU does not block 
 // ---------------------------------------------------------------------------
 
 test("the seven store creates all run lookup-before-create through the shared guard", () => {
-  const src = read("lib/channels/apiConnectors.js");
+  const src = [read("lib/channels/apiConnectors.js"), read("lib/channels/BonanzaConnector.js"), read("lib/channels/TikTokShopConnector.js")].join("\n");
   assert.equal((src.match(/guardedCreate\(\{/g) || []).length, 7);
-  assert.equal((src.match(/require\("\.\/createGuard"\)/g) || []).length, 1);
+  assert.ok((src.match(/require\("\.\/createGuard"\)/g) || []).length >= 1);
 });
 
 // ---------------------------------------------------------------------------

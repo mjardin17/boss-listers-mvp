@@ -54,7 +54,7 @@ async function handleGetOrders(session, req, res) {
 
     // Pagination
     const offset = (page - 1) * limit;
-    query = query.order("created_at", { ascending: false }).range(offset, offset + limit - 1);
+    query = query.order("sold_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).range(offset, offset + limit - 1);
 
     const { data: orders, error, count } = await query;
 

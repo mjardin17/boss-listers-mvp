@@ -40,7 +40,7 @@ Complete production-ready system for pulling eBay inventory and keeping stock le
            │  (real-time display) │ (metrics/counts)     │ (order events)
            │                      │                      │
         React                  React/Next.js           eBay webhooks
-        Components             Pages                   (ITEM_SOLD, etc)
+        Components             Pages                   (signed notifications; no stock mapping)
            │                      │                      │
            └──────────────────────┴──────────────────────┘
                     Dashboard & Monitoring
@@ -149,13 +149,8 @@ Get sync status, last sync time, inventory counts by marketplace.
 }
 ```
 
-#### `POST /api/inventory/ebay-webhook`
-Webhook receiver for eBay order events (ITEM_SOLD, INVENTORY_QUANTITY_CHANGED, etc).
-
-**Handles:**
-- ITEM_SOLD: Decrements inventory
-- INVENTORY_QUANTITY_CHANGED: Updates quantity
-- LISTING_STATUS_CHANGED: Marks as ended/out-of-stock
+#### `/api/inventory/ebay-webhook`
+This endpoint now verifies eBay's signed Notification API envelope using `X-EBAY-SIGNATURE` and acknowledges valid messages without changing inventory. The former `ITEM_SOLD`, `INVENTORY_QUANTITY_CHANGED`, and `LISTING_STATUS_CHANGED` labels were not verified against eBay's supported topics and have no handlers. Do not subscribe this endpoint to guessed topics or rely on it for stock updates. eBay's official `event-notification-nodejs-sdk` documents `MARKETPLACE_ACCOUNT_DELETION` and `PRIORITY_LISTING_REVISION`; inventory topic support must be confirmed from eBay's current Notification API before implementing a mapping.
 
 ### 4. **Supabase Edge Function** (`supabase/functions/ebay-sync/index.ts`)
 Scheduled task called by pg_cron every 15 minutes.
@@ -230,7 +225,7 @@ metadata             jsonb                -- {trigger: "scheduled"|"manual"|"web
 CREATE TABLE webhook_events (
   id                 bigint primary key,
   tenant_id          uuid references tenants,
-  event_type         text,                -- ITEM_SOLD, INVENTORY_QUANTITY_CHANGED, etc
+  event_type         text,                -- Verified eBay Notification API topic, if supported
   sku                text,
   quantity_change    integer,
   new_quantity       integer,
@@ -311,12 +306,9 @@ npx supabase logs functions --filter "name=ebay-sync"
 1. In eBay Developer Dashboard:
    - Go to Application → Notifications
    - Add webhook URL: `https://yourdomain.com/api/inventory/ebay-webhook`
-   - Subscribe to events:
-     - ITEM_SOLD
-     - INVENTORY_QUANTITY_CHANGED
-     - LISTING_STATUS_CHANGED
+   - Do not subscribe to the former pseudo-event names. Only configure a topic after confirming it is listed by eBay and has an implemented, tested handler.
 
-2. Verify webhook secret matches EBAY_WEBHOOK_VERIFY_TOKEN
+2. The endpoint challenge token is `EBAY_WEBHOOK_VERIFY_TOKEN`; POST authenticity is verified separately with eBay's `X-EBAY-SIGNATURE` public-key flow and `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET`.
 
 ### 6. **Verify pg_cron Schedule**
 
@@ -482,7 +474,7 @@ LIMIT 50;
 
 1. **Analytics:** Add dashboard metrics (sync duration, success rate)
 2. **Alerts:** Slack notifications on sync failures
-3. **Webhook Replay:** UI to re-process failed webhook events
+3. **eBay notification mapping:** Confirm an official stock-related topic before building replay handling
 4. **Multi-Account:** Support multiple eBay accounts per tenant
 5. **Incremental Sync:** Only pull changed items (not all 1000+)
 6. **Order Fulfillment:** Auto-update order status across marketplaces

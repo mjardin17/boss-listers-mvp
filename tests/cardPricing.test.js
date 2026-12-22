@@ -67,14 +67,14 @@ test('getCardValuation: malformed JSON response returns INSUFFICIENT, no fallbac
 
 test('getCardValuation: no matching product returns INSUFFICIENT, never a guessed number', async () => {
   const fetchImpl = async () => ({ ok: true, json: async () => ({ products: [] }) });
-  const result = await getCardValuation({ fields: IDENTIFIED_CARD, apiToken: 'fake-token', fetchImpl });
+  const result = await getCardValuation({ fields: { ...IDENTIFIED_CARD, cardNumber: '998' }, apiToken: 'fake-token', fetchImpl });
   assert.equal(result.status, VALUATION_STATUS.INSUFFICIENT);
   assert.equal(result.market, null);
 });
 
 test('getCardValuation: exact match returns PROVIDER_ESTIMATE (never VERIFIED_SALES)', async () => {
   const fetchImpl = async () => ({ ok: true, json: async () => ({ products: [productFixture()] }) });
-  const result = await getCardValuation({ fields: IDENTIFIED_CARD, apiToken: 'fake-token', fetchImpl });
+  const result = await getCardValuation({ fields: IDENTIFIED_CARD, apiToken: 'fake-token-exact', fetchImpl });
   assert.equal(result.status, VALUATION_STATUS.PROVIDER_ESTIMATE);
   assert.equal(result.market, 5);
   assert.notEqual(result.status, VALUATION_STATUS.VERIFIED_SALES);

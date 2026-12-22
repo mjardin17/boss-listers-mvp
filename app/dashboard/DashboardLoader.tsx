@@ -9,7 +9,7 @@ import type { NormalizedListing } from "./types";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; message: string }
   | { status: "ready"; listing: NormalizedListing };
 
 // /api/analyze now requires the logged-in user's bearer token, which only
@@ -21,9 +21,12 @@ export default function DashboardLoader({ listingId }: { listingId?: string }) {
     let cancelled = false;
 
     async function load() {
-      if (!requireSession()) return;
+      if (!requireSession()) {
+        if (!cancelled) setState({ status: "error", message: "Sign in to see this listing." });
+        return;
+      }
       if (!listingId) {
-        setState({ status: "error" });
+        setState({ status: "error", message: "This view needs a listing id." });
         return;
       }
       try {
@@ -31,8 +34,8 @@ export default function DashboardLoader({ listingId }: { listingId?: string }) {
           `/api/analyze?listingId=${encodeURIComponent(listingId)}`,
           { cache: "no-store" }
         );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = (await response.json()) as { ok?: boolean; listing?: NormalizedListing };
+        const data = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; listing?: NormalizedListing };
+        if (!response.ok) throw new Error(data.error || `Listing analytics failed (HTTP ${response.status}).`);
         if (cancelled) return;
         setState(
           data.ok && data.listing
@@ -40,10 +43,15 @@ export default function DashboardLoader({ listingId }: { listingId?: string }) {
                 status: "ready",
                 listing: validateOrRepairNormalizedListing(data.listing, "dashboard.fetch")
               }
-            : { status: "error" }
+            : { status: "error", message: data.error || "That listing could not be loaded." }
         );
-      } catch {
-        if (!cancelled) setState({ status: "error" });
+      } catch (error) {
+        if (!cancelled) {
+          setState({
+            status: "error",
+            message: error instanceof Error ? error.message : "Unable to load listing analytics right now.",
+          });
+        }
       }
     }
 
@@ -55,8 +63,8 @@ export default function DashboardLoader({ listingId }: { listingId?: string }) {
 
   if (state.status === "error") {
     return (
-      <section className="rounded-lg border border-rose-400/30 bg-rose-950/30 p-5 text-rose-100">
-        Unable to load listing analytics right now.
+      <section className="rounded-lg border border-rose-400/40 bg-rose-950/40 p-5 text-rose-100" role="alert">
+        {state.message}
       </section>
     );
   }
@@ -64,6 +72,7 @@ export default function DashboardLoader({ listingId }: { listingId?: string }) {
   if (state.status === "loading") {
     return (
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <p className="text-zinc-200">Loading listing analytics…</p>
         <div className="flex flex-col gap-6">
           <ProfitSummarySkeleton />
           <CompsTableSkeleton />

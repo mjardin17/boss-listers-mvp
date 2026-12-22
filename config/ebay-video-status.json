@@ -1,0 +1,95 @@
+{
+  "checkedAt": "2026-12-17",
+  "feature": "eBay Listing Video via official Media API + owning Listing API",
+  "rules": {
+    "mediaApiEndpoints": {
+      "status": "not_confirmed",
+      "value": {
+        "productionBase": "https://apim.ebay.com/commerce/media/v1_beta",
+        "sandboxBase": "https://apim.sandbox.ebay.com/commerce/media/v1_beta",
+        "createVideo": "POST /video",
+        "uploadVideo": "POST /video/{video_id}/upload",
+        "getVideo": "GET /video/{video_id}"
+      },
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/overview.html",
+      "note": "eBay docs reference both apim.ebay.com/commerce/media/v1_beta/video and api.ebay.com/commerce/media/v1/video across pages. Production base URL and v1_beta vs v1 availability on this developer keyset have NOT been confirmed against live eBay. Configurable via EBAY_MEDIA_API_BASE."
+    },
+    "fileTypeAndCodec": {
+      "status": "confirmed",
+      "value": {
+        "acceptedContainers": [".mp4", ".mov"],
+        "preferredContainer": ".mp4",
+        "videoCodec": "h264",
+        "pixelFormat": "yuv420p",
+        "audioCodec": "aac",
+        "maxUploadResolutionShortEdge": 1080,
+        "maxUploadResolutionLongEdge": 1920,
+        "playbackResolutions": [240, 360, 480, 720]
+      },
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/resources/video/methods/uploadVideo",
+      "note": "eBay accepts .mp4 (MPEG-4 Part 10 / AVC H.264) or .mov up to 1080p; videos above 1080p or in other containers/codecs are converted to H.264/AAC MP4 <=1080p before upload."
+    },
+    "maxFileSizeBytes": {
+      "status": "confirmed",
+      "value": 157286400,
+      "humanLabel": "150 MB (157,286,400 bytes)",
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/resources/video/methods/createVideo",
+      "note": "Exact byte size must be passed in createVideo.size and must match uploadVideo binary length to the exact byte."
+    },
+    "maxDurationSeconds": {
+      "status": "not_confirmed",
+      "value": 60,
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/overview.html",
+      "note": "Official docs describe video length as 'about one minute' while citing 150 MB as the technical size cutoff. An exact server-enforced second ceiling is NOT confirmed in public API reference; BossListers enforces a conservative 60-second guard so videos are not rejected."
+    },
+    "videosPerListing": {
+      "status": "confirmed",
+      "value": 1,
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/overview.html",
+      "note": "Maximum 1 video per listing (product.videoIds has at most 1 ID; Trading API VideoDetails.VideoID holds 1 ID)."
+    },
+    "supportedListingTypes": {
+      "status": "confirmed",
+      "value": {
+        "allowed": ["SINGLE_FIXED_PRICE_INVENTORY", "SINGLE_FIXED_PRICE_TRADING"],
+        "refused": ["MULTI_VARIATION", "AUCTION", "CLASSIFIED", "SOLD_OR_ENDED"]
+      },
+      "officialSource": "https://developer.ebay.com/api-docs/sell/inventory/resources/inventory_item/methods/createOrReplaceInventoryItem",
+      "note": "Multi-variation listings do not support listing videos per eBay docs. Auctions and classifieds are refused because revision locks and video eligibility vary. Only single-item fixed-price listings attached via their owning official API are allowed."
+    },
+    "supportedSites": {
+      "status": "not_confirmed",
+      "value": {
+        "confirmedMarketplaces": ["EBAY_US"],
+        "unconfirmedMarketplaces": ["EBAY_GB", "EBAY_DE", "EBAY_AU", "EBAY_CA", "EBAY_FR", "EBAY_IT", "EBAY_ES"]
+      },
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/overview.html",
+      "note": "EBAY_US (Site ID 0) is confirmed. Full current international marketplace eligibility for Media API videos is NOT confirmed per-site in public docs checked here; BossListers allows EBAY_US and refuses unconfirmed sites."
+    },
+    "oauthScopes": {
+      "status": "not_confirmed",
+      "value": {
+        "mediaApi": "https://api.ebay.com/oauth/api_scope/sell.inventory",
+        "inventoryApi": "https://api.ebay.com/oauth/api_scope/sell.inventory",
+        "tradingApi": "https://api.ebay.com/oauth/api_scope"
+      },
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/overview.html",
+      "note": "eBay docs list sell.inventory for Media API video and Inventory API. Whether this specific production eBay app keyset has Media API enabled and whether Trading API ReviseFixedPriceItem accepts the existing OAuth token scopes without re-consent is NOT confirmed against live eBay."
+    },
+    "resumableChunkUpload": {
+      "status": "not_confirmed",
+      "value": {
+        "defaultMode": "single_binary_post",
+        "contentType": "application/octet-stream"
+      },
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/resources/video/methods/uploadVideo",
+      "note": "Official docs specify single binary POST with Content-Type: application/octet-stream and mention Content-Range for resumable retry; exact chunk size boundaries are NOT confirmed, so BossListers uploads the complete binary payload once and checks getVideo before any retry."
+    },
+    "videoReviewStatuses": {
+      "status": "confirmed",
+      "value": ["PENDING_UPLOAD", "PROCESSING", "LIVE", "PROCESSING_FAILED", "BLOCKED"],
+      "officialSource": "https://developer.ebay.com/api-docs/commerce/media/resources/video/methods/getVideo",
+      "note": "BossListers waits until getVideo returns status LIVE before attaching the videoId to the listing, and surfaces eBay's statusMessage when BLOCKED or PROCESSING_FAILED."
+    }
+  }
+}

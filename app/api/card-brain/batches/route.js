@@ -2,7 +2,7 @@ const { withSession } = require('../../../../lib/requireSessionApp');
 const { createBatch, startBatchUpload, appendBatchUpload, completeBatchUpload, abortBatchUpload, listBatches } = require('../../../../lib/cardBrainBatch');
 
 export const runtime = 'nodejs';
-export const maxDuration = 3600;
+export const maxDuration = 300;
 
 async function GET_handler(_request, _context, session) {
   return Response.json({ ok: true, batches: await listBatches(session.tenantId) });
