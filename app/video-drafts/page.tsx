@@ -1,0 +1,210 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { authedFetch, getValidSession } from "../../lib/clientAuth";
+
+type Draft = {
+  id: string;
+  tenantId: string;
+  ownerUserId: string;
+  channel: { id: string; name: string; niche: string; group: string; status: string; connected?: boolean; uploadsLeft?: number } | null;
+  format: string;
+  formatLabel: string;
+  status: string;
+  title: string;
+  titleLength: number;
+  titleMax: number;
+  description: string;
+  tags: string[];
+  thumbnailFrame: string | null;
+  videoFilePath: string | null;
+  items: Array<{ id: string; title: string; set?: string | null; cardNumber?: string | null; condition?: string | null; priceMedian?: number | null }>;
+  createdAt: string;
+  updatedAt: string;
+  shelflineDraftId: string | null;
+  shelflineStatus: string | null;
+  shelflineError: string | null;
+};
+
+export default function VideoDraftsPage() {
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [channels, setChannels] = useState<Array<{ id: string; name: string; connected: boolean; uploadsLeft: number }>>([]);
+  const [shelfline, setShelfline] = useState<{ ok: boolean; configured: boolean; hasUrl: boolean; hasKey: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const request = useCallback(async (url: string, init: RequestInit = {}) => {
+    const session = await getValidSession("/video-drafts");
+    if (!session?.accessToken) throw new Error("Sign in to use video drafts.");
+    const response = await authedFetch(url, init, "/video-drafts");
+    const data = await response.json();
+    if (!response.ok || data.ok === false) throw new Error(data.error || `Request failed (${response.status}).`);
+    return data;
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const [draftsData, channelsData, settingsData] = await Promise.all([
+        request("/api/video-drafts"),
+        fetch("/api/shelfline/channels").then((r) => r.json()),
+        fetch("/api/shelfline/settings").then((r) => r.json()),
+      ]);
+      setDrafts(draftsData.drafts || []);
+      if (channelsData.ok) setChannels(channelsData.channels || []);
+      if (settingsData.ok) setShelfline(settingsData);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load video drafts.");
+    }
+  }, [request]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function approveDraft(draft: Draft) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await request(`/api/video-drafts/${draft.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve" }),
+      });
+      void load();
+      setMessage("Draft marked ready for review.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not approve draft.");
+    } finally { setBusy(false); }
+  }
+
+  async function sendToShelfline(draft: Draft, channelName: string) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/shelfline/drafts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: draft.id,
+          channelId: draft.channel?.id,
+          channel: draft.channel,
+          title: draft.title,
+          description: draft.description,
+          tags: draft.tags,
+          thumbnailFrame: draft.thumbnailFrame,
+          videoFilePath: draft.videoFilePath,
+          items: draft.items,
+          scripts: [],
+        }),
+      });
+      const data = await response.json();
+      if (data.offline) {
+        setError(`Shelfline is not configured or unreachable: ${data.reason}. Draft is saved locally and will send when Shelfline is available.`);
+        return;
+      }
+      if (!data.ok) throw new Error(data.error || "Could not send draft to Shelfline.");
+      await request(`/api/video-drafts/${draft.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "mark_shelfline_sent", shelflineDraftId: data.draftId }),
+      });
+      void load();
+      setMessage(`Draft sent to Shelfline for ${channelName} review.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send draft to Shelfline.");
+    } finally { setBusy(false); }
+  }
+
+  const shelflineStatus = shelfline === null ? "Checking Shelfline…" : shelfline.configured ? "Shelfline connected" : "Shelfline not configured";
+  const shelflineStatusClass = shelfline === null ? "border-zinc-600 bg-zinc-900/50 text-zinc-400" : shelfline.configured ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-rose-500/40 bg-rose-500/10 text-rose-200";
+
+  const statusStyle = (status: string) => {
+    switch (status) {
+      case "drafting": return "bg-zinc-900 border-zinc-700 text-zinc-400";
+      case "ready_for_review": return "bg-amber-900/30 border-amber-500/50 text-amber-300";
+      case "approved": return "bg-emerald-900/30 border-emerald-500/50 text-emerald-300";
+      case "published": return "bg-emerald-900 border-emerald-500 text-emerald-200";
+      case "failed": return "bg-rose-900/30 border-rose-500/50 text-rose-300";
+      default: return "bg-zinc-900 border-zinc-700 text-zinc-400";
+    }
+  };
+
+  const channelForDraft = (draft: Draft) => {
+    if (draft.channel) return draft.channel;
+    return channels.find((c) => c.name === draft.channel?.name) || null;
+  };
+
+  return (
+    <main className="min-h-screen bg-zinc-950 px-4 py-8 text-zinc-100 sm:px-8">
+      <div className="mx-auto max-w-4xl space-y-6">
+        <header className="rounded-3xl border border-zinc-800 bg-zinc-900 p-6 sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-300">BossListers · Channel Videos</p>
+              <h1 className="mt-2 text-3xl font-black sm:text-4xl">Video Drafts</h1>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-300">Drafts go to Shelfline for Joshua's review. Nothing uploads to YouTube from BossListers. Publishing happens only in Shelfline after you tap approve there.</p>
+            </div>
+            <span className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${shelflineStatusClass}`}>{shelflineStatus}</span>
+          </div>
+        </header>
+
+        {error && <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-100">{error}</div>}
+        {message && <div role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-100">{message}</div>}
+
+        {!shelfline?.configured && (
+          <section className="rounded-xl border border-zinc-700 bg-zinc-950/80 p-4">
+            <h3 className="text-xs font-bold text-zinc-400 uppercase mb-3">Shelfline setup</h3>
+            <p className="text-sm text-zinc-400 mb-3">Set Shelfline URL and API key in settings. Neither value is shown after saving. Channels and draft status come from Shelfline (Joshua connects each YouTube channel there once).</p>
+            <button disabled={true} className="rounded-xl border border-zinc-600 px-4 py-2.5 text-sm font-bold hover:bg-zinc-800">Configure Shelfline (settings page coming)</button>
+          </section>
+        )}
+
+        <section className="rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold">Drafts queue</h2>
+              <p className="mt-1 text-sm text-zinc-400">{drafts.length} draft{drafts.length === 1 ? "" : "s"} · status polled from Shelfline every 30s</p>
+            </div>
+          </div>
+          {drafts.length === 0 ? (
+            <p className="mt-6 text-sm text-zinc-500">No video drafts yet. Create one from the stock page, Card Brain batch results, or grouped drafts.</p>
+          ) : (
+            <div className="mt-5 space-y-3">
+              {drafts.map((draft) => {
+                const ch = channelForDraft(draft);
+                const tagText = draft.tags.slice(0, 4).join(" ");
+                return (
+                  <article key={draft.id} className="rounded-xl border border-zinc-700 bg-zinc-950 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">{draft.title}</p>
+                        <p className="text-xs text-zinc-400">{draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} · {ch?.name || "channel not set"} · {ch?.connected ? "connected" : "not connected"}</p>
+                        <p className="text-xs text-zinc-500">{tagText}</p>
+                      </div>
+                      <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${statusStyle(draft.status)}`}>{draft.status.replaceAll("_", " ")}</span>
+                    </div>
+                    {draft.shelflineError && <p className="mt-2 text-xs text-rose-400">{draft.shelflineError}</p>}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {draft.status === "drafting" && (
+                        <button disabled={busy} onClick={() => void approveDraft(draft)} className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-zinc-950 disabled:opacity-40">Approve to Shelfline</button>
+                      )}
+                      {draft.status === "ready_for_review" && (
+                        <button disabled={busy} onClick={() => void sendToShelfline(draft, ch?.name || "a channel")} className="rounded-lg border border-emerald-500/50 px-3 py-2 text-xs font-bold text-emerald-200 disabled:opacity-40">Send to Shelfline</button>
+                      )}
+                      {draft.status === "published" && draft.videoFilePath && (
+                        <a href={draft.videoFilePath} className="rounded-lg border border-zinc-600 px-3 py-2 text-xs font-bold hover:bg-zinc-800">View video</a>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <footer className="rounded-2xl border border-zinc-800 p-4 text-xs leading-5 text-zinc-500">
+          YouTube Data API uploads cost 1,600 quota units each (~6/day of a 10,000-unit project quota). Videos through an unaudited API project stay private until Google audits it. Channels: Cards (trading cards), Diecast (Hot Wheels/diecast). Prices are suggestions only.
+        </footer>
+      </div>
+    </main>
+  );
+}
