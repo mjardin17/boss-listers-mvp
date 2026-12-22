@@ -102,9 +102,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       history: analyzeCardPriceHistory(rowsByCard.get(card.cardKey) || []),
     }));
 
+    // Never send file paths or env values to the browser.
+    const { dir: _dir, ...pictureStatusSafe } = pictureStatus;
     const reportCard = buildReportCard({
       corrections,
-      pictureStatus,
+      pictureStatus: pictureStatusSafe,
       resultSummary,
       suggestions: mergedSuggestions,
       evalRuns: evalRunsOut.evalRuns || [],
@@ -119,7 +121,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       migrationFile: MIGRATION_FILE,
       migrationMessage: migrationRequired ? MIGRATION_MESSAGE : null,
       pictureMemory: {
-        ...pictureStatus,
+        ...pictureStatusSafe,
         setupPlan,
         approveCommand: buildSetupCommand({ deleteImages: true }),
       },

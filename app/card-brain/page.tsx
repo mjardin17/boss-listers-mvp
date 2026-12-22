@@ -33,6 +33,7 @@ export default function CardBrainPage() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [recognitionStatus, setRecognitionStatus] = useState<{ ready: boolean; missing?: string } | null>(null);
 
   const request = useCallback(async (url: string, init: RequestInit = {}) => {
     const session = await getValidSession("/card-brain");
@@ -52,11 +53,22 @@ export default function CardBrainPage() {
     let active = true;
     void (async () => {
       try {
-        const [batchData, rulesData] = await Promise.all([request("/api/card-brain/batches"), request("/api/card-brain/rules")]);
-        if (!active) return;
-        setBatches(batchData.batches);
-        setRules(rulesData.rules);
-        if (batchData.batches[0]) setBatch(batchData.batches[0]);
+    const [batchData, rulesData, statusData] = await Promise.all([
+      request("/api/card-brain/batches"),
+      request("/api/card-brain/rules"),
+      request("/api/card-brain"),
+    ]);
+    if (!active) return;
+    setBatches(batchData.batches);
+    setRules(rulesData.rules);
+    if (batchData.batches[0]) setBatch(batchData.batches[0]);
+    const pm = statusData?.pictureMemory;
+    if (pm) {
+      setRecognitionStatus({
+        ready: Boolean(pm.setup),
+        missing: pm.setup ? undefined : String(pm.message || "not set up"),
+      });
+    }
       } catch (e) { if (active) setError(e instanceof Error ? e.message : "Could not load Card Brain."); }
     })();
     return () => { active = false; };
@@ -153,7 +165,13 @@ export default function CardBrainPage() {
   function updateEdit(itemId: string, values: EditFields) { setEditFields((previous) => ({ ...previous, [itemId]: values })); }
 
   return <main className="min-h-screen bg-zinc-950 px-4 py-8 text-zinc-100 sm:px-8"><div className="mx-auto max-w-6xl space-y-7">
-    <header className="rounded-3xl border border-zinc-800 bg-zinc-900 p-6 sm:p-8"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-300">BossListers · Card Brain</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">Batch card intake</h1><p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-300">Upload a collection in one batch, track a persistent review queue, verify variants, and save corrections to workspace memory. This workflow creates no listing and posts nothing.</p></div><span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200">Local recognition setup required</span></div><p className="mt-5 rounded-xl border border-zinc-700 bg-zinc-950/80 p-3 text-xs leading-5 text-zinc-300">DINOv2-small ONNX + TCGdex index run locally when configured. Until then, no card identity is guessed: each image remains in review. Cosine similarity is evidence, not a calibrated probability. OCR only reports readable set/number/variant text. Inspect authenticity and condition in person.</p></header>
+    <header className="rounded-3xl border border-zinc-800 bg-zinc-900 p-6 sm:p-8"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-300">BossListers · Card Brain</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">Batch card intake</h1><p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-300">Upload a collection in one batch, track a persistent review queue, verify variants, and save corrections to workspace memory. This workflow creates no listing and posts nothing.</p></div>{recognitionStatus === null ? (
+  <span className="rounded-full border border-zinc-600 bg-zinc-900/50 px-3 py-1.5 text-xs font-semibold text-zinc-400">Checking recognition status…</span>
+) : recognitionStatus.ready ? (
+  <span className="rounded-full border border-emerald-400/40 bg-emerald-400/10 px-3 py-1.5 text-xs font-semibold text-emerald-200">Card recognition ready</span>
+) : (
+  <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200">Not ready: {recognitionStatus.missing}</span>
+)}</div><p className="mt-5 rounded-xl border border-zinc-700 bg-zinc-950/80 p-3 text-xs leading-5 text-zinc-300">Card recognition runs on your computer once it is set up. Until then, no card is identified automatically — every photo waits for your review. Similarity scores are clues, not guarantees. Text reading only reports what it can clearly see on the card. Always check authenticity and condition in person before buying or selling.</p></header>
     {error && <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-100">{error}</div>}{message && <div role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-100">{message}</div>}
     <section className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]"><div className="rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6"><h2 className="text-xl font-bold">Upload collection photos</h2><p className="mt-2 text-sm text-zinc-400">Up to 5,000 fronts per batch by default; 15 MB per image and 1 GB per batch. Optional backs must be selected in matching order. Persistent host storage is required.</p><div className="mt-5 grid gap-4 sm:grid-cols-2">
       <label className="block text-sm font-semibold">Front photos<input type="file" accept="image/*" multiple onChange={(event) => setFronts(Array.from(event.target.files || []))} className="mt-2 block w-full rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-400 file:px-3 file:py-2 file:font-bold file:text-zinc-950" /><span className="mt-1 block text-xs font-normal text-zinc-500">{fronts.length ? `${fronts.length} selected` : "JPEG, PNG, WebP, AVIF, BMP, TIFF"}</span></label>

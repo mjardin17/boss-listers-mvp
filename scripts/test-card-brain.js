@@ -753,3 +753,39 @@ test("16. Part 9 Empire card-brain report returns counts and plain lessons ONLY 
   assert.match(routeSrc, /requireEmpireKey\(req, res\)/);
   assert.match(routeSrc, /req\.method !== "GET"/);
 });
+
+// ---------------------------------------------------------------------------
+// Card Brain page status: ready vs not-ready with missing part in plain words
+// ---------------------------------------------------------------------------
+
+test("Card Brain report shows picture memory ready when setup is true", () => {
+  const report = buildReportCard({
+    corrections: [],
+    pictureStatus: { setup: true, cardCount: 42, message: "ready" },
+    resultSummary: null,
+    suggestions: [],
+    evalRuns: [],
+  });
+  assert.equal(report.pictureMemorySetup, true);
+  assert.equal(report.pictureMemoryMessage, "ready");
+  assert.equal(report.cardsKnown, 42);
+  // Not in the "needs most" list when ready
+  assert.ok(!report.needsMost.some((n) => n.includes("picture memory setup")));
+});
+
+test("Card Brain report shows not ready with missing part in plain words when setup is false", () => {
+  const report = buildReportCard({
+    corrections: [],
+    pictureStatus: { setup: false, cardCount: 0, message: "Python is not installed" },
+    resultSummary: null,
+    suggestions: [],
+    evalRuns: [],
+  });
+  assert.equal(report.pictureMemorySetup, false);
+  assert.equal(report.pictureMemoryMessage, "picture memory not set up");
+  assert.equal(report.cardsKnown, 0);
+  // In the "needs most" list with plain words, no file paths or env values
+  assert.ok(report.needsMost.some((n) => n.includes("picture memory setup")));
+  const json = JSON.stringify(report);
+  assert.doesNotMatch(json, /\/data\/|\/home\/|C:\\|PYTHON|TOKEN|SECRET|API_KEY/i, "no file paths or env values leaked");
+});

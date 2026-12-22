@@ -332,3 +332,115 @@ test("Whatnot settings use a masked token and API responses contain no credentia
   assert.doesNotMatch(connect, /console\.(log|error).*token/i);
   assert.doesNotMatch(connect, /personalAccessToken: token.*json/);
 });
+
+function whatnotConnector(fetchImpl) {
+  return new WhatnotConnector({ fetchImpl });
+}
+
+test("Whatnot request() retries a read on 429 then succeeds on 200", async () => {
+  process.env.WHATNOT_API_TOKEN = "wn_pat_test_token";
+  let attempts = 0;
+  const connector = whatnotConnector(async (url, options) => {
+    attempts += 1;
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/products") && (options.method || "GET") === "GET") {
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: "rate limited" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "1" },
+        });
+      }
+      return new Response(JSON.stringify({ data: [{ id: "p-1" }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error(`Unexpected request: ${options.method} ${parsed.pathname}`);
+  });
+  try {
+    const out = await connector.request("GET", "/products", { ok: [200], step: "list_products" });
+    assert.equal(out.json.data.length, 1);
+    assert.equal(attempts, 2, "one retry after 429");
+  } finally {
+    delete process.env.WHATNOT_API_TOKEN;
+  }
+});
+
+test("Whatnot request() retries /inventory/set on 429 reusing the same idempotency key", async () => {
+  process.env.WHATNOT_API_TOKEN = "wn_pat_test_token";
+  let attempts = 0;
+  const sentBodies = [];
+  const connector = whatnotConnector(async (url, options) => {
+    attempts += 1;
+    const parsed = new URL(url);
+    const body = options.body ? JSON.parse(options.body) : null;
+    if (parsed.pathname.endsWith("/inventory/set") && options.method === "POST") {
+      sentBodies.push(body);
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: "rate limited" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ results: [{ status: "applied" }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error(`Unexpected request: ${options.method} ${parsed.pathname}`);
+  });
+  try {
+    const idemKey = "idem-key-123";
+    const out = await connector.request("POST", "/inventory/set", {
+      body: { items: [{ variant_id: "v-1", quantity: 5, idempotency_key: idemKey }] },
+      ok: [200],
+      step: "set_inventory",
+    });
+    assert.equal(out.json.results.length, 1);
+    assert.equal(attempts, 2, "one retry after 429");
+    assert.deepEqual(sentBodies, [sentBodies[0], sentBodies[0]], "same idempotency key reused on retry");
+    assert.equal(sentBodies[0].items[0].idempotency_key, idemKey);
+  } finally {
+    delete process.env.WHATNOT_API_TOKEN;
+  }
+});
+
+test("Whatnot request() never auto-retries POST /products on 429", async () => {
+  process.env.WHATNOT_API_TOKEN = "wn_pat_test_token";
+  let attempts = 0;
+  const connector = whatnotConnector(async (url, options) => {
+    attempts += 1;
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/products") && options.method === "POST") {
+      return new Response(JSON.stringify({ error: "rate limited" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    throw new Error(`Unexpected request: ${options.method} ${parsed.pathname}`);
+  });
+  try {
+    await assert.rejects(
+      connector.request("POST", "/products", { body: { title: "x" }, ok: [201], step: "create_product" }),
+      { code: "listing_failed" },
+    );
+    assert.equal(attempts, 1, "no retry for POST /products on 429");
+  } finally {
+    delete process.env.WHATNOT_API_TOKEN;
+  }
+});
+
+test("Whatnot request() exhausts 429 retries and fails", async () => {
+  process.env.WHATNOT_API_TOKEN = "wn_pat_test_token";
+  let attempts = 0;
+  const connector = whatnotConnector(async (url, options) => {
+    attempts += 1;
+    return new Response(JSON.stringify({ error: "rate limited" }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  try {
+    await assert.rejects(
+      connector.request("GET", "/products", { ok: [200], step: "list_products" }),
+      { code: "listing_failed" },
+    );
+    assert.equal(attempts, WhatnotConnector.MAX_429_RETRIES, "retries up to the max then fails");
+  } finally {
+    delete process.env.WHATNOT_API_TOKEN;
+  }
+});

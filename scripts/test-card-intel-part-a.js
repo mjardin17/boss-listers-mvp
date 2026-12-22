@@ -2,7 +2,11 @@
 
 // Tests for Part A: Set Intelligence & Rip-or-Resell.
 // Uses realistic TCGCSV ME04: Chaos Rising & Perfect Order shapes (no network calls).
+// Pull-rate checks read a temporary file, never the owner's data/pull-rates.json.
 
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -384,12 +388,19 @@ test("grading check math, break-even PSA 10 chance, population warning, and miss
 });
 
 test("unverified Perfect Order pull rates stay empty; screen-photo reader collapses thumbnails into one product", async () => {
-  // No sourced and auditable pack sample is bundled yet. Keep odds empty rather
-  // than presenting a remembered or invented number as community-tested data.
-  assert.equal(loadBundledPullRates({ includePrivateOwnerOnly: true }).length, 0);
-  assert.equal(loadBundledPullRates({ includePrivateOwnerOnly: false }).length, 0);
-  assert.equal(findPullRateForSet({ setName: "Perfect Order" }), null);
-  assert.equal(findPullRateForSet({ setName: "ME04: Chaos Rising" }), null);
+  // Point at a temporary file, never the owner's real data/pull-rates.json.
+  const tmpFile = path.join(os.tmpdir(), `bosslisters-test-pull-rates-${process.pid}.json`);
+  fs.writeFileSync(tmpFile, JSON.stringify({ sets: [] }));
+  try {
+    // No sourced and auditable pack sample is bundled yet. Keep odds empty rather
+    // than presenting a remembered or invented number as community-tested data.
+    assert.equal(loadBundledPullRates({ filePath: tmpFile, includePrivateOwnerOnly: true }).length, 0);
+    assert.equal(loadBundledPullRates({ filePath: tmpFile, includePrivateOwnerOnly: false }).length, 0);
+    assert.equal(findPullRateForSet({ setName: "Perfect Order", bundledEntries: [] }), null);
+    assert.equal(findPullRateForSet({ setName: "ME04: Chaos Rising", bundledEntries: [] }), null);
+  } finally {
+    fs.unlinkSync(tmpFile);
+  }
 
   // Real-world example: phone photo of computer screen showing Perfect Order 3-Pack Blister with Chikorita promo + 5 thumbnails
   const read = await readSealedProductPhoto({
