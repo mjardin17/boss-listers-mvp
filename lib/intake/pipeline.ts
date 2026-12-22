@@ -7,7 +7,8 @@
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
 import { getItem, updateItem, withLog, readAll, listItems, type IntakeDraft, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
-import { addVariation, editVariationPrice, type GroupVariation } from "./groupDrafts";
+import { addVariation, editVariationPrice, editGroupTitle, type GroupVariation, listGroupDrafts, getGroupDraftByKey, createGroupDraft, removeVariation } from "./groupDrafts";
+import { MAX_VARIATIONS_PER_LISTING } from "./ebayLimits";
 import { depsForIntake } from "./server";
 
 export type IntakeDeps = {
@@ -425,6 +426,37 @@ export async function drainQueue(tenantId: string, deps: IntakeDeps): Promise<bo
   return stillWaiting.length > 0;
 }
 
+/** Split any group draft that exceeds eBay's per-listing variation cap into
+ *  the fewest coherent listings ("Part 1 of 3", …). Splits along the existing
+ *  groupKey (already a natural line: series, set, scent, size). Solo-lane
+ *  items are never in group drafts, so they are never packed. */
+export async function packGroups(tenantId: string): Promise<void> {
+  const drafts = listGroupDrafts(tenantId);
+  for (const gd of drafts) {
+    if (gd.variations.length <= MAX_VARIATIONS_PER_LISTING) continue;
+    if (gd.status !== "draft") continue;
+    const numParts = Math.ceil(gd.variations.length / MAX_VARIATIONS_PER_LISTING);
+
+    for (let part = 1; part < numParts; part++) {
+      const start = part * MAX_VARIATIONS_PER_LISTING;
+      const chunk = gd.variations.slice(start, start + MAX_VARIATIONS_PER_LISTING);
+      const partGroupKey = `${gd.groupKey}:part-${part + 1}`;
+      const partDraft = createGroupDraft(tenantId, partGroupKey, gd.lane, "");
+      if (!partDraft) continue;
+      for (const v of chunk) {
+        addVariation(tenantId, v.itemId, partGroupKey, gd.lane, {
+          name: v.name, photoUrl: v.photoUrl, quantity: v.quantity,
+          priceSuggested: v.priceSuggested, priceBasis: v.priceBasis,
+          attributes: v.attributes, location: v.location,
+        });
+        removeVariation(tenantId, gd.groupKey, v.itemId);
+      }
+      editGroupTitle(tenantId, partDraft.id, `${gd.title} Part ${part + 1} of ${numParts}`);
+    }
+    editGroupTitle(tenantId, gd.id, `${gd.title} Part 1 of ${numParts}`);
+  }
+}
+
 /** Drain every tenant's queued items once, then reschedule if more work remains. */
 export async function drainAllQueues(): Promise<void> {
   if (workerRunning) return;
@@ -437,6 +469,8 @@ export async function drainAllQueues(): Promise<void> {
     for (const tenantId of tenants) {
       const stillWaiting = await drainQueue(tenantId, deps);
       if (stillWaiting) moreWork = true;
+      // Pack oversized groups after each tenant is drained
+      await packGroups(tenantId);
     }
     if (moreWork) scheduleWorker();
   } finally {
