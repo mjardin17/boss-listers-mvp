@@ -51,7 +51,11 @@ test("Command stays same-origin, is login-gated, speech-enabled, and the install
   const ui = fs.readFileSync(path.join(ROOT, "components/CommandDesk.js"), "utf8");
   const page = fs.readFileSync(path.join(ROOT, "pages/command.js"), "utf8");
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "public/manifest.json"), "utf8"));
-  assert.match(ui, /\/api\/buddy\/chat/);
+  // The chat call lives in the client every chat screen shares.
+  assert.match(ui, /sendMessage/);
+  const client = fs.readFileSync(path.join(ROOT, "lib/buddy/chatClient.js"), "utf8");
+  assert.match(client, /\/api\/buddy\/chat/);
+  assert.doesNotMatch(client, /127\.0\.0\.1|localhost|:11434/);
   assert.match(ui, /BuddyBrowser/);
   const browserUi = fs.readFileSync(path.join(ROOT, "components/BuddyBrowser.js"), "utf8");
   assert.match(browserUi, /Do it/);

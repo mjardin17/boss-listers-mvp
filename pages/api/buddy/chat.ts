@@ -14,18 +14,64 @@ const { ensureOllama } = require("../../../lib/buddy/ollama");
 const { parseBuilderCommand } = require("../../../lib/buddy/builderIntent");
 import { runBuilderPrompt } from "../../../lib/buddy/builderRunner";
 const { browser } = require("../../../lib/buddy/browser");
+const { beginTurn, finishTurn } = require("../../../lib/buddy/chatStore");
 
 const { requireSession } = require("../../../lib/requireSession");
 export const config = { maxDuration: 300 };
 
+/**
+ * Saves the question now and the answer when it lands, on the PC, so neither
+ * depends on the phone staying awake. A chat that cannot be saved still answers.
+ */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  const session = req.method === "POST" ? await requireSession(req, res) : null;
+  if (req.method === "POST" && !session) return;
+  if (session) keepTurn(req, res, session.tenantId);
+  try {
+    return await answer(req, res, session);
+  } catch (error: any) {
+    console.error("[buddy-chat]", error?.message);
+    if (!res.headersSent) return res.status(500).json({ ok: false, error: "Something broke while I worked on that. Nothing was posted or changed. Try again." });
+  }
+}
+
+function keepTurn(req: NextApiRequest, res: NextApiResponse, tenantId: string) {
+  const asked = Array.isArray(req.body?.messages) ? [...req.body.messages].reverse().find((m: any) => m?.role === "user" && typeof m.text === "string" && m.text.trim()) : null;
+  if (!asked) return;
+  const send = res.json.bind(res);
+  let turn: { id: string } | null = null;
+  try {
+    turn = beginTurn(tenantId, { id: req.body?.messageId, text: asked.text });
+  } catch (error: any) {
+    console.error("[buddy-chat] not saved:", error?.message);
+  }
+  res.json = ((body: any) => {
+    if (!body || typeof body !== "object") return send(body);
+    const reply = {
+      text: body.reply || body.error || "I have no answer for that. Nothing was changed.",
+      links: body.links,
+      builderApproval: body.builderApproval,
+      provider: body.provider,
+      model: body.model,
+      note: body.savedLesson ? "Got it, I saved that lesson." : undefined,
+      ...(body.ok === false ? { tone: "error", outcome: "failed", retry: asked.text } : {}),
+    };
+    let saved: any = null;
+    if (turn) {
+      try { saved = finishTurn(tenantId, { id: turn.id, reply, actions: body.actions || [] }); } catch (error: any) { console.error("[buddy-chat] answer not saved:", error?.message); }
+    }
+    return send({ ...body, ...(saved ? { message: saved.message, cards: saved.cards } : {
+      message: { id: `m-${Date.now()}`, at: Date.now(), role: "buddy", ...reply, note: "This chat could not be saved on the PC. Check its data folder." },
+      cards: (body.actions || []).map((action: any, i: number) => ({ id: `card-${Date.now()}-${i}`, at: Date.now(), type: action.type, action, summary: action.summary, state: "ask" })),
+    }) });
+  }) as any;
+}
+
+async function answer(req: NextApiRequest, res: NextApiResponse, session: any) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
-  const session = await requireSession(req, res);
-  if (!session) return;
-
   const raw = Array.isArray(req.body?.messages) ? req.body.messages : [];
   const history: ChatTurn[] = raw
     .filter((m: any) => m && (m.role === "user" || m.role === "buddy") && typeof m.text === "string")

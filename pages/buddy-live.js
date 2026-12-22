@@ -11,22 +11,22 @@ import { authedFetch } from "../lib/clientAuth";
 import BuddyBuyerReplies from "../components/BuddyBuyerReplies";
 import BuddyBrowser from "../components/BuddyBrowser";
 import BuddyBuilders from "../components/BuddyBuilders";
-import BuddyBuilderApproval from "../components/BuddyBuilderApproval";
 import { useRouter } from "next/router";
-import BuddyPageLinks from "../components/BuddyPageLinks";
-import { previousPage, safePath } from "../lib/buddy/pageTrail";
+import BuddyMessageExtras, { ClearChatButton } from "../components/BuddyMessageExtras";
+import { useBuddyChat, startChat, setMessages, setCards, sendMessage, confirmCard, clearChat } from "../lib/buddy/chatClient";
+import { safePath } from "../lib/buddy/pageTrail";
 
 export default function BuddyLive() {
   const router = useRouter();
-  const [messages, setMessages] = useState([]),
-    [text, setText] = useState(""),
+  const { messages, cards, working, trouble } = useBuddyChat();
+  const pending = cards.filter((card) => card.action && card.state !== "cancelled");
+  const [text, setText] = useState(""),
     [alerts, setAlerts] = useState([]),
     [whatNeedsMe, setWhatNeedsMe] = useState([]),
     [morningRun, setMorningRun] = useState(null),
     [syncReport, setSyncReport] = useState(null),
     [morningActionStatus, setMorningActionStatus] = useState({}),
     [repeatDraftStatus, setRepeatDraftStatus] = useState({}),
-    [pending, setPending] = useState([]),
     [error, setError] = useState("");
   const [offers, setOffers] = useState([]),
     [offersBusy, setOffersBusy] = useState(false),
@@ -70,37 +70,20 @@ export default function BuddyLive() {
     }
   }
   useEffect(() => {
+    startChat();
     refresh();
     loadOffers();
     const id = setInterval(refresh, 60000);
     return () => clearInterval(id);
   }, []);
   async function confirmAction(card) {
-    setPending((old) => old.map((x) => (x.id === card.id ? { ...x, state: "working" } : x)));
-    try {
-      const r = await authedFetch("/api/buddy/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: card.action }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error || j.message || "That action did not complete.");
-      if (
-        card.action.type === "open_listing_photo" &&
-        /^https:\/\/www\.ebay\.com\/itm\/\d{6,20}$/.test(j.navigate || "")
-      ) {
-        window.location.assign(j.navigate);
-        return;
-      }
-      setPending((old) =>
-        old.map((x) => (x.id === card.id ? { ...x, state: "done", result: j.message || "Confirmed." } : x)),
-      );
-      setMessages((old) => [...old, { role: "buddy", text: j.message || "Confirmed." }]);
-    } catch (e) {
-      setPending((old) =>
-        old.map((x) => (x.id === card.id ? { ...x, state: "failed", result: e.message } : x)),
-      );
-    }
+    const j = await confirmCard(card);
+    if (
+      j?.ok &&
+      card.action.type === "open_listing_photo" &&
+      /^https:\/\/www\.ebay\.com\/itm\/\d{6,20}$/.test(j.navigate || "")
+    )
+      window.location.assign(j.navigate);
   }
   async function loadOffers() {
     setOffersBusy(true);
@@ -194,30 +177,12 @@ export default function BuddyLive() {
   async function send(e) {
     e.preventDefault();
     const q = text.trim();
-    if (!q) return;
-    const next = [...messages, { role: "user", text: q }];
-    setMessages(next);
+    if (!q || working) return;
     setText("");
     setError("");
-    try {
-      const r = await authedFetch("/api/buddy/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next, page: "/buddy-live", previousPage: previousPage("/buddy-live"), preferLocal: true }),
-      });
-      const j = await r.json();
-      if (!j.ok) throw new Error(j.error);
-      setMessages([...next, { role: "buddy", text: j.reply, builderApproval: j.builderApproval || null, links: j.links || null }]);
-      // Set only when Josh clearly asked to go somewhere.
-      if (safePath(j.navigate)) router.push(j.navigate);
-      if (j.actions?.length)
-        setPending((old) => [
-          ...old,
-          ...j.actions.map((action, i) => ({ id: `action-${Date.now()}-${i}`, action, state: "ask" })),
-        ]);
-    } catch (e) {
-      setError(e.message || "Buddy could not answer.");
-    }
+    const j = await sendMessage(q, { page: "/buddy-live" });
+    // Set only when Josh clearly asked to go somewhere.
+    if (safePath(j?.navigate)) router.push(j.navigate);
   }
   const money = (value) =>
     value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
@@ -645,10 +610,9 @@ export default function BuddyLive() {
       </section>
       <section aria-label="Buddy chat" style={{ marginTop: 20 }}>
         {messages.map((m, i) => (
-          <div key={i} style={{ marginBottom: 10 }}>
+          <div key={m.id || i} style={{ marginBottom: 10 }}>
             <p><b>{m.role === "user" ? "You" : "Buddy"}:</b> {m.text}</p>
-            <BuddyPageLinks links={m.links} />
-            {m.builderApproval && <BuddyBuilderApproval approval={m.builderApproval} />}
+            <BuddyMessageExtras message={m} />
           </div>
         ))}
         <form onSubmit={send} style={{ display: "flex", gap: 8 }}>
@@ -658,8 +622,11 @@ export default function BuddyLive() {
             placeholder="Ask Buddy"
             style={{ flex: 1, minHeight: 48, padding: 12 }}
           />
-          <button style={{ minHeight: 48 }}>Send</button>
+          <button disabled={working} style={{ minHeight: 48 }}>Send</button>
         </form>
+        {working && <p role="status">Working on it…</p>}
+        {trouble && <p role="status">{trouble}</p>}
+        <ClearChatButton onClear={clearChat} style={{ minHeight: 44, marginTop: 8 }} />
         {error && <p role="alert">{error}</p>}
         {pending.map((card) => (
           <article
@@ -672,7 +639,7 @@ export default function BuddyLive() {
               <>
                 <button onClick={() => confirmAction(card)}>Confirm this action</button>
                 <button
-                  onClick={() => setPending((old) => old.filter((x) => x.id !== card.id))}
+                  onClick={() => setCards((old) => old.map((x) => (x.id === card.id ? { ...x, state: "cancelled" } : x)))}
                   style={{ marginLeft: 8 }}
                 >
                   Not now
