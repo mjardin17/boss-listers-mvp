@@ -7,6 +7,7 @@
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
 import { getItem, updateItem, withLog, readAll, listItems, type IntakeDraft, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
+import { addVariation, editVariationPrice, type GroupVariation } from "./groupDrafts";
 import { depsForIntake } from "./server";
 
 export type IntakeDeps = {
@@ -298,12 +299,31 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
     if (item.stage === "identify") {
       const r = await identify(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Identify boss";
+      // Grouping (Step 2): non-solo items with a groupKey collect into a group draft.
+      // Solo items (treasure hunts, holos/hits, figures, key comics, Charizard 4/130)
+      // bypass grouping and go straight to a solo draft.
+      if (r.draft.groupKey && !r.draft.solo) {
+        const g = addVariation(tenantId, id, r.draft.groupKey, r.draft.lane || "other", {
+          name: r.draft.title || "",
+          photoUrl: item.photos[0] || null,
+          quantity: 1,
+          priceSuggested: null,
+          priceBasis: "none",
+          attributes: {},
+          location: null,
+        });
+        if (g) note += ` Collected into group draft "${g.title}".`;
+      }
     } else if (item.stage === "listing") {
       const r = await writeListing(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Listing boss";
     } else if (item.stage === "price") {
       const r = await checkPrice(item, deps);
       change = { price: r.price }; note = r.note; boss = "Price boss";
+      // Step 2: write the real price suggestion back into the group draft variation.
+      if (item.draft.groupKey && !item.draft.solo && r.price?.suggested != null) {
+        editVariationPrice(tenantId, item.draft.groupKey, id, r.price.suggested);
+      }
     } else if (item.stage === "draft") {
       const sku = await deps.saveDraft(tenantId, { ...item, price: item.price });
       change = { sku }; note = `Saved as a draft (${sku}). Not live.`; boss = "Draft boss";
