@@ -12,8 +12,12 @@ import BuddyBuyerReplies from "../components/BuddyBuyerReplies";
 import BuddyBrowser from "../components/BuddyBrowser";
 import BuddyBuilders from "../components/BuddyBuilders";
 import BuddyBuilderApproval from "../components/BuddyBuilderApproval";
+import { useRouter } from "next/router";
+import BuddyPageLinks from "../components/BuddyPageLinks";
+import { previousPage, safePath } from "../lib/buddy/pageTrail";
 
 export default function BuddyLive() {
+  const router = useRouter();
   const [messages, setMessages] = useState([]),
     [text, setText] = useState(""),
     [alerts, setAlerts] = useState([]),
@@ -199,14 +203,13 @@ export default function BuddyLive() {
       const r = await authedFetch("/api/buddy/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next, page: "buddy-live", preferLocal: true }),
+        body: JSON.stringify({ messages: next, page: "/buddy-live", previousPage: previousPage("/buddy-live"), preferLocal: true }),
       });
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
-      setMessages([...next, { role: "buddy", text: j.reply, builderApproval: j.builderApproval || null }]);
-      if (j.workflow === "variation" || j.workflow === "photo_listing") window.location.assign("/command");
-      else if (typeof j.navigate === "string" && j.navigate.startsWith("/") && !j.navigate.startsWith("//"))
-        window.location.assign(j.navigate);
+      setMessages([...next, { role: "buddy", text: j.reply, builderApproval: j.builderApproval || null, links: j.links || null }]);
+      // Set only when Josh clearly asked to go somewhere.
+      if (safePath(j.navigate)) router.push(j.navigate);
       if (j.actions?.length)
         setPending((old) => [
           ...old,
@@ -644,6 +647,7 @@ export default function BuddyLive() {
         {messages.map((m, i) => (
           <div key={i} style={{ marginBottom: 10 }}>
             <p><b>{m.role === "user" ? "You" : "Buddy"}:</b> {m.text}</p>
+            <BuddyPageLinks links={m.links} />
             {m.builderApproval && <BuddyBuilderApproval approval={m.builderApproval} />}
           </div>
         ))}

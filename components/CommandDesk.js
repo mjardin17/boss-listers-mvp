@@ -5,7 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 import { processPhotoChunks } from "../lib/buddy/photoBatch";
+import { useRouter } from "next/router";
 import BuddyBrowser from "./BuddyBrowser";
+import BuddyPageLinks from "./BuddyPageLinks";
+import { previousPage, safePath } from "../lib/buddy/pageTrail";
 
 const C = { bg: "#0c121c", panel: "#141a24", raised: "#1b2330", ink: "#eef2f7", muted: "#98a6b8", amber: "#f2b632", green: "#6fbf8e", red: "#e8917f" };
 const button = { minHeight: 52, border: 0, borderRadius: 12, padding: "12px 16px", fontSize: 16, fontWeight: 700, touchAction: "manipulation", cursor: "pointer" };
@@ -18,6 +21,7 @@ async function apiJson(url, options) {
 }
 
 export default function CommandDesk() {
+  const router = useRouter();
   const [messages, setMessages] = useState([{ role: "buddy", text: "Hi. Ask me to do something, or ask what's waiting in the Lounge. I'll show a confirmation before changing anything. I never post or list from Command." }]);
   const [cards, setCards] = useState([]);
   const [draft, setDraft] = useState("");
@@ -133,13 +137,14 @@ export default function CommandDesk() {
     try {
       const data = await apiJson("/api/buddy/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(-12), page: "/command", localModel: selectedModel || undefined }),
+        body: JSON.stringify({ messages: next.slice(-12), page: "/command", previousPage: previousPage("/command"), localModel: selectedModel || undefined }),
       });
       const reply = data.reply || "I don't have an answer yet.";
-      if (typeof data.navigate === "string" && data.navigate.startsWith("/") && !data.navigate.startsWith("//")) window.location.assign(data.navigate);
       const providerNote = data.provider ? ` · ${data.provider}${data.model ? ` / ${data.model}` : ""}` : "";
-      setMessages((list) => [...list, { role: "buddy", text: reply, provider: providerNote }]);
+      setMessages((list) => [...list, { role: "buddy", text: reply, provider: providerNote, links: data.links || null }]);
       speak(reply);
+      // Set only when Josh clearly asked to go somewhere.
+      if (safePath(data.navigate)) router.push(data.navigate);
       const allowed = (data.actions || []).filter((action) => action.type === "lounge_action" || action.type === "set_price");
       const blocked = (data.actions || []).some((action) => action.type === "post_listing" || !["lounge_action", "set_price"].includes(action.type));
       if (allowed.length) setCards((list) => [...list, ...allowed.map((action, i) => ({ id: `cmd-${Date.now()}-${i}`, action, summary: action.summary, state: "ask" }))]);
@@ -204,7 +209,7 @@ export default function CommandDesk() {
 
   return (
     <section aria-label="Phone command center" style={{ background: C.panel, border: "1px solid #263243", borderRadius: 18, padding: 14, margin: "0 0 18px", boxShadow: "0 8px 30px rgba(0,0,0,.22)" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
         <h2 style={{ fontSize: 20, margin: 0 }}>AI Command</h2>
         <a href="/buddy-live" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Buddy Live</a>
         <a href="/buddy-memory" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Memory</a>
@@ -240,6 +245,7 @@ export default function CommandDesk() {
       <div aria-live="polite" style={{ maxHeight: "38vh", overflowY: "auto", background: C.bg, borderRadius: 14, padding: 10, display: "grid", gap: 8 }}>
         {messages.map((message, i) => <div key={`${i}-${message.text.slice(0,12)}`} style={{ justifySelf: message.role === "user" ? "end" : "start", maxWidth: "92%", background: message.role === "user" ? "#554312" : C.raised, borderRadius: 12, padding: "10px 12px", lineHeight: 1.45, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           {message.text}{message.provider && <small style={{ display: "block", color: C.muted, marginTop: 4 }}>{message.provider}</small>}
+          <BuddyPageLinks links={message.links} />
         </div>)}
         {cards.filter((card) => card.state !== "cancelled").map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
           <b>{card.type?.startsWith("variation") ? "Variation photos · private draft" : "Check this change"}</b><p style={{ margin: "6px 0 10px", lineHeight: 1.4 }}>{card.summary}</p>

@@ -28,6 +28,7 @@ import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge"
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
 const { readLoungeActivity } = require("./loungeActivity");
+const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
@@ -68,42 +69,12 @@ export type ToolOutcome = {
   result: unknown;
   action?: ProposedAction;
   actions?: ProposedAction[];
+  /** The page a tool points at. Buddy shows it as a button; it never moves Josh by itself. */
   navigate?: string;
+  links?: PageLink[];
 };
 
-// Pages the buddy may open for Josh. Only these paths, never a free-typed URL.
-export const PAGES: Record<string, string> = {
-  storefronts: "/storefronts",
-  stores: "/storefronts",
-  home: "/home",
-  stock: "/stock",
-  inventory: "/inventory",
-  sourcing: "/sourcing",
-  orders: "/orders",
-  channels: "/channels",
-  accounts: "/connected-accounts",
-  cards: "/cards",
-  "card-vault": "/card-vault",
-  "card-scan": "/card-scan",
-  post: "/post",
-  social: "/social",
-  inbox: "/inbox",
-  research: "/research",
-  dropship: "/dropship",
-  history: "/history",
-  capture: "/capture",
-  drafts: "/channels/create-listing",
-  variation: "/channels/create-listing",
-  "create-listing": "/channels/create-listing",
-  "stock-sync": "/stock",
-  "stock sync": "/stock",
-  video: "/social",
-  videos: "/social",
-  commercials: "/storefronts",
-  "video-maker": "/social",
-  lounge: "/command",
-  "storefronts-all": "/storefronts-all",
-};
+export type PageLink = { label: string; path: string };
 
 export const POST_PLATFORMS = [
   "ebay",
@@ -133,7 +104,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
-- open_page {"page":"sourcing"} : open the Sourcing Finder for rising items, source comparisons and the saved buy list. Nothing is purchased.
+- open_page {"page":"sourcing"} : show a button for the Sourcing Finder: rising items, source comparisons and the saved buy list. Nothing is purchased.
 - sales_recent {"days":7} : orders and money in the last N days.
 - propose_store_request {"text":"..."} : propose saving a larger website change request for Lovable's manual queue; user must confirm, and the request is never sent to Lovable.
 - propose_store_edit {"query":"ornaments","field":"on_sale|featured|published|price|description","value":true} : find matching real products and propose store changes; each needs a confirmation card before the shared Supabase row changes.
@@ -150,7 +121,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - watcher_offers {} : explain the connected API's real offer capability; if no eligible marketplace integration exists, say offers cannot be sent.
 - short_suggestion {"orderId":"..."} : use a real sold order and current inventory to suggest a similar in-stock product and open the existing Short/video maker; never post it.
 - morning_money {} : yesterday's actual sales, orders to ship and one inventory issue to fix, using real data only.
-- open_page {"page":"storefronts"} : take Josh to a page in the app. Pages: ${[...new Set(Object.keys(PAGES))].join(", ")}.
+- open_page {"page":"storefronts"} : show Josh a button that opens a page in the app. It does not move him, so never say you opened it. Use it only when a page really helps. Pages: ${PAGE_LIST.map((page: { label: string }) => page.label).join(", ")}.
 - propose_price {"sku":"...","price":12.5} : prepare a price change for Josh to confirm.
 - crosspost_draft {"sku":"..."} : prepare one live cross-post confirmation for Whatnot, Etsy, and Facebook Marketplace together, using the existing posters. One yes is required; nothing goes live before it.
 - propose_post {"sku":"...","platforms":["ebay","depop"]} : prepare a live listing for Josh to confirm. Platforms: ${POST_PLATFORMS.join(", ")}.
@@ -733,14 +704,17 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     };
   }
   if (name === "open_page") {
-    const key = String(a.page || "")
-      .trim()
-      .toLowerCase()
-      .replace(/^\//, "")
-      .replace(/\s+/g, "-");
-    const path = PAGES[key] || PAGES[key.replace(/s$/, "")] || PAGES[`${key}s`];
-    if (!path) return { result: { error: `I can open: ${Object.keys(PAGES).join(", ")}` } };
-    return { result: { ok: true, opened: path }, navigate: path };
+    const page = resolvePage(String(a.page || ""));
+    if (!page)
+      return {
+        result: { error: "There is no page with that name. Josh is shown buttons for the pages that exist." },
+        links: commonLinks(),
+      };
+    return {
+      result: { ok: true, note: `A button that opens ${page.label} is shown to Josh. He has not been moved.` },
+      navigate: page.path,
+      links: [link(page)],
+    };
   }
   return { result: { error: `Unknown tool ${String(name).slice(0, 40)}` } };
 }

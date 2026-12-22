@@ -78,7 +78,7 @@ export default function Login() {
       }
       const params = new URLSearchParams(window.location.search);
       const destination = params.get("redirect") || params.get("next");
-      window.location.href = safeRedirect(destination, "/capture");
+      window.location.href = safeRedirect(destination, "/command");
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {

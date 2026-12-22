@@ -5,6 +5,9 @@ import { requireSession, authedFetch, clearSession } from "../lib/clientAuth";
 import { safeRandomUUID } from "../lib/safeUuid";
 
 const DRAFT_KEY = "boss_capture_draft_v1";
+// iPhones reload this page while the camera is open, so a draft this fresh is put
+// straight back. Anything older is offered, never shown as if it were today's item.
+const FRESH_DRAFT_MS = 30 * 60 * 1000;
 const MAX_PHOTOS = 8;
 const MAX_EDGE = 1280;
 const JPEG_QUALITY = 0.78;
@@ -106,6 +109,16 @@ function readDraft() {
   } catch {
     return null;
   }
+}
+
+function draftIsFresh(draft) {
+  const age = Date.now() - Number(draft?.savedAt || 0);
+  return age >= 0 && age < FRESH_DRAFT_MS;
+}
+
+function draftWhen(draft) {
+  const at = Number(draft?.savedAt || 0);
+  return at ? new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "an earlier visit";
 }
 
 function writeDraft(partial) {
@@ -217,6 +230,8 @@ export default function Capture() {
   const cameraInputRef = useRef(null);
   const photosRef = useRef(photos);
   const restoredRef = useRef(false);
+  const [oldDraft, setOldDraft] = useState(null);
+  const [restoredFrom, setRestoredFrom] = useState("");
   const generateAbortRef = useRef(null);
   const generateTimeoutRef = useRef(null);
 
@@ -224,11 +239,8 @@ export default function Capture() {
     photosRef.current = photos;
   }, [photos]);
 
-  useEffect(() => {
-    if (!requireSession()) return;
-    if (!restoredRef.current) {
-      restoredRef.current = true;
-      const draft = readDraft();
+  function restoreDraft(draft) {
+      setRestoredFrom(draftWhen(draft));
       if (draft?.photos?.length) {
         const restored = draft.photos
           .filter((item) => item?.dataUrl)
@@ -247,6 +259,17 @@ export default function Capture() {
       if (draft?.pendingGenerate && !draft?.result) {
         setError("The last generate didn't finish. Your photos are still here — tap Generate listing to try again.");
         writeDraft({ ...draft, pendingGenerate: false });
+      }
+  }
+
+  useEffect(() => {
+    if (!requireSession()) return;
+    if (!restoredRef.current) {
+      restoredRef.current = true;
+      const draft = readDraft();
+      if (draft?.photos?.length || draft?.result) {
+        if (draftIsFresh(draft)) restoreDraft(draft);
+        else setOldDraft(draft);
       }
     }
     setReady(true);
@@ -539,6 +562,8 @@ export default function Capture() {
     setResult(null);
     setSellerPrice("");
     setError("");
+    setOldDraft(null);
+    setRestoredFrom("");
     clearDraft();
   }
 
@@ -568,7 +593,20 @@ export default function Capture() {
         </button>
       </div>
 
-      {!result && (
+      {oldDraft && (
+        <section aria-label="Unfinished item" className="platform-card" style={{ marginTop: "1rem" }}>
+          <p style={{ marginTop: 0 }}><strong>You have an unfinished item from {draftWhen(oldDraft)}</strong></p>
+          <p className="muted">{oldDraft.result ? listingTitle(oldDraft.result) : `${oldDraft.photos?.length || 0} photo(s), no listing written yet`}{oldDraft.sellerPrice ? ` · your price then was $${oldDraft.sellerPrice}` : ""}</p>
+          <button type="button" className="btn-primary" style={{ width: "100%", padding: "1rem" }} onClick={() => { restoreDraft(oldDraft); setOldDraft(null); }}>Continue that item</button>
+          <button type="button" className="btn-secondary" style={{ width: "100%", padding: "1rem", marginTop: "0.5rem" }} onClick={startOver}>Throw it away and start new</button>
+        </section>
+      )}
+
+      {!oldDraft && restoredFrom && (
+        <p className="muted" role="status">Unfinished item, last saved {restoredFrom}. <button type="button" className="btn-ghost" onClick={startOver}>Start new</button></p>
+      )}
+
+      {!result && !oldDraft && (
         <>
           <p className="muted">Snap a few photos of the item — we'll write the listing for you.</p>
 

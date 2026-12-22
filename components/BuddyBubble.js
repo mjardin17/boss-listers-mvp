@@ -12,6 +12,8 @@ import { authedFetch, getSession } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 import { processPhotoChunks } from "../lib/buddy/photoBatch";
 import BuddyBuilderApproval from "./BuddyBuilderApproval";
+import BuddyPageLinks from "./BuddyPageLinks";
+import { previousPage, recordPage, safePath } from "../lib/buddy/pageTrail";
 
 const GROUND = "#0e1522";
 const PANEL = "#151e2d";
@@ -41,6 +43,7 @@ export default function BuddyBubble() {
 
   useEffect(() => {
     setSignedIn(Boolean(getSession()?.accessToken));
+    recordPage(router.asPath);
     try {
       const saved = JSON.parse(sessionStorage.getItem(STORE_KEY) || "null");
       if (saved?.messages?.length) setMessages(saved.messages);
@@ -107,12 +110,13 @@ export default function BuddyBubble() {
       const res = await authedFetch("/api/buddy/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(-12), page: router.pathname }),
+        body: JSON.stringify({ messages: next.slice(-12), page: router.pathname, previousPage: previousPage(router.asPath) }),
       });
       const json = await res.json();
       if (!json.ok) { add({ role: "buddy", text: json.error || "Something went wrong.", tone: "error" }); return; }
-      add({ role: "buddy", text: json.reply, note: json.savedLesson ? "Got it, I saved that lesson." : null, via: json.provider, builderApproval: json.builderApproval || null });
-      if (typeof json.navigate === "string" && json.navigate.startsWith("/") && !json.navigate.startsWith("//")) router.push(json.navigate);
+      add({ role: "buddy", text: json.reply, note: json.savedLesson ? "Got it, I saved that lesson." : null, via: json.provider, builderApproval: json.builderApproval || null, links: json.links || null });
+      // Set only when Josh clearly asked to go somewhere.
+      if (safePath(json.navigate)) router.push(json.navigate);
       if (json.actions?.length) setCards((list) => [...list, ...json.actions.map((a, i) => ({ ...a, id: `${Date.now()}-${i}`, state: "ask" }))]);
     } catch {
       add({ role: "buddy", text: "I could not reach the app. Try again.", tone: "error" });
@@ -401,6 +405,7 @@ export default function BuddyBubble() {
               <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
                 <div style={{ background: m.role === "user" ? AMBER : RAISED, color: m.role === "user" ? GROUND : m.tone === "error" ? RED : INK, borderRadius: 14, padding: "9px 13px", fontSize: 15, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{m.text}</div>
                 {m.note && <div style={{ fontSize: 13, color: GREEN, marginTop: 4 }}>{m.note}</div>}
+                <BuddyPageLinks links={m.links} />
                 {m.builderApproval && <BuddyBuilderApproval approval={m.builderApproval} />}
               </div>
             ))}

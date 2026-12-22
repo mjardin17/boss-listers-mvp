@@ -8,10 +8,12 @@ import { extractJson, generateText, type AiProviderId, type ProviderOptions } fr
 import { TOOL_HELP, runTool, type BuddyDeps, type ProposedAction } from "./tools";
 import { lessonsForPrompt, type Lesson } from "./lessons";
 import { routeIntent } from "./intentRouter";
+import type { PageLink } from "./tools";
+const { parseNavigation, pageName, cleanPath, commonLinks, HOME_PATH } = require("./navigation");
 
 export type ChatTurn = { role: "user" | "buddy"; text: string };
-export type BuddyContext = { page?: string; lessons: Lesson[]; memories?: string; allowPaid: boolean };
-export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; workflow?: string; provider?: AiProviderId; model?: string };
+export type BuddyContext = { page?: string; previousPage?: string; lessons: Lesson[]; memories?: string; allowPaid: boolean };
+export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; links?: PageLink[]; workflow?: string; provider?: AiProviderId; model?: string };
 
 const MAX_STEPS = 4;
 const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
@@ -38,13 +40,56 @@ export function buildSystem(ctx: BuddyContext): string {
   ].filter(Boolean).join("\n\n");
 }
 
+/** A workflow never moves Josh; its page is a button. Buddy Live has no photo button, so point at one that does. */
+function handoffLinks(handoff: { id: string; path?: string; label?: string }, page?: string): PageLink[] | undefined {
+  if (handoff.path) return [{ label: handoff.label || `Open ${pageName(handoff.path)}`, path: handoff.path }];
+  if (/buddy-live/.test(String(page || "")) && /^(?:variation|photo_listing)$/.test(handoff.id)) return [{ label: "Open main screen to attach photos", path: HOME_PATH }];
+  return undefined;
+}
+
 export function providerHold(allowPaid: boolean): ProviderOptions["hold"] {
   return (p) => (PAID_HELD.includes(p) && !allowPaid ? "paid AI disabled in Buddy Lounge" : null);
 }
 
+/**
+ * Answers a clear "go to ..." without a model. Null when Josh did not ask to go
+ * anywhere. This is the only place that may set `navigate`: nothing the model
+ * says, and no workflow, can move him.
+ */
+export function navigationTurn(text: string, ctx: { page?: string; previousPage?: string }): (BuddyAnswer & { rest?: string }) | null {
+  const nav = parseNavigation(text);
+  if (!nav) return null;
+  const here = cleanPath(String(ctx.page || "").replace(/^(?!\/)/, "/"));
+  if (nav.kind === "unknown")
+    return { reply: `I don't have a page called "${nav.wanted}". You are still where you were. Here are pages I can open:`, actions: [], links: commonLinks() };
+  if (nav.kind === "back") {
+    const previous = cleanPath(ctx.previousPage);
+    if (!previous || previous === here)
+      return { reply: "I don't know which page you were on before this one. Pick where you want to go:", actions: [], links: commonLinks() };
+    return { reply: `Taking you back to ${pageName(previous)}.`, actions: [], navigate: previous };
+  }
+  if (nav.page.path === here) return { reply: `You are already on ${pageName(here)}.`, actions: [], ...(nav.rest ? { rest: nav.rest } : {}) };
+  return { reply: `Taking you to ${pageName(nav.page.path)}.`, actions: [], navigate: nav.page.path, ...(nav.rest ? { rest: nav.rest } : {}) };
+}
+
 export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: BuddyDeps, options: ProviderOptions = {}): Promise<BuddyAnswer> {
   const actions: ProposedAction[] = [];
-  let navigate: string | undefined;
+  const links: PageLink[] = [];
+  const answerLinks = () => (links.length ? { links } : {});
+  const asked = [...history].reverse().find((turn) => turn.role === "user");
+  const nav = asked ? navigationTurn(asked.text, ctx) : null;
+  if (nav && asked) {
+    const { rest, ...moved } = nav;
+    if (!rest) return moved;
+    // "open stock and tell me what sold": still go there, and answer the rest.
+    const turns = history.map((turn) => (turn === asked ? { ...turn, text: rest } : turn));
+    try {
+      const more = await buddyTurn(turns, ctx, deps, options);
+      return { ...more, reply: `${moved.reply}\n\n${more.reply}`, ...(more.navigate || moved.navigate ? { navigate: more.navigate || moved.navigate } : {}) };
+    } catch {
+      return { ...moved, reply: `${moved.reply}\n\nI could not do the rest ("${rest}") because no free AI answered. Ask me again in a minute.` };
+    }
+  }
   const convo = history.slice(-12).map((t) => `${t.role === "user" ? "Josh" : "Buddy"}: ${t.text}`).join("\n");
   const lastUser = [...history].reverse().find((turn) => turn.role === "user");
   const handoff = lastUser ? routeIntent(lastUser.text) : null;
@@ -53,7 +98,7 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
     const result = repair.result as { summary?: string };
     return { reply: result.summary || handoff.reply, actions: repair.actions || [], workflow: handoff.id };
   }
-  if (handoff) return { reply: handoff.reply, actions: [], ...(handoff.path ? { navigate: handoff.path } : {}), ...(handoff.id ? { workflow: handoff.id } : {}) };
+  if (handoff) return { reply: handoff.reply, actions: [], ...(handoffLinks(handoff, ctx.page) ? { links: handoffLinks(handoff, ctx.page) } : {}), ...(handoff.id ? { workflow: handoff.id } : {}) };
   let scratch = "";
   let last: { provider?: AiProviderId; model?: string } = {};
   for (let step = 0; step < MAX_STEPS; step += 1) {
@@ -68,17 +113,17 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
     );
     last = { provider: result.provider, model: result.model };
     let parsed: any;
-    try { parsed = extractJson(result.text); } catch { return { reply: String(result.text).slice(0, 600), actions, navigate, ...last }; }
+    try { parsed = extractJson(result.text); } catch { return { reply: String(result.text).slice(0, 600), actions, ...answerLinks(), ...last }; }
     if (parsed && typeof parsed.tool === "string") {
       const outcome = await runTool(parsed.tool, parsed.args, deps);
       if (outcome.action) actions.push(outcome.action);
       if (outcome.actions) actions.push(...outcome.actions);
-      if (outcome.navigate) navigate = outcome.navigate;
+      for (const item of outcome.links || []) if (!links.some((old) => old.path === item.path)) links.push(item);
       scratch += `${parsed.tool}(${JSON.stringify(parsed.args || {}).slice(0, 200)}) -> ${JSON.stringify(outcome.result).slice(0, 1500)}\n`;
       continue;
     }
     const reply = typeof parsed?.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : "I'm not sure. Can you say that another way?";
-    return { reply, actions, navigate, ...last };
+    return { reply, actions, ...answerLinks(), ...last };
   }
-  return { reply: actions.length ? "I lined it up. Check the card below." : "I got stuck on that one. Try asking it simpler.", actions, navigate, ...last };
+  return { reply: actions.length ? "I lined it up. Check the card below." : "I got stuck on that one. Try asking it simpler.", actions, ...answerLinks(), ...last };
 }

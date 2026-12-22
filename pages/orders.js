@@ -177,6 +177,8 @@ export default function OrdersPage() {
           <p style={{ color: "#999" }}>No orders found</p>
         ) : (
           <>
+            {/* Scrolls inside itself, so a wide table cannot push the Buddy button off a phone. */}
+            <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ borderBottom: "2px solid #ddd" }}>
@@ -248,6 +250,7 @@ export default function OrdersPage() {
                 ))}
               </tbody>
             </table>
+            </div>
 
             <div style={{ marginTop: "20px", display: "flex", gap: "8px", justifyContent: "center" }}>
               <button

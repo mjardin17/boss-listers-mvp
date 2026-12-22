@@ -4,7 +4,7 @@
 // changes. They run in /api/buddy/confirm when Josh presses Confirm.
 
 import type { NextApiRequest, NextApiResponse } from "next";
-import { buddyTurn, type ChatTurn } from "../../../lib/buddy/brain";
+import { buddyTurn, navigationTurn, type ChatTurn } from "../../../lib/buddy/brain";
 import { depsForTenant } from "../../../lib/buddy/server";
 import { runTool } from "../../../lib/buddy/tools";
 import { loadLessons, looksLikeCorrection, saveLesson } from "../../../lib/buddy/lessons";
@@ -34,6 +34,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   if (!lastUser) return res.status(400).json({ ok: false, error: "Say something first." });
 
+  // "take me home" is answered before anything slow: no memory lookup, no model.
+  // "go to Arena" names a saved builder, not a page, so that is left for below.
+  const place = { page: String(req.body?.page || "").slice(0, 120), previousPage: String(req.body?.previousPage || "").slice(0, 120) };
+  const moved = navigationTurn(lastUser.text, place);
+  if (moved && !moved.rest && !(moved.links && parseBuilderCommand(lastUser.text))) return res.status(200).json({ ok: true, ...moved });
+
   const lastIndex = history.lastIndexOf(lastUser);
   const previousUser = history.slice(0, lastIndex).reverse().find((turn) => turn.role === "user");
   const builderCommand = parseBuilderCommand(lastUser.text, { previousText: previousUser?.text || "" });
@@ -54,7 +60,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         reply: `Opened ${opened.join(" and ")} in Buddy's saved browser profile. Use "Open for sign-in" under AI builder chats on /buddy-live to view and sign in if the page asks.`,
         actions: [],
         workflow: "builder-chat",
-        navigate: "/buddy-live",
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
       });
     }
     if (builderCommand.needsText) {
@@ -113,7 +119,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const answer = await buddyTurn(
       history,
-      { page: String(req.body?.page || "").slice(0, 120), lessons: loadLessons(), memories: memoryPrompt(relevantMemory), allowPaid: false },
+      { ...place, lessons: loadLessons(), memories: memoryPrompt(relevantMemory), allowPaid: false },
       depsForTenant(session.tenantId),
       { ...(localModel ? { localModel } : {}), freeOnly: true, allowPaid: false, hold: (provider) => provider === "local" ? null : undefined },
     );

@@ -68,7 +68,7 @@ test("login accepts only safe same-site redirect paths", () => {
   }
   const login = fs.readFileSync(path.join(ROOT, "pages/login.js"), "utf8");
   assert.match(login, /params\.get\("redirect"\)/);
-  assert.match(login, /safeRedirect\(destination, "\/capture"\)/);
+  assert.match(login, /safeRedirect\(destination, "\/command"\)/);
 });
 
 test("no application source calls Supabase anonymous sign-in", () => {
