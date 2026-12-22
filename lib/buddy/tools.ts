@@ -36,6 +36,8 @@ export type BuddyDeps = {
   listLoungeItems?: () => Promise<IntakeItem[]>;
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
+  /** Hands a job to the other AIs. Returns the finished chat answer. */
+  sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
 
 export type ProposedAction =
@@ -100,6 +102,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - lounge_summary {} : counts of Buddy Lounge items by stage and status, including items waiting on Josh.
 - lounge_search {"query":"item title or name","limit":10} : find a Lounge item by name; returns its exact id, stage, status and price.
 - lounge_activity {"limit":25} : read recent Buddy Lounge activity and AI notes (answers "what did the other AIs do today?").
+- send_to_lounge {"who":"any builder"} : hand this to the other AIs when Josh wants something you have no tool for, such as building or fixing an app, research, or checking a website. His exact words are sent. Never use it for stock, sales, prices, orders or listings.
 - propose_lounge_action {"id":"exact Lounge item id","operation":"approve|reject|move|price","stage":"identify|listing|price|draft","price":12.50} : propose one change to a named Lounge item. Josh must press Confirm; nothing changes before then. Never use this to post a listing.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.

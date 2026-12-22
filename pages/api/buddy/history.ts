@@ -7,6 +7,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { loadChat, saveItems, clearChat } = require("../../../lib/buddy/chatStore");
+const { checkTasks } = require("../../../lib/buddy/loungeTasks");
 export const config = { api: { bodyParser: { sizeLimit: "2mb" } } };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -23,6 +24,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const { epoch, messages, cards } = req.body || {};
       return res.status(200).json({ ok: true, ...saveItems(session.tenantId, { epoch: String(epoch || ""), messages: Array.isArray(messages) ? messages : [], cards: Array.isArray(cards) ? cards : [] }) });
     }
+    // Runs beside the answer, so a slow Lounge never holds up the chat. What it
+    // finds is there the next time the phone looks, a few seconds later.
+    void checkTasks(session.tenantId).catch((error: any) => console.error("[buddy-history] Lounge check:", error?.message));
     const chat = loadChat(session.tenantId);
     if (String(req.query.rev || "") === `${chat.epoch}:${chat.rev}`) return res.status(200).json({ ok: true, unchanged: true });
     return res.status(200).json({ ok: true, ...chat });

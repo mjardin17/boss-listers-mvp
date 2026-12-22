@@ -10,11 +10,12 @@ import { lessonsForPrompt, type Lesson } from "./lessons";
 import { routeIntent } from "./intentRouter";
 import type { PageLink } from "./tools";
 const { checkedLabel, plainData, asksAboutRecords } = require("./turnData");
+const { loungeRequest, isShopWork } = require("./loungeIntent");
 const { parseNavigation, pageName, cleanPath, commonLinks, HOME_PATH } = require("./navigation");
 
 export type ChatTurn = { role: "user" | "buddy"; text: string };
 export type BuddyContext = { page?: string; previousPage?: string; lessons: Lesson[]; memories?: string; allowPaid: boolean };
-export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; links?: PageLink[]; outcome?: "answered" | "done" | "lounge" | "needs_ok" | "failed"; checked?: string[]; data?: string; note?: string; retry?: string; offerLounge?: boolean; workflow?: string; provider?: AiProviderId; model?: string };
+export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; links?: PageLink[]; outcome?: "answered" | "done" | "lounge" | "needs_ok" | "failed"; checked?: string[]; data?: string; note?: string; retry?: string; offerLounge?: boolean; taskId?: string; workflow?: string; provider?: AiProviderId; model?: string };
 
 const MAX_STEPS = 4;
 const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
@@ -91,6 +92,11 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
       return { ...moved, reply: `${moved.reply}\n\nI could not do the rest ("${rest}") because no free AI answered.`, outcome: "failed", retry: rest, offerLounge: true };
     }
   }
+  if (asked && deps.sendToLounge) {
+    const previous = history.slice(0, history.lastIndexOf(asked)).reverse().find((turn) => turn.role === "user");
+    const job = loungeRequest(asked.text, { previousText: previous?.text || "" });
+    if (job) return deps.sendToLounge(job);
+  }
   const convo = history.slice(-12).map((t) => `${t.role === "user" ? "Josh" : "Buddy"}: ${t.text}`).join("\n");
   const lastUser = [...history].reverse().find((turn) => turn.role === "user");
   const handoff = lastUser ? routeIntent(lastUser.text) : null;
@@ -139,6 +145,11 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
     last = { provider: result.provider, model: result.model };
     let parsed: any;
     try { parsed = extractJson(result.text); } catch { parsed = { reply: String(result.text || "").slice(0, 600) }; }
+    if (parsed?.tool === "send_to_lounge" && deps.sendToLounge) {
+      if (!isShopWork(question)) return deps.sendToLounge({ who: String(parsed.args?.who || "any AI"), words: question });
+      scratch += "send_to_lounge -> refused: this is Josh's own shop work. Use the other tools, or say plainly what you cannot do.\n";
+      continue;
+    }
     if (parsed && typeof parsed.tool === "string") {
       let outcome;
       try {

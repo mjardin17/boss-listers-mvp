@@ -106,6 +106,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { postLoungeActivity } = require("../../../lib/buddy/loungeActivity");
   // A saved card can be open on two screens. It runs once, whoever taps first.
   const { claimCard, finishCard } = require("../../../lib/buddy/chatStore");
+  const { scrubChat } = require("../../../lib/buddy/chatScrub");
   const cardId = typeof req.body?.cardId === "string" ? req.body.cardId.slice(0, 80) : "";
   if (cardId) {
     let claim;
@@ -123,7 +124,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         source: "bosslisters-buddy",
         kind: "buddy_confirm",
         title: `Buddy confirm: ${String(action.type)}${action.sku ? ` (${action.sku})` : ""}`,
-        text: String(body?.message || body?.error || action.summary || (ok ? "Confirmed and ran." : "Confirm failed.")),
+        text: scrubChat(body?.message || body?.error || action.summary || (ok ? "Confirmed and ran." : "Confirm failed."), 600),
         outcome: ok ? "worked" : "failed",
         link: "/buddy-live",
       });
