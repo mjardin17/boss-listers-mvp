@@ -786,6 +786,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .eq("id", claim.id)
       .eq("tenant_id", tenantId);
     if (error) throw new Error("Morning Run finished but its summary could not be saved.");
+    const { postLoungeActivity } = require("../../../lib/buddy/loungeActivity");
+    const syncProofStep = report.steps.find((s: any) => s.id === "morning_message");
+    void postLoungeActivity({
+      source: "bosslisters-morning-run",
+      kind: "morning_run",
+      title: `Morning Run: ${report.summary?.done || 0} done, ${report.summary?.failed || 0} failed`,
+      text: String(syncProofStep?.syncProof || syncProofStep?.detail || "Morning Run completed.").slice(0, 500),
+      outcome: report.summary?.failed ? "failed" : "worked",
+      at: report.completedAt || new Date().toISOString(),
+      link: "/buddy-live",
+    });
     return res.status(200).json({ ok: true, report });
   } catch (error: any) {
     await db

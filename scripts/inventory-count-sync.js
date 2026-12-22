@@ -287,7 +287,17 @@ async function main() {
     }
     if (etsySales || etsyQty) result.etsy = { ...(etsySales ? { sales: etsySales.sales } : {}), ...(etsyQty || {}) };
     if (tiktokSales || tiktokQty) result.tiktok = { ...(tiktokSales ? { sales: tiktokSales.sales } : {}), ...(tiktokQty || {}) };
-    logRun(result, ebay.map.size);
+    const entry = logRun(result, ebay.map.size);
+    const { postLoungeActivity } = require("../lib/buddy/loungeActivity");
+    await postLoungeActivity({
+      source: "bosslisters-stock-sync",
+      kind: "stock_sync",
+      title: `Stock sync: ${ebay.map.size} eBay checked, ${(result.applied || []).length + (result.ebayChanged || []).length} changed`,
+      text: formatSyncReportLine(summarizeSyncRun(entry)),
+      outcome: result.blocked || result.failed.length ? "failed" : "worked",
+      at: entry.at,
+      link: "/stock",
+    });
     if (result.blocked || result.failed.length) process.exitCode = 1;
     return;
   }

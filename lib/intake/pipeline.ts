@@ -151,10 +151,32 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
     const done = stage === "review";
     const status = lowConfidence ? "needs_ok" : done ? "needs_ok" : "queued";
     const extra = lowConfidence ? " Not sure enough. Please check the title." : done ? " Ready for your OK." : "";
-    return updateItem(tenantId, id, (cur) => ({ ...change, stage, status, error: null, log: withLog(cur, boss, note + extra, provider) }));
+    const updated = updateItem(tenantId, id, (cur) => ({ ...change, stage, status, error: null, log: withLog(cur, boss, note + extra, provider) }));
+    if (status === "needs_ok") {
+      const { postLoungeActivity } = require("../buddy/loungeActivity");
+      void postLoungeActivity({
+        source: "bosslisters-intake",
+        kind: "intake_needs_ok",
+        title: `Intake needs OK: ${updated?.draft?.title || item.id}`,
+        text: `${stage} stage finished (${note.trim()})${extra}`,
+        outcome: "unknown",
+        link: "/intake",
+      });
+    }
+    return updated;
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : "Unknown problem";
-    return updateItem(tenantId, id, (cur) => ({ status: "stuck", error: reason.slice(0, 300), log: withLog(cur, `${item.stage} boss`, `Stuck: ${reason}`) }));
+    const updated = updateItem(tenantId, id, (cur) => ({ status: "stuck", error: reason.slice(0, 300), log: withLog(cur, `${item.stage} boss`, `Stuck: ${reason}`) }));
+    const { postLoungeActivity } = require("../buddy/loungeActivity");
+    void postLoungeActivity({
+      source: "bosslisters-intake",
+      kind: "intake_stuck",
+      title: `Intake stuck at ${item.stage}: ${item.draft?.title || item.id}`,
+      text: reason.slice(0, 300),
+      outcome: "failed",
+      link: "/intake",
+    });
+    return updated;
   }
 }
 

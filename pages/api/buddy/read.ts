@@ -8,7 +8,7 @@ import { runTool } from "../../../lib/buddy/tools";
 import { depsForTenant } from "../../../lib/buddy/server";
 
 const { requireEmpireKey } = require("../../../lib/requireEmpireKey");
-const READ_TOOLS = ["inventory_summary", "inventory_search", "sales_recent"];
+const READ_TOOLS = ["inventory_summary", "inventory_search", "sales_recent", "lounge_activity"];
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "GET") {

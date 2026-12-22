@@ -23,5 +23,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (action === "retry" || cur.stage !== "review") return { status: "queued", error: null, log: withLog(cur, "Josh", action === "retry" ? "Asked the bosses to try again." : "OK'd it, sent back through the bosses.") };
     return { status: "approved", log: withLog(cur, "Josh", "Approved. Draft stays off until you post it.") };
   });
+  const { postLoungeActivity } = require("../../../lib/buddy/loungeActivity");
+  void postLoungeActivity({
+    source: "bosslisters-intake",
+    kind: "listing_approval",
+    title: `Listing ${action}: ${next?.draft?.title || item.draft?.title || id}`,
+    text: `Intake item ${id} marked ${next?.status || action} by Josh (draft stays off until posted).`,
+    outcome: action === "reject" ? "unknown" : "worked",
+    link: "/intake",
+  });
   return res.status(200).json({ ok: true, item: next });
 }

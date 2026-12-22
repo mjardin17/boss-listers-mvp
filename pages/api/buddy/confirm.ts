@@ -103,6 +103,24 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await requireSession(req, res);
   if (!session) return;
   const action = req.body?.action;
+  const { postLoungeActivity } = require("../../../lib/buddy/loungeActivity");
+  const origJson = res.json.bind(res);
+  let reportedToLounge = false;
+  res.json = ((body: any) => {
+    if (!reportedToLounge && action?.type) {
+      reportedToLounge = true;
+      const ok = res.statusCode < 400 && body?.ok !== false;
+      void postLoungeActivity({
+        source: "bosslisters-buddy",
+        kind: "buddy_confirm",
+        title: `Buddy confirm: ${String(action.type)}${action.sku ? ` (${action.sku})` : ""}`,
+        text: String(body?.message || body?.error || action.summary || (ok ? "Confirmed and ran." : "Confirm failed.")),
+        outcome: ok ? "worked" : "failed",
+        link: "/buddy-live",
+      });
+    }
+    return origJson(body);
+  }) as any;
   if (
     req.body?.commandMode === true &&
     !isPhoneCommandAction(action?.type) &&

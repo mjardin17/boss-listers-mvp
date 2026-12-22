@@ -27,6 +27,7 @@ import type { IntakeItem } from "../intake/store";
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
+const { readLoungeActivity } = require("./loungeActivity");
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
@@ -127,6 +128,7 @@ const ALIASES: Record<string, string> = {
 export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to use one):
 - lounge_summary {} : counts of Buddy Lounge items by stage and status, including items waiting on Josh.
 - lounge_search {"query":"item title or name","limit":10} : find a Lounge item by name; returns its exact id, stage, status and price.
+- lounge_activity {"limit":25} : read recent Buddy Lounge activity and AI notes (answers "what did the other AIs do today?").
 - propose_lounge_action {"id":"exact Lounge item id","operation":"approve|reject|move|price","stage":"identify|listing|price|draft","price":12.50} : propose one change to a named Lounge item. Josh must press Confirm; nothing changes before then. Never use this to post a listing.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
@@ -199,6 +201,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         summary: `Generate a ${a.kind.replace(/_/g, " ")} using current real inventory, then save only as a review draft. Never upload to KDP.`,
       },
     };
+  }
+  if (name === "lounge_activity") {
+    const limit = Math.min(Math.max(Number(a.limit) || 25, 1), 100);
+    return { result: await readLoungeActivity({ limit }) };
   }
   if (["lounge_summary", "lounge_search", "propose_lounge_action"].includes(name)) {
     if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
