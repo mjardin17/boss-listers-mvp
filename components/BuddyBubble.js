@@ -11,7 +11,9 @@ import { useRouter } from "next/router";
 import { authedFetch, getSession } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 import { processPhotoChunks } from "../lib/buddy/photoBatch";
-import BuddyBuilderApproval from "./BuddyBuilderApproval";
+import BuddyMessageExtras, { ClearChatButton } from "./BuddyMessageExtras";
+import { useBuddyChat, startChat, setMessages, setCards, sendMessage, confirmCard, clearChat } from "../lib/buddy/chatClient";
+import { recordPage, safePath } from "../lib/buddy/pageTrail";
 
 const GROUND = "#0e1522";
 const PANEL = "#151e2d";
@@ -21,17 +23,16 @@ const MUTED = "#8e9db3";
 const AMBER = "#e0a84a";
 const GREEN = "#6fbf8e";
 const RED = "#e8917f";
-const STORE_KEY = "boss_buddy_chat";
 const HIDDEN_PATHS = ["/", "/login", "/terms", "/privacy", "/command"];
 
+const okWord = (card) => ({ ask: "Needs your OK", working: "Running", done: "Done", failed: "Not done" })[card.state] || "Needs your OK";
 const hello = { role: "buddy", text: "Hi Josh. Ask what’s in the Buddy Lounge, look up stock or sales, or tell me ‘send this to Arena’ or ‘ask AI Studio to fix X’ to run your builders. I’ll use your saved browser sign-in and free AI only. I’ll ask before money, upgrades, merges, or deletes." };
 
 export default function BuddyBubble() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
-  const [messages, setMessages] = useState([hello]);
-  const [cards, setCards] = useState([]);
+  const { messages, cards, shown, working, trouble } = useBuddyChat();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("buddy");
@@ -41,15 +42,11 @@ export default function BuddyBubble() {
 
   useEffect(() => {
     setSignedIn(Boolean(getSession()?.accessToken));
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(STORE_KEY) || "null");
-      if (saved?.messages?.length) setMessages(saved.messages);
-      if (saved?.cards) setCards(saved.cards);
-    } catch {}
+    recordPage(router.asPath);
+    startChat();
   }, [router.asPath]);
 
   useEffect(() => {
-    try { sessionStorage.setItem(STORE_KEY, JSON.stringify({ messages: messages.slice(-30), cards })); } catch {}
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, cards, open]);
 
@@ -75,7 +72,7 @@ export default function BuddyBubble() {
           for (const item of json.updates) seen[item.id] = item.updatedAt;
           try { sessionStorage.setItem("buddy_lounge_seen", JSON.stringify(seen)); } catch {}
           if (fresh.length) setMessages((list) => [...list, ...fresh.map((item) => ({
-            role: "buddy",
+            id: `lu-${item.id}-${Date.parse(item.updatedAt) || 0}`, at: Date.now(), role: "buddy",
             text: item.kind === "finished"
               ? `Buddy Lounge update: ${item.title} ${item.status === "approved" ? "was approved and remains a private draft" : "finished the queue and is ready for your review"}. Nothing was posted.`
               : `Buddy Lounge update: ${item.title} ${item.status === "stuck" ? "is stuck and needs your attention" : "needs your OK"} (${item.stage} step). Nothing was posted.`,
@@ -96,26 +93,20 @@ export default function BuddyBubble() {
   async function send(event) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || busy || working) return;
     setDraft("");
     const building = cards.find((c) => c.type === "variation" && c.state === "ask");
     if (building) { await editByChat(building, text); return; }
-    const next = [...messages, { role: "user", text }];
-    setMessages(next);
+    await ask(text);
+  }
+
+  async function ask(text) {
+    if (busy || working) return;
     setBusy(true);
     try {
-      const res = await authedFetch("/api/buddy/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(-12), page: router.pathname }),
-      });
-      const json = await res.json();
-      if (!json.ok) { add({ role: "buddy", text: json.error || "Something went wrong.", tone: "error" }); return; }
-      add({ role: "buddy", text: json.reply, note: json.savedLesson ? "Got it, I saved that lesson." : null, via: json.provider, builderApproval: json.builderApproval || null });
-      if (typeof json.navigate === "string" && json.navigate.startsWith("/") && !json.navigate.startsWith("//")) router.push(json.navigate);
-      if (json.actions?.length) setCards((list) => [...list, ...json.actions.map((a, i) => ({ ...a, id: `${Date.now()}-${i}`, state: "ask" }))]);
-    } catch {
-      add({ role: "buddy", text: "I could not reach the app. Try again.", tone: "error" });
+      const json = await sendMessage(text, { page: router.pathname });
+      // Set only when Josh clearly asked to go somewhere.
+      if (safePath(json?.navigate)) router.push(json.navigate);
     } finally {
       setBusy(false);
     }
@@ -350,6 +341,7 @@ export default function BuddyBubble() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          cardId: card.id,
           action: { type: "photo_listing", draft: card.draft, fields: card.fields || {}, cost: card.cost == null || card.cost === "" ? null : Number(card.cost) },
           imageBase64: photo.base64,
           imageMediaType: photo.mime,
@@ -362,21 +354,7 @@ export default function BuddyBubble() {
     }
   }
 
-  async function confirm(card) {
-    setCards((list) => list.map((c) => (c.id === card.id ? { ...c, state: "working" } : c)));
-    try {
-      const res = await authedFetch("/api/buddy/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: card }),
-      });
-      const json = await res.json();
-      setCards((list) => list.map((c) => (c.id === card.id ? { ...c, state: json.ok ? "done" : "failed", result: json.message || json.error } : c)));
-    } catch {
-      setCards((list) => list.map((c) => (c.id === card.id ? { ...c, state: "failed", result: "Could not reach the app. Nothing changed." } : c)));
-    }
-  }
-
+  const confirm = (card) => confirmCard(card);
   const cancel = (card) => setCards((list) => list.map((c) => (c.id === card.id ? { ...c, state: "cancelled" } : c)));
 
   const field = { background: GROUND, color: INK, border: 0, borderRadius: 8, padding: "7px 9px", fontSize: 15, minWidth: 0 };
@@ -394,19 +372,19 @@ export default function BuddyBubble() {
             <span style={{ display: "flex", gap: 6 }}>
               <button type="button" onClick={() => setTab("buddy")} aria-pressed={tab === "buddy"} style={{ ...button(AMBER, GROUND), padding: "5px 12px", fontSize: 13 }}>BossListers</button>
               <button type="button" onClick={() => { setTab("buddy"); setDraft("What's in the Buddy Lounge?"); }} style={{ ...button(GROUND, INK), padding: "5px 12px", fontSize: 13 }}>Ask about Lounge</button>
+              <ClearChatButton onClear={clearChat} style={{ ...button(GROUND, MUTED), padding: "5px 12px", fontSize: 13 }} />
             </span>
           </header>
           <div style={{ flex: 1, overflowY: "auto", padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-            {messages.map((m, i) => (
-              <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
+            {(messages.length ? messages : [hello]).map((m, i) => (
+              <div key={m.id || i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
                 <div style={{ background: m.role === "user" ? AMBER : RAISED, color: m.role === "user" ? GROUND : m.tone === "error" ? RED : INK, borderRadius: 14, padding: "9px 13px", fontSize: 15, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{m.text}</div>
-                {m.note && <div style={{ fontSize: 13, color: GREEN, marginTop: 4 }}>{m.note}</div>}
-                {m.builderApproval && <BuddyBuilderApproval approval={m.builderApproval} />}
+                <BuddyMessageExtras message={m} onSend={ask} busy={busy || working} />
               </div>
             ))}
-            {cards.filter((c) => c.state !== "cancelled").map((card) => (
+            {shown.filter((c) => (c.action || ["photo", "stack", "variation"].includes(c.type))).map((card) => (
               <div key={card.id} style={{ background: GROUND, borderRadius: 14, padding: 14 }}>
-                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "lounge_action" ? `Needs your OK: ${card.operation} Lounge item` : card.type === "post_listing" ? "Needs your OK: goes live" : "Needs your OK: price change"}</div>
+                <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "lounge_action" ? `${okWord(card)}: ${card.action.operation} Lounge item` : card.type === "post_listing" ? `${okWord(card)}: goes live` : card.type === "set_price" ? `${okWord(card)}: price change` : okWord(card)}</div>
                 {card.type !== "stack" && card.type !== "variation" && <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>}
                 {card.progress && <div style={{ margin: "8px 0" }}><progress value={card.progress.percent || 0} max="100" style={{ width: "100%", height: 16 }} /><div style={{ color: MUTED, fontSize: 12 }}>{card.progress.completed}/{card.progress.total} photos · {card.phase === "grouping" ? "matching same physical items" : `${card.progress.percent}%`}</div></div>}
                 {card.type === "stack" && (card.state === "ask" || (card.state === "failed" && card.phase !== "preparing")) && (
@@ -488,7 +466,8 @@ export default function BuddyBubble() {
                 {card.state === "failed" && <div style={{ marginTop: 10, color: RED, fontSize: 14 }}>Not done. {card.result}</div>}
               </div>
             ))}
-            {busy && <div style={{ color: MUTED, fontSize: 14 }}>Thinking...</div>}
+            {(busy || working) && <div role="status" style={{ color: MUTED, fontSize: 14 }}>Working on it...</div>}
+            {trouble && <div role="status" style={{ color: RED, fontSize: 13 }}>{trouble}</div>}
             <div ref={endRef} />
           </div>
           <form onSubmit={send} style={{ display: "flex", gap: 8, padding: 12, background: RAISED }}>
@@ -501,7 +480,7 @@ export default function BuddyBubble() {
               placeholder="What sold this week?"
               style={{ flex: 1, minWidth: 0, background: GROUND, color: INK, border: 0, borderRadius: 999, padding: "10px 14px", fontSize: 16 }}
             />
-            <button type="submit" disabled={busy || !draft.trim()} style={{ ...button(AMBER, GROUND), opacity: busy || !draft.trim() ? 0.5 : 1 }}>Send</button>
+            <button type="submit" disabled={busy || working || !draft.trim()} style={{ ...button(AMBER, GROUND), opacity: busy || working || !draft.trim() ? 0.5 : 1 }}>Send</button>
           </form>
         </section>
       )}

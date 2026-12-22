@@ -5,7 +5,11 @@ import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import { shrinkPhoto, fileToBase64 } from "../lib/shrinkPhoto";
 import { processPhotoChunks } from "../lib/buddy/photoBatch";
+import { useRouter } from "next/router";
 import BuddyBrowser from "./BuddyBrowser";
+import BuddyMessageExtras, { ClearChatButton } from "./BuddyMessageExtras";
+import { useBuddyChat, startChat, setMessages, setCards, sendMessage, confirmCard as runCard, clearChat } from "../lib/buddy/chatClient";
+import { safePath } from "../lib/buddy/pageTrail";
 
 const C = { bg: "#0c121c", panel: "#141a24", raised: "#1b2330", ink: "#eef2f7", muted: "#98a6b8", amber: "#f2b632", green: "#6fbf8e", red: "#e8917f" };
 const button = { minHeight: 52, border: 0, borderRadius: 12, padding: "12px 16px", fontSize: 16, fontWeight: 700, touchAction: "manipulation", cursor: "pointer" };
@@ -17,9 +21,13 @@ async function apiJson(url, options) {
   return json;
 }
 
+const hello = { role: "buddy", text: "Hi. Ask me to do something, or ask what's waiting in the Lounge. I'll show a confirmation before changing anything. I never post or list from Command." };
+// The same two kinds /api/buddy/confirm allows from this screen.
+const canRunHere = (card) => ["lounge_action", "set_price"].includes(card.type);
+
 export default function CommandDesk() {
-  const [messages, setMessages] = useState([{ role: "buddy", text: "Hi. Ask me to do something, or ask what's waiting in the Lounge. I'll show a confirmation before changing anything. I never post or list from Command." }]);
-  const [cards, setCards] = useState([]);
+  const router = useRouter();
+  const { messages, cards, shown, working, trouble } = useBuddyChat();
   const [draft, setDraft] = useState("");
   const [models, setModels] = useState([]);
   const [selectedModel, setSelectedModel] = useState("");
@@ -38,6 +46,7 @@ export default function CommandDesk() {
   const seenRef = useRef({});
 
   useEffect(() => {
+    startChat();
     apiJson("/api/local-ai/models").then((data) => {
       setModels(data.models || []);
       setModelNote(data.note || (data.models?.length ? "Installed on your BossListers PC" : "No local Ollama models found"));
@@ -120,38 +129,20 @@ export default function CommandDesk() {
 
   async function submitCommand(value = draft) {
     const text = String(value || "").trim();
-    if (!text || busy) return;
+    if (!text || busy || working) return;
     setDraft("");
-    const next = [...messages, { role: "user", text }];
-    setMessages(next);
     setBusy(true);
-    const reviewCard=cards.find(card=>card.type==="variation_review"&&card.state==="ask");
+    const reviewCard=cards.find(card=>card.type==="variation_review"&&card.state==="ask"&&card.draft);
     if(reviewCard){
+      setMessages((list) => [...list, { role: "user", text }]);
       try{const grouping=/\b(move|group|combine|merge|split|separate|photo\s*\d+.*option|option\s*\d+.*photo)\b/i.test(text);const data=await apiJson("/api/buddy/variation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(grouping&&reviewCard.analyses?{action:"group",analyses:reviewCard.analyses,correction:text}:{action:"edit",draft:reviewCard.draft,instruction:text})});setCards(list=>list.map(c=>c.id===reviewCard.id?{...c,draft:data.draft,analyses:data.analyses||c.analyses,summary:data.reply||"Updated the variation draft. Review it before saving."}:c));setMessages(list=>[...list,{role:"buddy",text:data.reply||"Updated the variation draft."}]);}
       catch(error){setMessages(list=>[...list,{role:"buddy",text:error.message||"I couldn't update that variation draft."}]);}finally{setBusy(false)}return;
     }
     try {
-      const data = await apiJson("/api/buddy/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(-12), page: "/command", localModel: selectedModel || undefined }),
-      });
-      const reply = data.reply || "I don't have an answer yet.";
-      if (typeof data.navigate === "string" && data.navigate.startsWith("/") && !data.navigate.startsWith("//")) window.location.assign(data.navigate);
-      const providerNote = data.provider ? ` · ${data.provider}${data.model ? ` / ${data.model}` : ""}` : "";
-      setMessages((list) => [...list, { role: "buddy", text: reply, provider: providerNote }]);
-      speak(reply);
-      const allowed = (data.actions || []).filter((action) => action.type === "lounge_action" || action.type === "set_price");
-      const blocked = (data.actions || []).some((action) => action.type === "post_listing" || !["lounge_action", "set_price"].includes(action.type));
-      if (allowed.length) setCards((list) => [...list, ...allowed.map((action, i) => ({ id: `cmd-${Date.now()}-${i}`, action, summary: action.summary, state: "ask" }))]);
-      if (blocked) {
-        const refusal = "I can't post or list anything from Command. Nothing was posted.";
-        setMessages((list) => [...list, { role: "buddy", text: refusal }]);
-        speak(refusal);
-      }
-    } catch (error) {
-      const message = error.message || "I couldn't reach the buddy. Try again.";
-      setMessages((list) => [...list, { role: "buddy", text: message }]);
-      speak(message);
+      const data = await sendMessage(text, { page: "/command", localModel: selectedModel || undefined });
+      if (data?.message) speak(data.message.text);
+      // Set only when Josh clearly asked to go somewhere.
+      if (safePath(data?.navigate)) router.push(data.navigate);
     } finally { setBusy(false); }
   }
 
@@ -177,26 +168,14 @@ export default function CommandDesk() {
 
   function proposeApprove(item) {
     const action = { type: "lounge_action", operation: "approve", intakeId: item.id, title: item.title, summary: item.stage === "review" ? `Approve “${item.title}” in the Buddy Lounge. Its draft stays private; nothing will be posted.` : `Approve the current step for “${item.title}” and let the Lounge continue. Nothing will be posted.` };
-    setCards((list) => [...list, { id: `lounge-${Date.now()}`, action, summary: action.summary, state: "ask" }]);
+    setCards((list) => [...list, { id: `lounge-${Date.now()}`, at: Date.now(), type: action.type, action, summary: action.summary, state: "ask" }]);
     setMessages((list) => [...list, { role: "buddy", text: `Please check the confirmation card for ${item.title}. I won't change it until you say yes.` }]);
   }
 
   async function confirmCard(card) {
-    setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "working" } : c));
-    try {
-      const data = await apiJson("/api/buddy/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: card.action, commandMode: true }),
-      });
-      setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "done", result: data.message || "Done." } : c));
-      setMessages((list) => [...list, { role: "buddy", text: data.message || "Done." }]);
-      speak(data.message || "Done.");
-      apiJson("/api/buddy/lounge").then(setLounge).catch(() => {});
-    } catch (error) {
-      const message = error.message || "Nothing changed. Try again.";
-      setCards((list) => list.map((c) => c.id === card.id ? { ...c, state: "failed", result: message } : c));
-      setMessages((list) => [...list, { role: "buddy", text: `Not done. ${message}` }]);
-    }
+    const data = await runCard(card, { commandMode: true });
+    if (data) speak(data.message || data.error || "Done.");
+    apiJson("/api/buddy/lounge").then(setLounge).catch(() => {});
   }
 
   const waiting = lounge?.summary?.waitingOnJosh || [];
@@ -204,7 +183,7 @@ export default function CommandDesk() {
 
   return (
     <section aria-label="Phone command center" style={{ background: C.panel, border: "1px solid #263243", borderRadius: 18, padding: 14, margin: "0 0 18px", boxShadow: "0 8px 30px rgba(0,0,0,.22)" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
         <h2 style={{ fontSize: 20, margin: 0 }}>AI Command</h2>
         <a href="/buddy-live" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Buddy Live</a>
         <a href="/buddy-memory" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Memory</a>
@@ -238,23 +217,28 @@ export default function CommandDesk() {
       </select>
 
       <div aria-live="polite" style={{ maxHeight: "38vh", overflowY: "auto", background: C.bg, borderRadius: 14, padding: 10, display: "grid", gap: 8 }}>
-        {messages.map((message, i) => <div key={`${i}-${message.text.slice(0,12)}`} style={{ justifySelf: message.role === "user" ? "end" : "start", maxWidth: "92%", background: message.role === "user" ? "#554312" : C.raised, borderRadius: 12, padding: "10px 12px", lineHeight: 1.45, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-          {message.text}{message.provider && <small style={{ display: "block", color: C.muted, marginTop: 4 }}>{message.provider}</small>}
+        {(messages.length ? messages : [hello]).map((message, i) => <div key={message.id || i} style={{ justifySelf: message.role === "user" ? "end" : "start", maxWidth: "92%", background: message.role === "user" ? "#554312" : C.raised, borderRadius: 12, padding: "10px 12px", lineHeight: 1.45, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {message.text}{message.provider && <small style={{ display: "block", color: C.muted, marginTop: 4 }}>{message.provider}{message.model ? ` / ${message.model}` : ""}</small>}
+          <BuddyMessageExtras message={message} onSend={submitCommand} busy={busy || working} />
         </div>)}
-        {cards.filter((card) => card.state !== "cancelled").map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
+        {shown.filter((card) => (card.action || card.type?.startsWith("variation_"))).map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
           <b>{card.type?.startsWith("variation") ? "Variation photos · private draft" : "Check this change"}</b><p style={{ margin: "6px 0 10px", lineHeight: 1.4 }}>{card.summary}</p>
           {card.progress && <div style={{ margin: "8px 0" }}><progress value={card.progress.percent||0} max="100" style={{width:"100%",height:16}}/><small style={{display:"block",color:C.muted}}>{card.progress.completed}/{card.progress.total} photos · {card.phase==="grouping"?"matching same physical items":`${card.progress.percent}%`}</small></div>}
           {card.type === "variation_setup" && (card.state === "ask" || (card.state === "failed" && card.phase !== "preparing")) && <div style={{ display: "grid", gap: 8 }}><p>Buddy will match the same physical item across the whole batch, independent of order.</p><button type="button" onClick={() => readVariationPhotos(card)} style={{ ...button, background: C.amber, color: C.bg }}>{card.state === "failed" ? "Resume failed chunk" : "Analyze and group photos"}</button></div>}
           {card.type === "variation_review" && card.state === "ask" && <div><ul>{card.draft.options.map((o,i)=><li key={i}>{i+1}. {o.name} · size {o.size||"unknown"} · color {o.color||"unknown"} · condition {o.condition||card.draft.condition}<small style={{display:"block",color:C.muted}}>{(o.photoDetails||[]).map(p=>`#${p.index+1} ${p.role}${p.blurry?" · blurry":""}${p.duplicateOf!=null?` · duplicate of #${p.duplicateOf+1}`:""}${p.index===o.mainPhotoIndex?" · main":""}`).join(" · ")}</small></li>)}</ul><button type="button" onClick={() => saveVariationDraft(card)} style={{ ...button, background: C.amber, color: C.bg }}>Yes, save private draft</button><button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink, marginLeft: 8 }}>Cancel</button></div>}
+          {!card.type?.startsWith("variation") && card.state === "ask" && !canRunHere(card) && <p style={{ color: C.muted, margin: "0 0 8px" }}>I can't post or list anything from Command. Nothing was posted. You can approve this one in Buddy Live.</p>}
           {!card.type?.startsWith("variation") && card.state === "ask" && <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" onClick={() => confirmCard(card)} style={{ ...button, background: C.amber, color: C.bg, flex: 1 }}>Yes, confirm</button>
+            {canRunHere(card)
+              ? <button type="button" onClick={() => confirmCard(card)} style={{ ...button, background: C.amber, color: C.bg, flex: 1 }}>Yes, confirm</button>
+              : <button type="button" onClick={() => router.push("/buddy-live")} style={{ ...button, background: C.amber, color: C.bg, flex: 1 }}>Open Buddy Live</button>}
             <button type="button" onClick={() => setCards((list) => list.map((x) => x.id === card.id ? { ...x, state: "cancelled" } : x))} style={{ ...button, background: C.bg, color: C.ink }}>Cancel</button>
           </div>}
           {card.state === "working" && <p role="status">Working…</p>}
           {card.state === "done" && <p style={{ color: C.green, marginBottom: 0 }}>{card.result}</p>}
           {card.state === "failed" && <p style={{ color: C.red, marginBottom: 0 }}>{card.result}</p>}
         </div>)}
-        {busy && <p role="status" style={{ color: C.muted, margin: 0 }}>Thinking…</p>}
+        {(busy || working) && <p role="status" style={{ color: C.muted, margin: 0 }}>Working on it…</p>}
+        {trouble && <p role="status" style={{ color: C.red, margin: 0, fontSize: 13 }}>{trouble}</p>}
         <div ref={endRef} />
       </div>
       {voiceError && <p role="status" style={{ color: C.red, fontSize: 13, margin: "8px 2px" }}>{voiceError}</p>}
@@ -263,8 +247,9 @@ export default function CommandDesk() {
         <button type="button" aria-label="Attach up to 50 variation photos" disabled={busy} onClick={() => photoInputRef.current?.click()} style={{ ...button, background: C.raised, color: C.ink, padding: "8px 12px" }}>📷</button>
         <input aria-label="Command for Buddy" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Tell your AI what to do…" style={{ minWidth: 0, flex: 1, minHeight: 56, borderRadius: 14, padding: "10px 14px", fontSize: 17, color: C.ink, background: C.bg, border: "1px solid #334155" }} />
         <button type="button" aria-label={listening ? "Listening" : "Speak command"} onClick={startMic} disabled={busy} style={{ ...button, width: 56, padding: 0, fontSize: 22, background: listening ? C.red : C.raised, color: C.ink }}>{listening ? "◼" : "🎙"}</button>
-        <button type="submit" disabled={busy || !draft.trim()} style={{ ...button, background: C.amber, color: C.bg, opacity: busy || !draft.trim() ? .55 : 1 }}>Send</button>
+        <button type="submit" disabled={busy || working || !draft.trim()} style={{ ...button, background: C.amber, color: C.bg, opacity: busy || working || !draft.trim() ? .55 : 1 }}>Send</button>
       </form>
+      <ClearChatButton onClear={clearChat} style={{ ...button, minHeight: 44, padding: "8px 14px", marginTop: 8, fontSize: 14, background: C.raised, color: C.muted }} />
       <p style={{ margin: "8px 2px 0", color: C.muted, fontSize: 12 }}>Private commands only. No selling-site posts or listings from this screen.</p>
     </section>
   );

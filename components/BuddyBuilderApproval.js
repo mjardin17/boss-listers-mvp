@@ -2,15 +2,16 @@ import { useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 
 /** A specific, one-press confirmation for a money/upgrade/merge/delete builder request. */
-export default function BuddyBuilderApproval({ approval }) {
-  const [state, setState] = useState("ask");
-  const [message, setMessage] = useState("");
+export default function BuddyBuilderApproval({ approval, onState }) {
+  // Kept with the saved chat, so a prompt already sent is never offered again.
+  const [state, setState] = useState(approval?.state === "working" ? "failed" : approval?.state || "ask");
+  const [message, setMessage] = useState(approval?.state === "working" ? "I did not see this finish. Check the builder before asking again." : approval?.message || "");
   if (!approval) return null;
+  const settle = (next, text) => { setState(next); setMessage(text); onState?.(next, text); };
 
   async function approve() {
     if (state !== "ask") return;
-    setState("working");
-    setMessage("Sending exactly this prompt. Buddy will not click Upgrade.");
+    settle("working", "Sending exactly this prompt. Buddy will not click Upgrade.");
     try {
       const response = await authedFetch("/api/buddy/builders", {
         method: "POST",
@@ -19,17 +20,14 @@ export default function BuddyBuilderApproval({ approval }) {
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.message || result.error || "Buddy could not send that prompt.");
-      setState(result.builderOk === false ? "failed" : "done");
-      setMessage(result.message || result.summary || `${approval.chatName} has replied.`);
+      settle(result.builderOk === false ? "failed" : "done", result.message || result.summary || `${approval.chatName} has replied.`);
     } catch (error) {
-      setState("failed");
-      setMessage(error.message || "Buddy could not send that prompt.");
+      settle("failed", error.message || "Buddy could not send that prompt.");
     }
   }
 
   function cancel() {
-    setState("cancelled");
-    setMessage("Okay, Buddy did not send the prompt.");
+    settle("cancelled", "Okay, Buddy did not send the prompt.");
   }
 
   return (

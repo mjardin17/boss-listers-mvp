@@ -4,7 +4,7 @@
 // changes. They run in /api/buddy/confirm when Josh presses Confirm.
 
 import type { NextApiRequest, NextApiResponse } from "next";
-import { buddyTurn, type ChatTurn } from "../../../lib/buddy/brain";
+import { buddyTurn, navigationTurn, type ChatTurn } from "../../../lib/buddy/brain";
 import { depsForTenant } from "../../../lib/buddy/server";
 import { runTool } from "../../../lib/buddy/tools";
 import { loadLessons, looksLikeCorrection, saveLesson } from "../../../lib/buddy/lessons";
@@ -14,18 +14,73 @@ const { ensureOllama } = require("../../../lib/buddy/ollama");
 const { parseBuilderCommand } = require("../../../lib/buddy/builderIntent");
 import { runBuilderPrompt } from "../../../lib/buddy/builderRunner";
 const { browser } = require("../../../lib/buddy/browser");
+const { beginTurn, finishTurn } = require("../../../lib/buddy/chatStore");
+const { sendToLounge, reportTurn } = require("../../../lib/buddy/loungeTasks");
 
 const { requireSession } = require("../../../lib/requireSession");
 export const config = { maxDuration: 300 };
 
+/**
+ * Saves the question now and the answer when it lands, on the PC, so neither
+ * depends on the phone staying awake. A chat that cannot be saved still answers.
+ */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  const session = req.method === "POST" ? await requireSession(req, res) : null;
+  if (req.method === "POST" && !session) return;
+  if (session) keepTurn(req, res, session.tenantId);
+  try {
+    return await answer(req, res, session);
+  } catch (error: any) {
+    console.error("[buddy-chat]", error?.message);
+    if (!res.headersSent) return res.status(500).json({ ok: false, error: "Something broke while I worked on that. Nothing was posted or changed. Try again." });
+  }
+}
+
+function keepTurn(req: NextApiRequest, res: NextApiResponse, tenantId: string) {
+  const asked = Array.isArray(req.body?.messages) ? [...req.body.messages].reverse().find((m: any) => m?.role === "user" && typeof m.text === "string" && m.text.trim()) : null;
+  if (!asked) return;
+  const send = res.json.bind(res);
+  let turn: { id: string } | null = null;
+  try {
+    turn = beginTurn(tenantId, { id: req.body?.messageId, text: asked.text });
+  } catch (error: any) {
+    console.error("[buddy-chat] not saved:", error?.message);
+  }
+  res.json = ((body: any) => {
+    if (!body || typeof body !== "object") return send(body);
+    const reply = {
+      text: body.reply || body.error || "I have no answer for that. Nothing was changed.",
+      links: body.links,
+      builderApproval: body.builderApproval,
+      provider: body.provider,
+      model: body.model,
+      note: [body.note, body.savedLesson ? "Got it, I saved that lesson." : ""].filter(Boolean).join(" ") || undefined,
+      checked: body.checked,
+      data: body.data,
+      taskId: body.taskId,
+      retry: body.retry,
+      offerLounge: body.offerLounge,
+      outcome: body.outcome || (body.actions?.length || body.builderApproval ? "needs_ok" : "answered"),
+      ...(body.ok === false ? { outcome: "failed", retry: asked.text, offerLounge: res.statusCode >= 500 } : {}),
+      ...(body.ok === false || body.outcome === "failed" ? { tone: "error" } : {}),
+    };
+    void reportTurn({ question: asked.text, reply: reply.text, outcome: reply.outcome, data: body.data });
+    let saved: any = null;
+    if (turn) {
+      try { saved = finishTurn(tenantId, { id: turn.id, reply, actions: body.actions || [] }); } catch (error: any) { console.error("[buddy-chat] answer not saved:", error?.message); }
+    }
+    return send({ ...body, ...(saved ? { message: saved.message, cards: saved.cards, tasks: saved.tasks } : {
+      message: { id: `m-${Date.now()}`, at: Date.now(), role: "buddy", ...reply, note: "This chat could not be saved on the PC. Check its data folder." },
+      cards: (body.actions || []).map((action: any, i: number) => ({ id: `card-${Date.now()}-${i}`, at: Date.now(), type: action.type, action, summary: action.summary, state: "ask" })),
+    }) });
+  }) as any;
+}
+
+async function answer(req: NextApiRequest, res: NextApiResponse, session: any) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
-  const session = await requireSession(req, res);
-  if (!session) return;
-
   const raw = Array.isArray(req.body?.messages) ? req.body.messages : [];
   const history: ChatTurn[] = raw
     .filter((m: any) => m && (m.role === "user" || m.role === "buddy") && typeof m.text === "string")
@@ -34,13 +89,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   if (!lastUser) return res.status(400).json({ ok: false, error: "Say something first." });
 
+  // "take me home" is answered before anything slow: no memory lookup, no model.
+  // "go to Arena" names a saved builder, not a page, so that is left for below.
+  const place = { page: String(req.body?.page || "").slice(0, 120), previousPage: String(req.body?.previousPage || "").slice(0, 120) };
+  const moved = navigationTurn(lastUser.text, place);
+  if (moved && !moved.rest && !(moved.links && parseBuilderCommand(lastUser.text))) return res.status(200).json({ ok: true, ...moved });
+
   const lastIndex = history.lastIndexOf(lastUser);
   const previousUser = history.slice(0, lastIndex).reverse().find((turn) => turn.role === "user");
   const builderCommand = parseBuilderCommand(lastUser.text, { previousText: previousUser?.text || "" });
   if (builderCommand) {
     const ownerTenantId = String(process.env.PLATFORM_OWNER_TENANT_ID || "").trim();
     if (!ownerTenantId || String(session.tenantId).toLowerCase() !== ownerTenantId.toLowerCase()) {
-      return res.status(403).json({ ok: false, error: "Josh's saved builder chats are only available to the BossListers owner account." });
+      // Only the owner may drive the saved builder tabs. Anyone else's request goes to the Lounge.
+      if (builderCommand.action === "open") return res.status(403).json({ ok: false, error: "Josh's saved builder chats are only available to the BossListers owner account." });
+      return res.status(200).json({ ok: true, workflow: "lounge-task", ...(await sendToLounge(session.tenantId, { who: builderCommand.chat.name, words: builderCommand.promptSource === "previous" ? builderCommand.prompt : lastUser.text, kind: "job" })) });
     }
     if (builderCommand.action === "open") {
       const targets = Array.isArray(builderCommand.chats) && builderCommand.chats.length ? builderCommand.chats : [builderCommand.chat];
@@ -54,7 +117,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         reply: `Opened ${opened.join(" and ")} in Buddy's saved browser profile. Use "Open for sign-in" under AI builder chats on /buddy-live to view and sign in if the page asks.`,
         actions: [],
         workflow: "builder-chat",
-        navigate: "/buddy-live",
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
       });
     }
     if (builderCommand.needsText) {
@@ -75,7 +138,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
     }
     const result = await runBuilderPrompt({ chat: builderCommand.chat, prompt: builderCommand.prompt, tenantId: session.tenantId, source: "buddy-chat" });
-    return res.status(200).json({ ...result, ok: true, builderOk: result.ok, reply: result.message || result.error, builder: result, actions: [], workflow: "builder-chat", provider: result.provider || "" });
+    return res.status(200).json({ ...result, ok: true, builderOk: result.ok, reply: result.message || result.error, builder: result, ...(result.ok ? { outcome: "done" } : { outcome: "failed", retry: lastUser.text, offerLounge: true }), actions: [], workflow: "builder-chat", provider: result.provider || "" });
   }
 
   let relevantMemory: any[] = [];
@@ -113,8 +176,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const answer = await buddyTurn(
       history,
-      { page: String(req.body?.page || "").slice(0, 120), lessons: loadLessons(), memories: memoryPrompt(relevantMemory), allowPaid: false },
-      depsForTenant(session.tenantId),
+      { ...place, lessons: loadLessons(), memories: memoryPrompt(relevantMemory), allowPaid: false },
+      { ...depsForTenant(session.tenantId), sendToLounge: (job) => sendToLounge(session.tenantId, job) },
       { ...(localModel ? { localModel } : {}), freeOnly: true, allowPaid: false, hold: (provider) => provider === "local" ? null : undefined },
     );
     await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: answer.reply, source: "buddy-answer" }).catch(() => {});

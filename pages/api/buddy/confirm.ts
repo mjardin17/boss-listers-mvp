@@ -104,8 +104,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!session) return;
   const action = req.body?.action;
   const { postLoungeActivity } = require("../../../lib/buddy/loungeActivity");
+  // A saved card can be open on two screens. It runs once, whoever taps first.
+  const { claimCard, finishCard } = require("../../../lib/buddy/chatStore");
+  const { scrubChat } = require("../../../lib/buddy/chatScrub");
+  const cardId = typeof req.body?.cardId === "string" ? req.body.cardId.slice(0, 80) : "";
+  if (cardId) {
+    let claim;
+    try { claim = claimCard(session.tenantId, cardId); } catch { claim = { ok: false, error: "The saved cards could not be read, so I did not run this one. Nothing changed. Check the PC's data folder." }; }
+    if (!claim.ok) return res.status(409).json({ ok: false, error: claim.error });
+  }
   const origJson = res.json.bind(res);
   let reportedToLounge = false;
+  let savedCard = false;
   res.json = ((body: any) => {
     if (!reportedToLounge && action?.type) {
       reportedToLounge = true;
@@ -114,10 +124,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         source: "bosslisters-buddy",
         kind: "buddy_confirm",
         title: `Buddy confirm: ${String(action.type)}${action.sku ? ` (${action.sku})` : ""}`,
-        text: String(body?.message || body?.error || action.summary || (ok ? "Confirmed and ran." : "Confirm failed.")),
+        text: scrubChat(body?.message || body?.error || action.summary || (ok ? "Confirmed and ran." : "Confirm failed."), 600),
         outcome: ok ? "worked" : "failed",
         link: "/buddy-live",
       });
+    }
+    if (cardId && !savedCard) {
+      savedCard = true;
+      try { finishCard(session.tenantId, cardId, { ok: res.statusCode < 400 && body?.ok !== false, result: body?.message || body?.error }); } catch (error: any) { console.error("[buddy-confirm] result not saved:", error?.message); }
     }
     return origJson(body);
   }) as any;
