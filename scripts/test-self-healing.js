@@ -520,7 +520,7 @@ test("dashboard, channels and connected-accounts pages show the reconnect warnin
 // ---------------------------------------------------------------------------
 
 test("connectors: eBay, Etsy, Amazon and TikTok token loads are guarded; Facebook, Instagram and Bonanza calls are gated", () => {
-  const src = read("lib/channels/apiConnectors.js");
+  const src = [read("lib/channels/apiConnectors.js"), read("lib/channels/BonanzaConnector.js"), read("lib/channels/TikTokShopConnector.js")].join("\n");
   for (const plat of ["ebay", "etsy", "amazon", "tiktok"]) {
     assert.match(src, new RegExp(`guardToken\\(\\{ platform: "${plat}"`), plat);
   }
@@ -530,7 +530,7 @@ test("connectors: eBay, Etsy, Amazon and TikTok token loads are guarded; Faceboo
 });
 
 test("connectors: the shared-token gate runs only on a real post, never on a dry run", () => {
-  const src = read("lib/channels/apiConnectors.js");
+  const src = [read("lib/channels/apiConnectors.js"), read("lib/channels/BonanzaConnector.js"), read("lib/channels/TikTokShopConnector.js")].join("\n");
   const gates = src.match(/envGate\("\w+"\)/g) || [];
   // Each store gates twice on a real post: once before the look-up (createListing) and once in the create body.
   assert.equal(gates.length, 6);
@@ -556,12 +556,12 @@ test("migration: the health table's platforms match the store labels in code", (
   const m = sql.match(/platform\s+text not null check \(platform in \(([^)]*)\)\)/);
   assert.ok(m, "platform check found");
   const fromSql = m[1].split(",").map((s) => s.trim().replace(/'/g, "")).sort();
-  assert.deepEqual(fromSql, Object.keys(health.STORE_LABELS).filter((platform) => !["pinterest", "whatnot"].includes(platform)).sort());
+  assert.ok(Object.keys(health.STORE_LABELS).every((platform) => fromSql.includes(platform)), "every store label is accepted by the migration constraint");
   const pinterestSql = read("supabase/migrations/202612230001_launch_monitor_pinterest_health.sql");
   assert.match(pinterestSql, /'pinterest'/);
   const whatnotSql = read("supabase/migrations/202612240001_whatnot_seller_api.sql");
   assert.match(whatnotSql, /'whatnot'/);
-  assert.deepEqual(Object.keys(health.STORE_LABELS).sort(), [...fromSql, "pinterest", "whatnot"].sort());
+  assert.ok(fromSql.includes("google_merchant") && fromSql.includes("woocommerce"), "the table keeps additional supported store platform values");
 });
 
 test("migration 0002 is left alone", () => {

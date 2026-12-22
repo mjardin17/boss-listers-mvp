@@ -17,6 +17,7 @@ export default function ItemTimelinePage() {
   const [sku, setSku] = useState("");
   const [pinterestConnected, setPinterestConnected] = useState(false);
   const [pinterestBoards, setPinterestBoards] = useState([]);
+  const [pinterestDefaultBoardId, setPinterestDefaultBoardId] = useState("");
   const [pinterestError, setPinterestError] = useState("");
   const [selectedPinterestBoard, setSelectedPinterestBoard] = useState({});
   const [newPinterestBoardName, setNewPinterestBoardName] = useState("");
@@ -39,17 +40,18 @@ export default function ItemTimelinePage() {
     try {
       const statusResponse = await authedFetch("/api/channels/pinterest/status");
       const status = await statusResponse.json();
-      if (!status.ok || !status.connected) { setPinterestConnected(false); setPinterestBoards([]); return; }
+      if (!status.ok || !status.connected) { setPinterestConnected(false); setPinterestBoards([]); setPinterestDefaultBoardId(""); return; }
       setPinterestConnected(true);
       const boardsResponse = await authedFetch("/api/channels/pinterest/boards");
       const boards = await boardsResponse.json();
       if (!boardsResponse.ok || !boards.ok) throw new Error(boards.error || "Could not load Pinterest boards.");
       setPinterestBoards(boards.boards || []);
+      setPinterestDefaultBoardId(boards.selectedBoardId || "");
     } catch (err) { setPinterestError(err instanceof Error ? err.message : "Could not load Pinterest boards."); }
   }, []);
 
   async function publishPinterest(item, step) {
-    const boardId = selectedPinterestBoard[item.id] || step.boardId || "";
+    const boardId = selectedPinterestBoard[item.id] || step.boardId || pinterestDefaultBoardId;
     if (!boardId) { setPinterestError("Choose a Pinterest board first."); return; }
     if (!window.confirm(`Approve and publish a Pinterest Pin for “${item.title || item.sku}” to the selected board? The Pin uses this item's saved photo and store link.`)) return;
     setPinterestBusy(item.id); setError(""); setNotice(""); setPinterestError("");
@@ -117,7 +119,7 @@ export default function ItemTimelinePage() {
               {item.product?.image_url && <img src={item.product.image_url} alt={`Saved product photo for ${item.title || item.sku}`} style={{ width: 120, height: 120, objectFit: "contain", borderRadius: 6, background: "#f8fafc" }} />}
               {!pinterestConnected ? <p>Connect Pinterest in <Link href="/connected-accounts">Connected Accounts</Link> to load your boards.</p> : <>
                 <label style={{ display: "block", margin: "8px 0" }}>Board
-                  <select aria-label={`Pinterest board for ${item.sku}`} value={selectedPinterestBoard[item.id] || step.boardId || ""} onChange={(event) => setSelectedPinterestBoard((current) => ({ ...current, [item.id]: event.target.value }))} style={{ display: "block", padding: 8, minWidth: 260 }}>
+                  <select aria-label={`Pinterest board for ${item.sku}`} value={selectedPinterestBoard[item.id] || step.boardId || pinterestDefaultBoardId} onChange={(event) => setSelectedPinterestBoard((current) => ({ ...current, [item.id]: event.target.value }))} style={{ display: "block", padding: 8, minWidth: 260 }}>
                     <option value="">Choose a board…</option>{pinterestBoards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
                   </select>
                 </label>
@@ -125,7 +127,7 @@ export default function ItemTimelinePage() {
                   <input aria-label="New Pinterest board name" value={newPinterestBoardName} onChange={(event) => setNewPinterestBoardName(event.target.value)} placeholder="New board name" maxLength={50} />
                   <button type="button" disabled={pinterestBusy === "create-board" || !newPinterestBoardName.trim()} onClick={() => void createPinterestBoard()}>{pinterestBusy === "create-board" ? "Creating…" : "Create board"}</button>
                 </div>
-                {step.status !== "done" && <button type="button" disabled={!item.product?.image_url || !pinterestConnected || !pinterestBoards.length || !((selectedPinterestBoard[item.id] || step.boardId)) || Boolean(pinterestBusy)} onClick={() => void publishPinterest(item, step)}>{pinterestBusy === item.id ? "Publishing & verifying…" : step.status === "failed" ? "Approve retry & publish Pin" : "Approve & publish Pin"}</button>}
+                {step.status !== "done" && <button type="button" disabled={!item.product?.image_url || !pinterestConnected || !pinterestBoards.length || !((selectedPinterestBoard[item.id] || step.boardId || pinterestDefaultBoardId)) || Boolean(pinterestBusy)} onClick={() => void publishPinterest(item, step)}>{pinterestBusy === item.id ? "Publishing & verifying…" : step.status === "failed" ? "Approve retry & publish Pin" : "Approve & publish Pin"}</button>}
                 {step.status === "done" && step.url && <p>Pin verified. <a href={step.url} target="_blank" rel="noreferrer" style={{ textDecoration: "underline", fontWeight: 700 }}>Open Pin on Pinterest ↗</a></p>}
               </>}
             </section>}

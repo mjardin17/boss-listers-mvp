@@ -12,7 +12,6 @@ import {
   ShieldAlert,
   Upload
 } from "lucide-react";
-import imageCompression from "browser-image-compression";
 import { requireSession } from "../../lib/clientAuth";
 
 const API_BASE_URL =
@@ -115,6 +114,9 @@ export default function AuraFitPage() {
     setScanStatus("Preparing image...");
 
     try {
+      // browser-image-compression reads window when the module loads, which
+      // left this page blank during server render. Load it only for a scan.
+      const imageCompression = (await import("browser-image-compression")).default;
       const uploadFile =
         selectedFile.size > TARGET_IMAGE_MB * 1024 * 1024
           ? await imageCompression(selectedFile, {
@@ -182,11 +184,14 @@ export default function AuraFitPage() {
 
   const scanTitle = scanResult?.food_item || scanResult?.analysis || "No meal scanned";
 
-  if (!ready) return null;
-
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-50">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 lg:px-8">
+        {!ready && (
+          <p className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-300">
+            Checking sign-in…
+          </p>
+        )}
         <header className="flex flex-col gap-4 border-b border-zinc-800 pb-5 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-cyan-300">AuraFit OS</p>

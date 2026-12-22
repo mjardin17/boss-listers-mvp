@@ -1,37 +1,52 @@
-// POST /api/channels/whatnot/create-listing { sku, confirm: "CREATE_WHATNOT_DRAFT" }
-// Loads the tenant's own inventory record and creates a Whatnot product draft.
-// This route has no publish/live mode and never adds the product to a show.
-const { requireSession } = require("../../../../lib/requireSession");
-const { rest } = require("../../../../lib/supabaseRest");
-const { assertListable } = require("../../../../lib/listingGuards");
-const { WhatnotConnector } = require("../../../../lib/channels/WhatnotConnector");
+// POST /api/channels/whatnot/create-listing
+// body: { product (or listing), dryRun?, confirm? }
+//
+// Proxies to WhatnotConnector.createListing() (Seller API REST v2).
+// dryRun defaults to true. Creating an unlisted draft requires confirm: "CREATE_WHATNOT_DRAFT"; it never goes live.
 
-function escapeFilter(value) { return encodeURIComponent(String(value)); }
+const { WhatnotConnector } = require("../../../../lib/channels/apiConnectors");
+const { requireOwnerSession } = require("../../../../lib/requireSession");
+const { ensurePublicUrl } = require("../../../../lib/supabaseStorage");
+
+const connector = new WhatnotConnector();
 
 export default async function handler(req, res) {
-  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
-  const session = await requireSession(req, res);
-  if (!session) return;
-  if (session.role !== "owner") return res.status(403).json({ ok: false, error: "Only the workspace owner can create a Whatnot draft." });
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
 
-  const sku = String(req.body?.sku || "").trim();
-  if (!sku || sku.length > 150) return res.status(400).json({ ok: false, error: "Enter a valid inventory SKU." });
-  if (req.body?.confirm !== "CREATE_WHATNOT_DRAFT") return res.status(400).json({ ok: false, error: "Confirm explicitly to create a Whatnot product draft." });
+  const session = await requireOwnerSession(req, res);
+  if (!session) return;
+  if (session.role !== "owner") {
+    return res.status(403).json({ ok: false, code: "owner_required", error: "Owner access is required." });
+  }
+
+  const { product, listing, dryRun = true, confirm } = req.body || {};
+  const listingData = product || listing;
+
+  if (!listingData) {
+    return res.status(400).json({
+      ok: false,
+      code: "missing_fields",
+      error: "`product` or `listing` object is required in the request body.",
+    });
+  }
+
+  if (Array.isArray(listingData.image_urls)) {
+    listingData.image_urls = await Promise.all(listingData.image_urls.map(ensurePublicUrl));
+  }
 
   try {
-    const rows = await rest(process.env, "GET", `/products?select=id,sku,title,description,price,quantity,image_url,condition,created_at,updated_at&tenant_id=eq.${escapeFilter(session.tenantId)}&sku=eq.${escapeFilter(sku)}&limit=1`);
-    const product = rows?.[0];
-    if (!product) return res.status(404).json({ ok: false, error: "That SKU was not found in this workspace inventory." });
-    assertListable(product);
-    const result = await new WhatnotConnector().createListing(product, {
-      tenantId: session.tenantId,
-      dryRun: false,
-      confirm: "CREATE_WHATNOT_DRAFT",
+    const result = await connector.createListing(listingData, {
+      dryRun, confirm, tenantId: session.tenantId,
     });
     return res.status(200).json(result);
-  } catch (error) {
-    const status = Number(error.statusCode) || 502;
-    const safeError = status >= 500 ? "Whatnot could not complete the draft request. Check the connection and review Whatnot before retrying." : error.message;
-    return res.status(status).json({ ok: false, code: error.code || "whatnot_draft_failed", error: safeError });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({
+      ok: false,
+      code: err.code || "internal_error",
+      error: err.message,
+    });
   }
 }

@@ -20,7 +20,7 @@ export function canPersistKdp(userId?: string) {
   return Boolean(userId && UUID_PATTERN.test(userId) && getServerSupabase());
 }
 
-export async function persistKdpPackage(userId: string | undefined, packageData: KdpPackage) {
+export async function persistKdpPackage(userId: string | undefined, packageData: KdpPackage, options: { reviewDraft?: boolean } = {}) {
   if (!canPersistKdp(userId)) return null;
   const supabase = getServerSupabase();
   if (!supabase || !userId) return null;
@@ -80,7 +80,7 @@ export async function persistKdpPackage(userId: string | undefined, packageData:
       audience: packageData.metadata.audience,
       manuscript: packageData.input.book.manuscript,
       trim_size: packageData.metadata.trimSize,
-      publication_status: "packaged",
+      publication_status: options.reviewDraft ? "draft" : "packaged",
       metadata: packageData.metadata,
       updated_at: now
     },

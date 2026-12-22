@@ -170,3 +170,20 @@ services:
         sync: false
       - key: LAUNCH_CHECK_CRON_SECRET
         sync: false
+
+  - type: cron
+    name: boss-listers-social-connection-check
+    runtime: node
+    plan: starter
+    branch: main
+    rootDir: .
+    schedule: "0 * * * *"
+    buildCommand: npm ci
+    startCommand: npm run connections:social
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: SOCIAL_CONNECTION_CHECK_URL
+        sync: false
+      - key: SOCIAL_CONNECTION_CRON_SECRET
+        sync: false

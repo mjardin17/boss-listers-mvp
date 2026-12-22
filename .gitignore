@@ -1,4 +1,8 @@
 node_modules
+.buddy-browser-profile/
+.buddy-browser-skills.json
+.gift-card-deals-cache.json
+.buddy-builder-chats.json
 .next
 .venv
 .recovery-backups
@@ -15,6 +19,7 @@ scripts/boss-kisters-mvp.txt
 data
 public/uploads/*
 !public/uploads/.gitkeep
+!public/uploads/oddish-lost-origin-test-placeholder.png
 .env
 .env.local
 .vercel
@@ -34,3 +39,23 @@ pnpm-lock.yaml
 pnpm-workspace.yaml
 __pycache__/
 *.pyc
+
+# Local key files: never commit (this repo is public)
+.stock-intake-key.txt
+*-key.txt
+
+# Product finder run output (live product pages, regenerate any time)
+research-output/
+demo/
+customizer-output/
+data/whatnot-sync-state.json
+
+# local-only, not code (build backups, tools, local db, rendered videos)
+.next.bak-*/
+.taste-skill/
+orchestra.db
+public/commercials/
+.next-check/
+
+# rendered videos and other build output
+out/

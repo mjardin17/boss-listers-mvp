@@ -1,0 +1,134 @@
+{
+  "fetchedAt": "2026-12-05",
+  "fetchedTimezone": "America/New_York",
+  "note": "These are official public pages, fetched on this date and cached in the repo. Rules in ebay-policies.json are taken only from these pages. The lists are a screen, not legal advice, and they can change.",
+  "sources": [
+    {
+      "id": "ebay-overview",
+      "title": "Prohibited and restricted items | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/prohibited-restricted-items?id=4207"
+    },
+    {
+      "id": "ebay-product-safety",
+      "title": "Product safety policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/product-safety-policy?id=4300"
+    },
+    {
+      "id": "ebay-eligibility",
+      "title": "Products with eligibility requirements policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/products-eligibility-requirements-policy?id=5271"
+    },
+    {
+      "id": "ebay-cosmetics",
+      "title": "Cosmetics and perfume policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/cosmetics-policy?id=4290"
+    },
+    {
+      "id": "ebay-used-clothing",
+      "title": "Used clothing policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/used-clothing-policy?id=4281"
+    },
+    {
+      "id": "ebay-otc",
+      "title": "Prescription and over-the-counter drugs policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/prescription-overthecounter-drugs-policy?id=5048"
+    },
+    {
+      "id": "ebay-hazardous",
+      "title": "Hazardous materials policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/hazardous-materials-policy?id=4335"
+    },
+    {
+      "id": "ebay-weapons",
+      "title": "Weapons policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/weapons-policy?id=5050"
+    },
+    {
+      "id": "ebay-firearms",
+      "title": "Firearms and accessories policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/firearms-accessories-policy?id=4277"
+    },
+    {
+      "id": "ebay-gift-cards",
+      "title": "Gift cards policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/gift-cards-policy?id=4294"
+    },
+    {
+      "id": "ebay-counterfeit",
+      "title": "Counterfeit policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/counterfeit-item-policy?id=4276"
+    },
+    {
+      "id": "ebay-food",
+      "title": "Food policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/food-policy?id=4295"
+    },
+    {
+      "id": "ebay-tobacco",
+      "title": "Tobacco and e-cigarettes policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/tobacco-ecigarettes-policy?id=4273"
+    },
+    {
+      "id": "ebay-alcohol",
+      "title": "Alcohol policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/alcohol-policy?id=4274"
+    },
+    {
+      "id": "ebay-medical",
+      "title": "Medical devices and equipment policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/medical-devices-policy?id=4322"
+    },
+    {
+      "id": "ebay-digital",
+      "title": "Electronically delivered items policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/electronically-delivered-items-policy?id=4289"
+    },
+    {
+      "id": "ebay-knives",
+      "title": "Knives policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/knives-policy?id=5047"
+    },
+    {
+      "id": "ebay-replica-firearms",
+      "title": "Replica, toy, and prop firearms policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/replica-toy-prop-firearms-policy?id=5049"
+    },
+    {
+      "id": "ebay-airsoft",
+      "title": "Airsoft, air rifles and BB guns policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/airsoft-air-rifles-bb-guns-policy?id=5045"
+    },
+    {
+      "id": "ebay-lockpicking",
+      "title": "Lockpicking devices policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/lockpicking-devices-policy?id=4329"
+    },
+    {
+      "id": "ebay-live-animals",
+      "title": "Live animals policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/live-animals-policy?id=4327"
+    },
+    {
+      "id": "ebay-illegal-drugs",
+      "title": "Illegal drugs and drug paraphernalia policy | eBay",
+      "url": "https://www.ebay.com/help/policies/prohibited-restricted-items/illegal-drugs-drug-paraphernalia-policy?id=4333"
+    },
+    {
+      "id": "ebay-ip",
+      "title": "Intellectual property policy | eBay",
+      "url": "https://www.ebay.com/help/policies/listing-policies/selling-policies/intellectual-property-vero-program?id=4349"
+    },
+    {
+      "id": "ebay-vero-profiles",
+      "title": "Verified Rights Owner (VeRO) profiles | Seller Center",
+      "url": "https://www.ebay.com/sellercenter/resources/verified-rights-owner-profiles"
+    },
+    {
+      "id": "cpsc-recalls-api",
+      "title": "CPSC Recalls Application Program Interface (API) Information | CPSC.gov",
+      "url": "https://www.cpsc.gov/Recalls/CPSC-Recalls-Application-Program-Interface-API-Information",
+      "endpoint": "https://www.saferproducts.gov/RestWebServices/Recall",
+      "note": "Public, no key. Recalled items are not cached (they change). The checker queries this API at check time."
+    }
+  ]
+}

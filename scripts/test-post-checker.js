@@ -227,7 +227,7 @@ test("report always has eight store rows and the Facebook Marketplace note", () 
 
 test("report rows: a dropped checkable store can be retried; a not-checkable one cannot", () => {
   const records = [
-    { id: "r1", marketplace: "etsy", listing_url: "https://www.etsy.com/listing/1" },
+    { id: "r1", marketplace: "etsy", listing_url: "https://www.etsy.com/listing/1", posted_at: "2026-12-20T08:00:00.000Z" },
     { id: "r2", marketplace: "amazon" },
   ];
   const verdicts = new Map([
@@ -239,6 +239,8 @@ test("report rows: a dropped checkable store can be retried; a not-checkable one
   const amazon = report.stores.find((r) => r.store === "amazon");
   const ebay = report.stores.find((r) => r.store === "ebay");
   assert.equal(etsy.state, STATES.MISSING);
+  assert.equal(etsy.postedAt, "2026-12-20T08:00:00.000Z");
+  assert.equal(etsy.proofUrl, "https://www.etsy.com/listing/1");
   assert.equal(etsy.canRetry, true);
   assert.equal(amazon.canRetry, false);
   assert.equal(ebay.state, STATES.NOT_SENT);
@@ -446,7 +448,7 @@ test("post-everything records live outcomes only, and tolerates a recording fail
   const src = read("pages/api/post-everything.js");
   assert.match(src, /if \(live\) \{[\s\S]*recordPostOutcome\(/);
   assert.match(src, /recorded = false;/);
-  assert.match(src, /recorded,\n/, "response carries the recorded flag");
+  assert.match(src, /recorded,\r?\n/, "response carries the recorded flag");
 });
 
 test("the post-check routes: run and retry use a session; the cron route checks the secret and never posts", () => {

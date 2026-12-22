@@ -13,30 +13,18 @@
 
 const { requireSession } = require("../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../lib/rateLimit");
-const { MultiPlatformPoster } = require("../../lib/multiPlatformPoster");
+const { MultiPlatformPoster, RETIRED_PLATFORMS, splitRetiredPlatforms } = require("../../lib/multiPlatformPoster");
 const { publishToInventory, setProductPublished } = require("../../lib/supabaseInventory");
 const { assertListable } = require("../../lib/listingGuards");
 const { gateTrialAction, recordTrialAction, getTrialStatus: getTrial } = require("../../lib/trial/trialGate");
 const { ensurePublicBucketExists, uploadPublicImage } = require("../../lib/supabaseStorage");
-const { recordPostOutcome, startItemFollower } = require("../../lib/supabaseInventory");
-const { initialSteps } = require("../../lib/itemFollower");
+const { PLATFORM_FOR, planPostEverything } = require("../../lib/postEverythingPlan");
+const { recordPostOutcome } = require("../../lib/supabaseInventory");
 const { expectedVideoFor } = require("../../lib/postChecker/checks");
 
 export const config = { api: { bodyParser: { sizeLimit: "12mb" } } };
 
 const poster = new MultiPlatformPoster();
-
-// Page marketplace id -> poster platform id. Anything else has no integration.
-const PLATFORM_FOR = {
-  ebay: "ebay",
-  etsy: "etsy",
-  amazon: "amazon",
-  shopify: "shopify",
-  facebook_marketplace: "facebook",
-  tiktok_shop: "tiktok",
-  instagram_shop: "instagram",
-  woocommerce: "woocommerce",
-};
 
 const MAX_MARKETPLACES = 30;
 
@@ -55,6 +43,7 @@ async function hostPhoto(dataUrl) {
 
 function toProgressItem(marketplace, result) {
   const base = { id: `${marketplace}-${Date.now()}`, type: "marketplace", name: displayName(marketplace) };
+  if (!result && RETIRED_PLATFORMS[marketplace]) return { ...base, status: "skipped", error: RETIRED_PLATFORMS[marketplace] };
   if (!result) return { ...base, status: "skipped", error: "No direct integration for this marketplace yet. Use its manual listing package." };
   if (result.success) {
     return { ...base, status: "success", result: { listingId: result.listingId, url: result.url, postedAt: new Date().toISOString() } };
@@ -76,10 +65,8 @@ export default async function handler(req, res) {
   if (!productInfo || !productInfo.title || !Array.isArray(marketplaces) || marketplaces.length === 0 || marketplaces.length > MAX_MARKETPLACES) {
     return res.status(400).json({ success: false, error: "productInfo (with a title) and a list of marketplaces are required." });
   }
-  const live = confirmLive === "PUBLISH_LIVE";
-  if (live && session.role !== "owner") {
-    return res.status(403).json({ success: false, error: "Only a workspace owner can approve a live post and its connected-destination Follower." });
-  }
+  const plan = planPostEverything({ confirmLive });
+  const live = plan.live;
   const price = Number(productInfo.price);
 
   // Blocked items never reach a marketplace, live or test run.
@@ -96,10 +83,12 @@ export default async function handler(req, res) {
   if (!gate) return;
 
   try {
-    const imageUrl = await hostPhoto(photo).catch((err) => {
-      console.error("[api/post-everything] photo hosting failed:", err.message);
-      return null;
-    });
+    const imageUrl = plan.hostPhoto
+      ? await hostPhoto(photo).catch((err) => {
+          console.error("[api/post-everything] photo hosting failed:", err.message);
+          return null;
+        })
+      : null;
     const sku = /^[A-Za-z0-9._-]{3,60}$/.test(String(productInfo.id || "")) ? String(productInfo.id) : `BL-${Date.now().toString(36).toUpperCase()}`;
     const product = {
       sku,
@@ -113,9 +102,20 @@ export default async function handler(req, res) {
 
     // Written as a draft first. It only becomes published after a live post
     // is confirmed by at least one site below.
-    await publishToInventory({ ...product, imageUrl }, session.tenantId, { published: false });
-    const platforms = [...new Set(marketplaces.map((m) => PLATFORM_FOR[m]).filter(Boolean))];
-    const posted = platforms.length ? await poster.postToAllPlatforms(session.tenantId, product, platforms, { live }) : {};
+    if (plan.writeInventory) {
+      await publishToInventory({ ...product, imageUrl }, session.tenantId, { published: false });
+    }
+
+    const requested = [...new Set(marketplaces.map((m) => PLATFORM_FOR[m]).filter(Boolean))];
+    const { active, retired } = splitRetiredPlatforms(requested);
+    // Shopify stays previewable. A live call is refused because the storefront is retired.
+    const toRun = live ? active : requested;
+    const posted = toRun.length ? await poster.postToAllPlatforms(session.tenantId, product, toRun, { live }) : {};
+    if (live) {
+      for (const platform of retired) {
+        posted[platform] = { success: false, retired: true, error: RETIRED_PLATFORMS[platform] };
+      }
+    }
 
     // Live outcomes are recorded so the post checker can verify them later.
     // Drafts and dry runs are not recorded: nothing was posted.
@@ -144,18 +144,16 @@ export default async function handler(req, res) {
     const anyLiveSuccess = live && results.some((r) => r.status === "success");
     if (anyLiveSuccess) {
       await setProductPublished(session.tenantId, sku, true);
-      // The same owner confirmation that made this item live also authorizes
-      // its connected social destinations and feed entry. Do not start a
-      // durable follower when every requested marketplace post failed.
-      await startItemFollower({ tenantId: session.tenantId, userId: session.userId, sku, price: product.price, quantity: product.quantity, steps: initialSteps() });
     }
-    // Charge only real work: a live post that at least one site accepted, or
-    // a draft that was written (test runs count as drafts).
-    const chargeable = live ? anyLiveSuccess : true;
+    // Charge only real work: a live post that at least one site accepted.
+    // A test run writes nothing here (plan.writeInventory is false), so it is free.
+    const chargeable = live ? anyLiveSuccess : plan.writeInventory;
     const trial = chargeable ? await recordTrialAction(session, live ? "publish" : "draft", sku) : await getTrial(session);
     return res.status(200).json({
       success: results.every((r) => r.status === "success"),
       live,
+      persisted: plan.writeInventory,
+      dryRun: !live,
       sku,
       results,
       trial,

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { setSession, getSession } from "../lib/clientAuth";
+import { setSession } from "../lib/clientAuth";
+import { safeRedirect } from "../lib/safeRedirect";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -67,15 +68,17 @@ export default function Login() {
           return;
         }
         await createTenant(auth.access_token, businessName || `${email}'s workspace`);
-        setSession({ accessToken: auth.access_token, refreshToken: auth.refresh_token, email });
+        setSession({ accessToken: auth.access_token, refreshToken: auth.refresh_token, expiresAt: auth.expires_at || (auth.expires_in ? Math.floor(Date.now() / 1000) + auth.expires_in : undefined), email });
       } else {
         const auth = await supabaseAuthCall("/auth/v1/token?grant_type=password", { email, password });
         if (!(await hasTenant(auth.access_token))) {
           await createTenant(auth.access_token, `${email}'s workspace`);
         }
-        setSession({ accessToken: auth.access_token, refreshToken: auth.refresh_token, email });
+        setSession({ accessToken: auth.access_token, refreshToken: auth.refresh_token, expiresAt: auth.expires_at || (auth.expires_in ? Math.floor(Date.now() / 1000) + auth.expires_in : undefined), email });
       }
-      window.location.href = "/capture";
+      const params = new URLSearchParams(window.location.search);
+      const destination = params.get("redirect") || params.get("next");
+      window.location.href = safeRedirect(destination, "/capture");
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {

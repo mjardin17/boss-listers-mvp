@@ -41,52 +41,10 @@ function getOrCreateLocalUserSession(): BossListersUserSession {
   return session;
 }
 
-async function getSupabaseUserSession(): Promise<BossListersUserSession | null> {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) return null;
-
-  try {
-    let authSession = (await supabase.auth.getSession()).data.session;
-    if (!authSession) {
-      const anonymous = await supabase.auth.signInAnonymously();
-      authSession = anonymous.data.session;
-    }
-    const user = authSession?.user;
-    if (!user) return null;
-
-    const now = new Date().toISOString();
-    const createdAt = user.created_at || now;
-    const session: BossListersUserSession = {
-      id: user.id,
-      anonymousId: user.id,
-      authProvider: user.is_anonymous ? "anonymous" : "future-auth",
-      createdAt,
-      lastSeenAt: now,
-      syncStatus: "synced"
-    };
-
-    await supabase.from("users").upsert(
-      {
-        id: session.id,
-        anonymous_id: session.anonymousId,
-        auth_provider: session.authProvider,
-        created_at: session.createdAt,
-        last_seen_at: session.lastSeenAt
-      },
-      { onConflict: "id" }
-    );
-
-    localStorageAdapter.writeCollection(USER_SESSION_COLLECTION, [session]);
-    return session;
-  } catch (error) {
-    console.info("Boss Listers Supabase auth unavailable; falling back locally.", error);
-    return null;
-  }
-}
-
 export async function getOrCreateUserSession(): Promise<BossListersUserSession> {
-  const supabaseSession = await getSupabaseUserSession();
-  return supabaseSession || getOrCreateLocalUserSession();
+  // This is app-local UI identity, not authentication. Protected routes and
+  // API calls use the Boss Listers session managed by lib/clientAuth.
+  return getOrCreateLocalUserSession();
 }
 
 export function useBossListersAuth() {
@@ -98,16 +56,8 @@ export function useBossListersAuth() {
       if (mounted) setSession(nextSession);
     });
 
-    const supabase = getSupabaseBrowserClient();
-    const subscription = supabase?.auth.onAuthStateChange(() => {
-      void getOrCreateUserSession().then((nextSession) => {
-        if (mounted) setSession(nextSession);
-      });
-    }).data.subscription;
-
     return () => {
       mounted = false;
-      subscription?.unsubscribe();
     };
   }, []);
 
@@ -122,8 +72,8 @@ export function useBossListersAuth() {
       await supabase.auth.signInWithOtp({ email });
     },
     signOut: async () => {
-      const supabase = getSupabaseBrowserClient();
-      if (supabase) await supabase.auth.signOut();
+      const { clearSession } = await import("../../lib/clientAuth");
+      clearSession();
       setSession(getOrCreateLocalUserSession());
     }
   };

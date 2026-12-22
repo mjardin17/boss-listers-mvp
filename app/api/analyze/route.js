@@ -24,7 +24,7 @@ export const runtime = "nodejs";
 // Vision runs on Claude (~20-30s per scan), so the old 10s budget is far too
 // short. Override with env ANALYZE_TIMEOUT_MS; keep it above
 // ANTHROPIC_VISION_TIMEOUT_MS (default 45s) plus pricing/comps time.
-const DEFAULT_ANALYZE_TIMEOUT_MS = 70000;
+const DEFAULT_ANALYZE_TIMEOUT_MS = 40000;
 const ANALYZE_TIMEOUT_MS = Number(process.env.ANALYZE_TIMEOUT_MS) > 0
   ? Number(process.env.ANALYZE_TIMEOUT_MS)
   : DEFAULT_ANALYZE_TIMEOUT_MS;

@@ -26,7 +26,7 @@ export type KdpBookInput = {
   genre?: string;
   audience?: string;
   manuscript: string;
-  trimSize?: "5x8" | "5.5x8.5" | "6x9";
+  trimSize?: "5x8" | "5.5x8.5" | "6x9" | "8.5x11";
 };
 
 export type KdpPackageInput = {

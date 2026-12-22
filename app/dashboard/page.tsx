@@ -1,4 +1,5 @@
 import DashboardLoader from "./DashboardLoader";
+import DashboardOverview from "./DashboardOverview";
 import ReconnectBanner from "../../components/ReconnectBanner";
 
 type DashboardPageProps = {
@@ -18,8 +19,12 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         </header>
 
         <ReconnectBanner />
-        <a href="/store-return" className="inline-flex w-fit rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-200 hover:bg-zinc-900">Buyer return, loyalty & email</a>
-        <DashboardLoader listingId={resolvedSearchParams?.listingId} />
+
+        {resolvedSearchParams?.listingId ? (
+          <DashboardLoader listingId={resolvedSearchParams.listingId} />
+        ) : (
+          <DashboardOverview />
+        )}
       </div>
     </main>
   );

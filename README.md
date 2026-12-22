@@ -114,6 +114,27 @@ Automatic stock sync runs for each tenant whose Setup Guide switch is on, for ea
 
 Post checker (`/post-checker`): after each live post, the seven stores (eBay, Etsy, Amazon, TikTok Shop, Facebook Page, Instagram, Bonanza) are checked through their own APIs and marked landed, draft, missing, failed, could-not-check, or not checkable. Facebook Marketplace has no API and is shown as not checkable. Amazon, TikTok Shop and Bonanza are not checkable yet because their read calls need data the connection does not store. The scheduled check (`/api/cron/post-check`, every hour once `supabase/migrations/202612190001_post_checks.sql` is applied) only reads; it never reposts. Store Vault secrets `post_check_url` and `post_check_cron_secret`, and set `POST_CHECK_CRON_SECRET` on the server (values never go in the repo).
 
+## Card Vault & Showcase
+
+See [docs/CARD_SHOWCASE.md](./docs/CARD_SHOWCASE.md) for the private card-photo/facts workflow, hosted background-removal setup, provider-key requirements, budget limits, the unapplied Supabase migration, and the 12-second reel download path.
+
+## Empire OS
+
+Boss Listers is a module of the Empire OS hub. The hub calls these routes (server to server):
+
+| Route | What it does |
+|---|---|
+| `GET /empire/health` | Is Boss Listers up and set up? No key needed; shows what is configured, never values or data. |
+| `POST /empire/event` | Accepts an Empire OS event (`topic` required), kept in memory. `GET` lists the last 50. |
+| `GET /empire/listings?limit=10&stage=ready` | Stock list totals by stage and the newest items (owner's tenant). |
+| `GET /empire/platforms` | Which selling sites have credentials set (names only, no live calls). |
+| `POST /empire/stock/add` | Adds an item to the stock list as an **unlisted draft**, like the Stock page's Add form. `"dryRun": true` only checks it. Nothing is posted to any selling site. |
+| `POST /empire/books/draft` | An approved Orchestra book becomes a **draft listing package** in the stock list: title, description, price (default $4.99 ebook), keywords, cover and targets (store, KDP, D2D, Etsy ...). A `cover_data_url` (jpeg/png/webp, 8 MB at most) is uploaded with the Stock page's photo storage and becomes the draft's photo. Unlisted and unapproved; it waits for Josh's yes in Stock. `"dryRun": true` only checks it. Nothing is posted to any selling site. |
+
+Every route except health needs the header `X-Empire-Key` matching `EMPIRE_SHARED_KEY` (set the same value as `BOSSLISTERS_EMPIRE_KEY` in Empire OS). Without `EMPIRE_SHARED_KEY` those routes answer 503. Data is read for `PLATFORM_OWNER_TENANT_ID` (falling back to `ownerTenantId` in `config/inventory-sync.json`).
+
+Boss Listers keeps port **3001**. The Empire OS server defaults to 4000, so both can run side by side; in Empire OS set `BOSSLISTERS_BASE_URL=http://localhost:3001` (the default).
+
 ## ? Testing
 
 ```bash

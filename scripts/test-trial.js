@@ -176,6 +176,20 @@ test("ACTION_KINDS are exactly draft, publish, sync", () => {
   assert.deepEqual([...policy.ACTION_KINDS].sort(), ["draft", "publish", "sync"]);
 });
 
+test("the owner's posting never touches the trial table, so it works before the table exists", async () => {
+  const broken = {
+    countActions: async () => { throw new Error("relation customer_actions does not exist"); },
+    insertAction: async () => { throw new Error("relation customer_actions does not exist"); },
+    getTenantPlan: async () => { throw new Error("should not be read for the owner"); },
+  };
+  const deps = { env: { PLATFORM_OWNER_TENANT_ID: "owner-t" }, store: broken };
+  const owner = { userId: "u", tenantId: "owner-t" };
+  const status = await gate.assertTrialAvailable(owner, "publish", deps);
+  assert.equal(status.metered, false);
+  const after = await gate.recordTrialAction(owner, "publish", "SKU-1", deps);
+  assert.equal(after.exhausted, false);
+});
+
 test("the exhausted-trial copy says automatic stock sync keeps running", () => {
   const out = policy.trialMessage(policy.evaluateTrial({ limit: 10, used: 10 }));
   assert.match(out, /Automatic stock sync keeps running/);

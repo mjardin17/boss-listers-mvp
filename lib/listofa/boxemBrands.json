@@ -1,0 +1,531 @@
+{
+ "source": "Listofa AI (mjardin17/Ebay-amazon-app src/data/boxemUngatingData.ts)",
+ "note": "Listofa's own research notes, not verified by Amazon. Approval odds are rough guesses; check Seller Central before buying anything.",
+ "brands": [
+  {
+   "id": "brand-hasbro",
+   "brand": "Hasbro",
+   "category": "Toys & Games",
+   "subCategory": "Board Games, Action Figures & Blasters",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 95,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00000IW5B",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00000IW5B",
+   "ungateTips": [
+    "Known 1-click auto-ungate for active seller accounts in good standing.",
+    "If auto-approval fails, purchase 10 units of Monopoly or Play-Doh from EE Distribution or Target.",
+    "Submit official distributor invoice with matching legal entity name."
+   ]
+  },
+  {
+   "id": "brand-mattel",
+   "brand": "Mattel",
+   "category": "Toys & Games",
+   "subCategory": "Hot Wheels, Barbie & Uno",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 92,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00004TFLB",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00004TFLB",
+   "ungateTips": [
+    "Uno cards and Hot Wheels 5-packs auto-approve instantly on click in 90%+ of cases.",
+    "Zero invoice or distributor paperwork required if account metrics are standard."
+   ]
+  },
+  {
+   "id": "brand-funko",
+   "brand": "Funko",
+   "category": "Toys & Games",
+   "subCategory": "Pop Vinyl Figures & Collectibles",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 98,
+   "difficultyScore": 1,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B07DFDD34X",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B07DFDD34X",
+   "ungateTips": [
+    "Consistently auto-approves across all new professional Amazon accounts.",
+    "High sales velocity and massive Q4 holiday demand."
+   ]
+  },
+  {
+   "id": "brand-fisher-price",
+   "brand": "Fisher-Price",
+   "category": "Toys & Games",
+   "subCategory": "Infant & Preschool Learning Toys",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 91,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00000IZQP",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00000IZQP",
+   "ungateTips": [
+    "Auto-ungates instantly on classic stacking rings and rattles.",
+    "Opens up baby toy subcategories automatically."
+   ]
+  },
+  {
+   "id": "brand-crayola",
+   "brand": "Crayola",
+   "category": "Toys & Games",
+   "subCategory": "Art Supplies, Markers & Coloring",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 97,
+   "difficultyScore": 1,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00004YO15",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00004YO15",
+   "ungateTips": [
+    "Instant 1-click auto approval on 24-count crayon packs.",
+    "Massive back-to-school replenishment category."
+   ]
+  },
+  {
+   "id": "brand-ravensburger",
+   "brand": "Ravensburger",
+   "category": "Toys & Games",
+   "subCategory": "Puzzles & Strategy Games",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 94,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B01N22QWN0",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B01N22QWN0",
+   "ungateTips": [
+    "Puzzles have very low return rates and high margins on Amazon FBA.",
+    "Auto-approves without manual seller support review."
+   ]
+  },
+  {
+   "id": "brand-lego",
+   "brand": "LEGO",
+   "category": "Toys & Games",
+   "subCategory": "Building Sets & Minifigures",
+   "autoUngateEligible": false,
+   "autoUngateProbability": 35,
+   "difficultyScore": 7,
+   "invoiceRequired": true,
+   "status": "Gated (Invoice Required)",
+   "sampleAsin": "B09JKXYP4X",
+   "recommendedDistributor": {
+    "name": "EE Distribution (Entertainment Earth)",
+    "url": "https://www.eedistribution.com",
+    "moq": 10,
+    "notes": "Buy 10 identical polybags or keychains. Amazon readily accepts EE invoices."
+   },
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B09JKXYP4X",
+   "ungateTips": [
+    "Strict brand gate for new sellers, but easily unlocked with a 10-unit wholesale invoice.",
+    "Do NOT use retail receipts for LEGO; use EE Distribution or Target Wholesale order slips.",
+    "Ensure invoice address matches Amazon Seller Central legal entity 100%."
+   ]
+  },
+  {
+   "id": "brand-general-mills",
+   "brand": "General Mills",
+   "category": "Grocery & Gourmet Food",
+   "subCategory": "Cereals, Snacks & Baking",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 89,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00I33678W",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00I33678W",
+   "ungateTips": [
+    "Request approval on Cheerios or Cinnamon Toast Crunch ASINs for instant approval.",
+    "Check expiration dates: Amazon FBA requires 105+ days remaining on grocery."
+   ]
+  },
+  {
+   "id": "brand-kraft",
+   "brand": "Kraft Heinz",
+   "category": "Grocery & Gourmet Food",
+   "subCategory": "Mac & Cheese, Condiments & Sauces",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 92,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B000V9N6UG",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B000V9N6UG",
+   "ungateTips": [
+    "Macaroni & Cheese 5-packs auto-ungate immediately.",
+    "Opens up the entire shelf-stable grocery subcategory."
+   ]
+  },
+  {
+   "id": "brand-starbucks",
+   "brand": "Starbucks",
+   "category": "Grocery & Gourmet Food",
+   "subCategory": "Coffee Beans, Ground & K-Cups",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 86,
+   "difficultyScore": 3,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B07CQ65N3Q",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B07CQ65N3Q",
+   "ungateTips": [
+    "High repeat customer subscription and replenishment sales.",
+    "Auto-approves through Pike Place Roast ground coffee ASIN."
+   ]
+  },
+  {
+   "id": "brand-frontier-coop",
+   "brand": "Frontier Co-op / Organic Spices",
+   "category": "Grocery & Gourmet Food",
+   "subCategory": "Spices, Herbs & Seasonings",
+   "autoUngateEligible": false,
+   "autoUngateProbability": 40,
+   "difficultyScore": 4,
+   "invoiceRequired": true,
+   "status": "Gated (Invoice Required)",
+   "sampleAsin": "B000UYFG9O",
+   "recommendedDistributor": {
+    "name": "Frontier Co-op Direct Wholesale",
+    "url": "https://www.frontiercoop.com",
+    "moq": 10,
+    "notes": "The golden standard for Amazon grocery ungating. Buy 10 spice bottles ($25 total)."
+   },
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B000UYFG9O",
+   "ungateTips": [
+    "Purchasing 10 bottles of Frontier Organic Pepper flakes or Cinnamon on FrontierCoop.com gives an invoice that unlocks both Grocery and Topicals on Amazon.",
+    "Cost is approximately $25-30 total for 100% guaranteed ungating approval."
+   ]
+  },
+  {
+   "id": "brand-loreal",
+   "brand": "L'Oréal",
+   "category": "Beauty & Personal Care",
+   "subCategory": "Haircare & Cosmetics",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 88,
+   "difficultyScore": 3,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B0046VDW88",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B0046VDW88",
+   "ungateTips": [
+    "Apply through Elvive Shampoo or Voluminous Mascara for instant auto approval.",
+    "Check expiration date formatting on packaging (needs MM/YYYY or DD/MM/YYYY)."
+   ]
+  },
+  {
+   "id": "brand-burts-bees",
+   "brand": "Burt's Bees",
+   "category": "Beauty & Personal Care",
+   "subCategory": "Lip Care & Natural Skincare",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 91,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B0054LHI5A",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B0054LHI5A",
+   "ungateTips": [
+    "Lip balm 4-packs auto-ungate in 1-click on most accounts.",
+    "Polybagging with suffocation warning is mandatory for FBA lip balms."
+   ]
+  },
+  {
+   "id": "brand-neutrogena",
+   "brand": "Neutrogena",
+   "category": "Beauty & Personal Care",
+   "subCategory": "Cleansers, Sunscreen & Skincare",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 87,
+   "difficultyScore": 3,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B0000535RD",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B0000535RD",
+   "ungateTips": [
+    "Hydro Boost Water Gel or Makeup Remover wipes trigger instant auto approval.",
+    "Watch out for aerosol cans (HazMat restrictions)."
+   ]
+  },
+  {
+   "id": "brand-cerave",
+   "brand": "CeraVe",
+   "category": "Beauty & Personal Care",
+   "subCategory": "Dermatological Moisturizers & Cleansers",
+   "autoUngateEligible": false,
+   "autoUngateProbability": 45,
+   "difficultyScore": 6,
+   "invoiceRequired": true,
+   "status": "Gated (Invoice Required)",
+   "sampleAsin": "B00TTD9BRC",
+   "recommendedDistributor": {
+    "name": "Price Master Wholesale / Kohl's",
+    "url": "https://www.pricemaster.com",
+    "moq": 10,
+    "notes": "Buy 10 CeraVe Daily Moisturizing Lotions. Upload clear PDF invoice."
+   },
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00TTD9BRC",
+   "ungateTips": [
+    "Extremely profitable brand for retail arbitrage and online arbitrage.",
+    "Amazon requires a commercial invoice showing purchase of 10+ units."
+   ]
+  },
+  {
+   "id": "brand-anker",
+   "brand": "Anker",
+   "category": "Electronics",
+   "subCategory": "Chargers, Power Banks & Cables",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 93,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B07PP1W7MT",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B07PP1W7MT",
+   "ungateTips": [
+    "USB-C nylon braided cables auto-ungate without paperwork.",
+    "Standalone lithium-ion power banks require Amazon Hazmat (Dangerous Goods) review."
+   ]
+  },
+  {
+   "id": "brand-logitech",
+   "brand": "Logitech",
+   "category": "Electronics",
+   "subCategory": "Mice, Keyboards & Webcams",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 89,
+   "difficultyScore": 3,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B08779GG7L",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B08779GG7L",
+   "ungateTips": [
+    "Logitech M185 and MK270 wireless combos frequently auto-ungate.",
+    "Huge demand year-round for work-from-home accessories."
+   ]
+  },
+  {
+   "id": "brand-belkin",
+   "brand": "Belkin",
+   "category": "Electronics",
+   "subCategory": "Surge Protectors & Screen Protectors",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 95,
+   "difficultyScore": 1,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00000J1V5",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00000J1V5",
+   "ungateTips": [
+    "Instant 1-click approval on surge protectors.",
+    "Great item for pairing in office bundles."
+   ]
+  },
+  {
+   "id": "brand-apple",
+   "brand": "Apple",
+   "category": "Electronics",
+   "subCategory": "iPhones, iPads, Mac & Watch",
+   "autoUngateEligible": false,
+   "autoUngateProbability": 5,
+   "difficultyScore": 10,
+   "invoiceRequired": true,
+   "status": "Restricted",
+   "sampleAsin": "B0CHWZ827Z",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B0CHWZ827Z",
+   "ungateTips": [
+    "Apple hardware (phones, iPads, watches) is strictly gated to Apple Authorized Resellers.",
+    "However, unbranded Apple-compatible accessories and phone cases remain wide open."
+   ]
+  },
+  {
+   "id": "brand-oxo",
+   "brand": "OXO Good Grips",
+   "category": "Home & Kitchen",
+   "subCategory": "Kitchen Tools, Peelers & Canisters",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 96,
+   "difficultyScore": 1,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00004OCL8",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00004OCL8",
+   "ungateTips": [
+    "Swivel peeler ASIN gives immediate approval.",
+    "Consistent 30-40% profit margins at Kohl's or Bed Bath liquidation sales."
+   ]
+  },
+  {
+   "id": "brand-rubbermaid",
+   "brand": "Rubbermaid",
+   "category": "Home & Kitchen",
+   "subCategory": "Food Storage & Organization",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 94,
+   "difficultyScore": 2,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B07X1X6M66",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B07X1X6M66",
+   "ungateTips": [
+    "Brilliance food storage containers auto-ungate instantly.",
+    "High BSR (top 100 in Kitchen) with constant velocity."
+   ]
+  },
+  {
+   "id": "brand-stanley",
+   "brand": "Stanley 1913",
+   "category": "Home & Kitchen",
+   "subCategory": "Quencher Tumblers & Thermoses",
+   "autoUngateEligible": false,
+   "autoUngateProbability": 40,
+   "difficultyScore": 7,
+   "invoiceRequired": true,
+   "status": "Gated (Invoice Required)",
+   "sampleAsin": "B0CK59Y5C2",
+   "recommendedDistributor": {
+    "name": "Dick's Sporting Goods / REI Commercial",
+    "url": "https://www.dickssportinggoods.com",
+    "moq": 10,
+    "notes": "Order 10 units of classic mugs. Submit full packing invoice with credit card match."
+   },
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B0CK59Y5C2",
+   "ungateTips": [
+    "High counterfeiting risk means Amazon scrutinizes invoices closely.",
+    "Must show 10+ tumblers purchased from legitimate authorized retailer."
+   ]
+  },
+  {
+   "id": "brand-dewalt",
+   "brand": "DEWALT",
+   "category": "Tools & Home Improvement",
+   "subCategory": "Power Tools, Drill Bits & Hand Tools",
+   "autoUngateEligible": true,
+   "autoUngateProbability": 84,
+   "difficultyScore": 3,
+   "invoiceRequired": false,
+   "status": "Auto-Ungate Available",
+   "sampleAsin": "B00002257T",
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B00002257T",
+   "ungateTips": [
+    "Apply through drill bit set or screwdriver accessories for auto approval.",
+    "High-dollar ticket items with excellent resale margins on Home Depot clearance."
+   ]
+  },
+  {
+   "id": "brand-nike",
+   "brand": "Nike",
+   "category": "Sports & Outdoors",
+   "subCategory": "Footwear, Apparel & Accessories",
+   "autoUngateEligible": false,
+   "autoUngateProbability": 25,
+   "difficultyScore": 8,
+   "invoiceRequired": true,
+   "status": "Gated (Invoice Required)",
+   "sampleAsin": "B07P46Q582",
+   "recommendedDistributor": {
+    "name": "Kohl's Direct / Eastbay / Foot Locker",
+    "url": "https://www.kohls.com",
+    "moq": 10,
+    "notes": "Purchase 10 pairs of identical Nike Everyday Plus socks on Kohls.com. Submit invoice."
+   },
+   "sellerCentralApprovalUrl": "https://sellercentral.amazon.com/product-search/search?q=B07P46Q582",
+   "ungateTips": [
+    "The #1 searched brand for shoe and clothing resellers.",
+    "The proven method: buy 10 identical Nike socks on Kohls.com, download invoice, take photo of shipping box with label, and upload."
+   ]
+  }
+ ],
+ "distributors": [
+  {
+   "name": "Frontier Co-op Wholesale",
+   "categories": [
+    "Grocery & Gourmet Food",
+    "Beauty & Personal Care",
+    "Topicals",
+    "Organic Seasonings"
+   ],
+   "website": "https://www.frontiercoop.com",
+   "moq": "10 units ($20 - $35 order)",
+   "approvalRate": "99% Success on Amazon",
+   "difficulty": "Easiest",
+   "steps": [
+    "Create a free wholesale account or standard buyer account on FrontierCoop.com.",
+    "Add 10 identical bottles of organic spices or tea (e.g. Frontier Ground Cinnamon or Pepper).",
+    "Ensure the shipping & billing address EXACTLY matches your Amazon Seller Central Legal Business Name and Address.",
+    "Once delivered, download the official order invoice PDF.",
+    "Upload the PDF directly to Amazon Seller Central when requesting approval. Approvals usually clear in 4 to 24 hours."
+   ]
+  },
+  {
+   "name": "EE Distribution (Entertainment Earth)",
+   "categories": [
+    "Toys & Games",
+    "Collectibles",
+    "Hasbro",
+    "Funko",
+    "Mattel",
+    "Action Figures"
+   ],
+   "website": "https://www.eedistribution.com",
+   "moq": "10 units per SKU ($30 - $60 order)",
+   "approvalRate": "98% Success on Amazon",
+   "difficulty": "Easy",
+   "steps": [
+    "Register a reseller account at eedistribution.com with your state resale certificate or EIN.",
+    "Search for the specific brand you need ungated (e.g. LEGO, Marvel, Star Wars).",
+    "Order 10 units of an in-stock, low-cost keychain, blind bag, or booster pack.",
+    "Download your itemized packing slip and commercial tax invoice.",
+    "Submit invoice to Seller Central. EE Distribution invoices are universally accepted by Amazon Seller Performance teams."
+   ]
+  },
+  {
+   "name": "Kohl's Direct Commercial",
+   "categories": [
+    "Nike",
+    "Under Armour",
+    "Adidas",
+    "CeraVe",
+    "Burt's Bees",
+    "Apparel"
+   ],
+   "website": "https://www.kohls.com",
+   "moq": "10 units identical item ($30 - $70)",
+   "approvalRate": "88% Success on Amazon",
+   "difficulty": "Moderate",
+   "steps": [
+    "Order 10 identical units of Nike Everyday Crew Socks or CeraVe lotion from Kohls.com.",
+    "Do NOT use coupons or Kohl's cash that alters invoice unit line items.",
+    "When the brown shipping box arrives, do NOT throw it away!",
+    "Take 5 clear smartphone photos of all 4 sides of the products and the shipping label matching your address.",
+    "Submit the printed invoice and the 5 live photos together to Amazon Seller Central."
+   ]
+  },
+  {
+   "name": "Price Master Wholesale",
+   "categories": [
+    "OTC Health",
+    "Personal Care",
+    "General Merchandise",
+    "Convenience Store SKUs"
+   ],
+   "website": "https://www.pricemaster.com",
+   "moq": "$100 minimum order",
+   "approvalRate": "95% Success on Amazon",
+   "difficulty": "Easy",
+   "steps": [
+    "Apply for a business account with business registration or tax ID.",
+    "Select 10 units of gated health, hygiene, or beauty brands.",
+    "Request a stamped, itemized commercial invoice with company header.",
+    "Upload cleanly scanned PDF to Seller Central."
+   ]
+  }
+ ]
+}

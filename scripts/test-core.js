@@ -233,8 +233,22 @@ test("video studio: platform presets map each aspect ratio to the correct real d
 test("video studio: templates are data-driven and getTemplate falls back to the first template on an unknown id", () => {
   const { VIDEO_TEMPLATES, getTemplate } = loadTsModule("lib/video-studio/templates.ts");
 
-  assert.equal(VIDEO_TEMPLATES.length, 6);
+  assert.equal(VIDEO_TEMPLATES.length, 7); // includes card-showcase
   assert.equal(getTemplate("fast-product-sale").name, "Fast Product Sale");
+  assert.deepEqual(
+    {
+      id: getTemplate("card-showcase").id,
+      projectType: getTemplate("card-showcase").projectType,
+      defaultSceneSeconds: getTemplate("card-showcase").defaultSceneSeconds,
+      defaultCta: getTemplate("card-showcase").defaultCta,
+    },
+    {
+      id: "card-showcase",
+      projectType: "CARD_SHOWCASE",
+      defaultSceneSeconds: 12,
+      defaultCta: "FOLLOW FOR DAILY FINDS",
+    }
+  );
   assert.equal(getTemplate("does-not-exist"), VIDEO_TEMPLATES[0]);
 });
 
@@ -341,4 +355,44 @@ test("cross-list titles still prepend a brand the title is missing", () => {
   });
 
   assert.equal(draft.title.startsWith("Hot Wheels 2023 Treasure Hunt"), true);
+});
+
+test("product photo analysis accepts AI JSON wrapped in code fences or chatter", () => {
+  const { extractJsonObject } = require("../lib/openaiVision");
+  assert.equal(JSON.parse(extractJsonObject("```json\n{\"title\":\"Oddish\"}\n```")).title, "Oddish");
+  assert.equal(JSON.parse(extractJsonObject("Here it is: {\"sku\":\"001/196\"} done")).sku, "001/196");
+  assert.equal(JSON.parse(extractJsonObject("{\"a\":1}")).a, 1);
+});
+
+test("Meta catalog preview filters to active published inventory and does not publish", async () => {
+  const { refreshCatalog } = require("../lib/metaCatalogRefresh");
+  const rows = [{ sku: "FIX-1", slug: "fixture", title: "Fixture item", price: 8, quantity: 1, status: "active", published: true, condition: "used", image_url: "https://img.example/fixture.jpg" }, { sku: "DRAFT", title: "Draft", price: 4, quantity: 1, status: "draft", published: false }];
+  const result = await refreshCatalog(rows, { dryRun: true, createListing: () => { throw new Error("dry run called live connector"); } });
+  assert.equal(result.included, 1); assert.match(result.feedCsv, /FIX-1/); assert.doesNotMatch(result.feedCsv, /DRAFT/);
+});
+
+test("sale attribution prefers real UTM and otherwise matches SKU for at most seven days", () => {
+  const { attributeSale } = require("../lib/saleAttribution");
+  const promo = [{ id: "p1", sku: "FIX-1", kind: "daily_social", status: "success", created_at: "2026-12-08T10:00:00Z" }];
+  assert.equal(attributeSale({ sold_at: "2026-12-10T10:00:00Z", raw_data: { utm_source: "instagram" }, order_items: [{ sku: "FIX-1" }] }, promo).source, "instagram");
+  assert.equal(attributeSale({ sold_at: "2026-12-10T10:00:00Z", order_items: [{ sku: "fix-1" }] }, promo).confidence, "inferred");
+  assert.equal(attributeSale({ sold_at: "2026-12-16T10:00:00Z", order_items: [{ sku: "FIX-1" }] }, promo), null);
+  assert.equal(attributeSale({ created_at: "2026-12-10T10:00:00Z", order_items: [{ sku: "FIX-1" }] }, promo), null);
+});
+
+test("low-content KDP draft has seven keywords, a review-only status and page-count-based cover spine", () => {
+  const { buildLowContentBook, coverSpineWidthInches, makeSimpleCoverPdf } = require("../lib/kdp/bookEngine");
+  const draft = buildLowContentBook("ornament_checklist", [{ title: "Verified Ornament", category: "Ornaments", sku: "FIX-1" }]);
+  assert.equal(draft.keywords.length, 7); assert.equal(draft.uploadToKdp, false); assert.match(draft.manuscript, /Verified Ornament/); assert.doesNotMatch(draft.manuscript, /Hallmark/);
+  const cover = makeSimpleCoverPdf(draft.title, 100, "8.5x11"); assert.match(cover.buffer.toString(), /%PDF-1.4/); assert.equal(cover.trim, "8.5x11"); assert.ok(coverSpineWidthInches(100) > 0);
+});
+
+test("eBay incoming offer messages are classified and listing facts normalize from real GetItem fixtures", () => {
+  const { normalizeEbayConversation, normalizeEbayListingDetails } = loadTsModule("lib/assistant/sources/ebay.ts", { "../types": loadTsModule("lib/assistant/types.ts") });
+  const { offerAmount, offerMessageKind, summarizeSoldComps } = loadTsModule("lib/assistant/offerSupport.ts");
+  const message = normalizeEbayConversation({ conversationId: "c-1", referenceId: "123456789012", latestMessage: { messageBody: "Would you take $42?", senderUsername: "buyer" } });
+  assert.equal(message.kind, "offer"); assert.equal(offerAmount(message.body), 42); assert.equal(offerMessageKind("I would like to make a counter-offer"), "counter_offer");
+  const listing = normalizeEbayListingDetails({ Title: "Fixture item", SellingStatus: { CurrentPrice: { "#text": "49.99" }, QuantitySold: "1" }, Quantity: "3", ConditionDisplayName: "Used", ShippingDetails: { ShippingServiceOptions: { ShippingService: "USPS Ground Advantage", ShippingServiceCost: { "#text": "6.50", CurrencyID: "USD" } } } });
+  assert.equal(listing.title, "Fixture item"); assert.equal(listing.price, 49.99); assert.equal(listing.quantity, 2); assert.equal(listing.shippingCost, 6.5);
+  assert.equal(summarizeSoldComps({ provider: "fixture", items: [{ price: 20 }, { price: 40 }, { price: 30 }] }).median, 30);
 });
