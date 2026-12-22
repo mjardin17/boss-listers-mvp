@@ -32,7 +32,7 @@ const {
   lastSuccessfulContentRunTimestamp,
 } = require("../../../lib/listedSocialDrafts");
 const execFileAsync = promisify(execFile);
-export const config = { maxDuration: 600 };
+export const config = { maxDuration: 300 };
 
 function constantTimeEqual(a: string, b: string) {
   const crypto = require("node:crypto");

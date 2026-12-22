@@ -12,7 +12,7 @@ const { makeCommercial } = require("../../../lib/commercialMaker");
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 let isMaking = false; // one render at a time: each one uses the whole machine for a minute or two
 
-export const config = { maxDuration: 600 };
+export const config = { maxDuration: 300 };
 
 export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {

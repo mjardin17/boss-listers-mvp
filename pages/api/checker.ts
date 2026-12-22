@@ -15,7 +15,7 @@ const { readWarnings } = require("../../lib/buddy/postOrderWatch");
 const { EbayConnector } = require("../../lib/channels/apiConnectors");
 import { buildMorningSteps } from "./cron/morning-run";
 const { noWriteDb, runHealthPass } = require("../../lib/buddy/healthPass");
-export const config = { maxDuration: 600 };
+export const config = { maxDuration: 300 };
 
 const { enforceTenantRateLimit } = require("../../lib/rateLimit");
 const LIVE_CHECKER_CHANNELS = new Set(["ebay", "etsy", "amazon", "tiktok-shop", "whatnot"]);

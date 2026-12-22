@@ -42,7 +42,7 @@ const { completeListing } = require("../../../lib/buddy/photo");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const poster = new MultiPlatformPoster();
-export const config = { api: { bodyParser: { sizeLimit: "8mb" } }, maxDuration: 600 };
+export const config = { api: { bodyParser: { sizeLimit: "8mb" } }, maxDuration: 300 };
 
 /** The tenant's saved minimum margin, or null when none is configured. */
 async function savedMargin(tenantId: string): Promise<number | null> {
