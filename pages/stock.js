@@ -95,6 +95,31 @@ dialog.st-dlg h3{margin:0 0 14px;font-size:16px}
 .st-qstatus.queued{color:#8fd19e}
 .st-qacts{display:flex;gap:6px;min-width:150px;justify-content:flex-end}
 .st-qempty{color:#8e9db3;padding:14px 4px;margin:0;font-size:13px}
+
+/* Group drafts panel */
+.st-gdcap{border:1px solid #1f2a3b;border-radius:12px;padding:14px;background:#111927;margin-top:8px}
+.st-gdcap h2{margin:0 0 10px;font-size:15px;font-weight:650}
+.st-gdcounts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.st-gdcount{flex:1 1 120px;min-width:110px;padding:10px 12px;border-radius:10px;border:1px solid #1f2a3b;background:#0c121c}
+.st-gdcount b{display:block;font-size:18px;font-weight:650}
+.st-gdcount span{font-size:12px;color:#8e9db3}
+.st-gdraft{border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;margin-bottom:10px;overflow:hidden}
+.st-gdhead{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #161f2e;background:#151e2d}
+.st-gdtitle{font-weight:650;flex:1}
+.st-gdmeta{font-size:11px;color:#8e9db3;white-space:nowrap}
+.st-gdacts{display:flex;gap:6px;min-width:170px;justify-content:flex-end}
+.st-gdvar{border-bottom:1px solid #161f2e;padding:8px 12px;display:grid;grid-template-columns:56px 1fr auto auto auto 150px;gap:10px;align-items:center}
+.st-gdvar:last-child{border-bottom:0}
+.st-gdthumb{width:56px;height:56px;border-radius:8px;object-fit:cover;background:#151e2d;border:1px solid #1f2a3b;display:grid;place-items:center;color:#4a5a72;font-size:11px;text-align:center}
+.st-gdname{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-gdsolo{color:#e8917f;font-size:11px;font-weight:600}
+.st-gdprice{font-weight:600;text-align:right;min-width:70px}
+.st-gdloc{color:#8e9db3;font-size:12px;min-width:90px}
+.st-gd-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.st-gd-empty{color:#8e9db3;padding:18px 4px;margin:0}
+.st-gd-summary{margin:8px 0 0;padding:10px 12px;border-radius:8px;background:#151e2d;border:1px solid #1f2a3b;font-size:12.5px;color:#c9d2e0}
+.st-gd-summary b{color:#f1e9d6}
+.st-gd-input{width:100%;padding:6px 8px;border-radius:6px;border:1px solid #33425a;background:#0c121c;color:#f1e9d6;font:inherit}
 @media (max-width:820px){.st-capgrid{grid-template-columns:1fr 1fr}.st-f input,.st-f select,.st-f textarea,.st-dlg input,.st-dlg select{font-size:16px}.st-btn{padding:11px 14px;font-size:14px}.st-money{text-align:left}.st-add{grid-template-columns:1fr 1fr}.st-add .st-f:first-child{grid-column:1/-1}.st-row{grid-template-columns:52px 1fr}.st-thumb{width:52px;height:52px}.st-price{text-align:left}.st-acts{grid-column:1/-1;justify-content:flex-start}.st-body,.st-top{padding-left:16px;padding-right:16px}}
 `;
 
@@ -357,6 +382,10 @@ export default function StockPage() {
   const [intakeCounts, setIntakeCounts] = useState({});
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [intakeError, setIntakeError] = useState("");
+  const [groupDrafts, setGroupDrafts] = useState([]);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupError, setGroupError] = useState("");
+  const [editingTitle, setEditingTitle] = useState(null); // group draft id being title-edited
 
   const load = () =>
     authedFetch("/api/stock")
@@ -377,7 +406,16 @@ export default function StockPage() {
       })
       .catch(() => setIntakeError("Could not load the intake queue."));
 
-  useEffect(() => { load(); loadIntake(); }, []);
+  const loadGroupDrafts = () =>
+    authedFetch("/api/intake/group-drafts")
+      .then((r) => r.json())
+      .then((j) => {
+        if (!j.ok) throw new Error(j.error || "Could not load group drafts");
+        setGroupDrafts(Array.isArray(j.drafts) ? j.drafts : []);
+      })
+      .catch(() => setGroupError("Could not load the group drafts."));
+
+  useEffect(() => { load(); loadIntake(); loadGroupDrafts(); }, []);
   // Open on the first stage that has something in it, starting with what needs Josh.
   const pickedStage = useRef(false);
   useEffect(() => {
@@ -483,6 +521,57 @@ export default function StockPage() {
     } catch { setIntakeError("The decision request did not reach the server."); }
   }
 
+  async function groupDraftAction(action, payload) {
+    setGroupError("");
+    try {
+      const r = await authedFetch("/api/intake/group-drafts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...payload }),
+      });
+      const j = await r.json();
+      if (!j.ok) { setGroupError(j.error || "That could not be saved."); return null; }
+      await loadGroupDrafts();
+      return j;
+    } catch { setGroupError("The request did not reach the server."); return null; }
+  }
+
+  async function approveGroupDraftUI(id) {
+    setGroupBusy(true);
+    try {
+      const j = await groupDraftAction("approve", { id });
+      if (j) setNotice(`Group draft approved — ready for your OK in the Lounge. Nothing is posted live.`);
+    } finally { setGroupBusy(false); }
+  }
+
+  async function removeVariationUI(groupKey, itemId) {
+    setGroupBusy(true);
+    try {
+      await groupDraftAction("removeVariation", { groupKey, itemId });
+      setNotice("Variation removed from the group.");
+    } finally { setGroupBusy(false); }
+  }
+
+  async function splitToSoloUI(groupKey, itemId) {
+    setGroupBusy(true);
+    try {
+      await groupDraftAction("splitToSolo", { groupKey, itemId });
+      setNotice("Variation marked to split out to a solo listing.");
+    } finally { setGroupBusy(false); }
+  }
+
+  async function editVariationPriceUI(groupKey, itemId, price) {
+    await groupDraftAction("editPrice", { groupKey, itemId, price });
+  }
+
+  async function editVariationLocationUI(groupKey, itemId, location) {
+    await groupDraftAction("editLocation", { groupKey, itemId, location });
+  }
+
+  async function editTitleUI(id, title) {
+    await groupDraftAction("editTitle", { id, title });
+  }
+
   function QueuePanel() {
     const total = Object.values(intakeCounts).reduce((n, c) => n + c, 0);
     const needsOk = intakeItems.filter((it) => it.status === "needs_ok");
@@ -546,6 +635,93 @@ export default function StockPage() {
     );
   }
 
+  function GroupDraftsPanel() {
+    const itemsIn = groupDrafts.reduce((n, d) => n + d.itemCount, 0);
+    const listingsOut = groupDrafts.filter((d) => d.status === "approved").length;
+    const draftsPending = groupDrafts.filter((d) => d.status === "draft").length;
+    const slotsLeft = 250 - itemsIn; // eBay max variations per listing
+
+    return (
+      <section className="st-gdcap">
+        <h2>Variation listing drafts</h2>
+        <div className="st-gdcounts">
+          <div className="st-gdcount"><b>{itemsIn}</b><span>items grouped</span></div>
+          <div className="st-gdcount"><b>{listingsOut}</b><span>listings out</span></div>
+          <div className="st-gdcount"><b>{draftsPending}</b><span>drafts pending</span></div>
+          <div className="st-gdcount"><b>{slotsLeft}</b><span>eBay slots left</span></div>
+        </div>
+        <div className="st-gd-summary">
+          <b>{itemsIn}</b> items in &rarr; <b>{groupDrafts.length}</b> variation listings &rarr; <b>{slotsLeft}</b> eBay variation slots left (250 max per listing). Nothing posts live until you approve in the Lounge.
+        </div>
+        {groupError && <p className="st-err">{groupError}</p>}
+        {groupDrafts.length === 0 && !groupBusy ? <p className="st-gd-empty">No variation listing drafts yet. Grouped intake items (same series, set, scent or style) collect here automatically.</p> : (
+          <>
+            {groupDrafts.map((gd) => {
+              const titleLen = gd.title.length;
+              const overLimit = titleLen > 80;
+              const isEditingTitle = editingTitle === gd.id;
+              return (
+                <div className="st-gdraft" key={gd.id}>
+                  <div className="st-gdhead">
+                    {isEditingTitle ? (
+                      <div className="st-gdtitle">
+                        <input className="st-gd-input" type="text" defaultValue={gd.title} maxLength={80}
+                          onBlur={(e) => { editTitleUI(gd.id, e.target.value); setEditingTitle(null); }}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.target.blur(); } if (e.key === "Escape") { setEditingTitle(null); } }}
+                        />
+                        <div style={{ fontSize: "11px", color: overLimit ? "#e8917f" : "#8e9db3", marginTop: "4px" }}>
+                          {titleLen} / 80 eBay chars{overLimit ? " — OVER LIMIT" : ""}
+                        </div>
+                        <button className="st-btn quiet" onClick={() => setEditingTitle(null)} style={{ fontSize: "11px", padding: "4px 8px" }}>Cancel</button>
+                      </div>
+                    ) : (
+                      <div className="st-gdtitle" onClick={() => setEditingTitle(gd.id)} style={{ cursor: "pointer" }}>{gd.title}</div>
+                    )}
+                    <div className="st-gdmeta">{gd.lane} &middot; {gd.itemCount} variation&{gd.itemCount !== 1 ? "s" : ""} &middot; {gd.status}</div>
+                    <div className="st-gdacts">
+                      {gd.status === "draft" && (
+                        <>
+                          <button className="st-btn primary" disabled={groupBusy} onClick={() => approveGroupDraftUI(gd.id)}>
+                            Approve listing
+                          </button>
+                          <button className="st-btn quiet" onClick={() => setEditingTitle(gd.id)}>Edit title</button>
+                        </>
+                      )}
+                      {gd.status === "ready" && <span className="st-gdsolo">Ready for Lounge OK</span>}
+                    </div>
+                  </div>
+                {gd.variations.map((v) => (
+                  <div className="st-gdvar" key={v.itemId}>
+                    <div className="st-gdthumb" title={v.name || ""}>
+                      {v.photoUrl ? <img src={v.photoUrl} alt="" /> : "no photo"}
+                    </div>
+                    <div className="st-gdname" title={v.name || ""}>{v.name || "(unnamed)"}</div>
+                    {v.splitToSolo && <div className="st-gdsolo">SPLIT TO SOLO</div>}
+                    <div className="st-gdprice">
+                      {v.priceSuggested != null ? `$${v.priceSuggested.toFixed(2)}` : "—"}
+                      {v.priceBasis === "none" && <span style={{ color: "#8e9db3", fontSize: "11px", marginLeft: "6px" }}>you set</span>}
+                    </div>
+                    <div className="st-gdloc">{v.location || "no bin set"}</div>
+                    <div className="st-gd-acts">
+                      {gd.status === "draft" && !groupBusy && (
+                        <>
+                          <button className="st-btn quiet" onClick={() => removeVariationUI(gd.groupKey, v.itemId)}>Remove</button>
+                          <button className="st-btn quiet" onClick={() => splitToSoloUI(gd.groupKey, v.itemId)}>Split to solo</button>
+                          <input className="st-gd-input" type="number" step="0.01" min="0" placeholder="price" onChange={(e) => editVariationPriceUI(gd.groupKey, v.itemId, parseFloat(e.target.value) || null)} />
+                          <input className="st-gd-input" type="text" placeholder="shelf/bin/box" onChange={(e) => editVariationLocationUI(gd.groupKey, v.itemId, e.target.value || null)} />
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              )})}
+            </>
+          )}
+      </section>
+    );
+  }
+
   const shell = (children) => <main className="st-root"><style dangerouslySetInnerHTML={{ __html: CSS }} />{children}</main>;
   if (!data && error) return shell(<div className="st-body"><p className="st-err">{error}</p></div>);
   if (!data) return shell(<div className="st-body"><p className="st-note">Loading your stock…</p></div>);
@@ -566,6 +742,7 @@ export default function StockPage() {
 
         <CapturePanel busy={busy} onSaved={itemSaved} />
         <QueuePanel />
+        <GroupDraftsPanel />
 
         <div className="st-stages" role="group" aria-label="Stage">
           {data.stages.map((s) => (

@@ -25,6 +25,14 @@ export type IntakeDraft = {
   confidence?: number;
   /** Set only when the item is a trading card: what the grade prices search for. */
   card?: { name: string; set: string; number: string; year: string } | null;
+  /** Variation-system classification, set by the classify boss after identify. */
+  lane?: "diecast" | "cards" | "figures" | "hygiene" | "apparel" | "comics" | "other";
+  /** Items with the same groupKey collect into one variation listing draft. Null = solo. */
+  groupKey?: string | null;
+  /** True when the item must be listed solo (never buried in a pick-yours pile). */
+  solo?: boolean;
+  /** Human reason for solo routing (shown on the review screen). */
+  soloReason?: string | null;
 };
 
 export type IntakeGrade = { label: string; median: number | null; listings: number; sold: string; priceCharting?: string };

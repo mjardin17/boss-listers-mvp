@@ -6,7 +6,9 @@
 
 import { extractJson, generateText, type AiProviderId, type AiRequest, type AiResult, type ProviderOptions } from "../assistant/providerRouter";
 import { lessonsForPrompt, type Lesson } from "../buddy/lessons";
-import { getItem, updateItem, withLog, readAll, listItems, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
+import { getItem, updateItem, withLog, readAll, listItems, type IntakeDraft, type IntakeGrade, type IntakeItem, type IntakeStage } from "./store";
+import { addVariation, editVariationPrice, editGroupTitle, type GroupVariation, listGroupDrafts, getGroupDraftByKey, createGroupDraft, removeVariation } from "./groupDrafts";
+import { MAX_VARIATIONS_PER_LISTING } from "./ebayLimits";
 import { depsForIntake } from "./server";
 
 export type IntakeDeps = {
@@ -30,6 +32,166 @@ const MIN_CONFIDENCE = 0.55;
 const MAX_PHOTOS_SEEN = 4;
 const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
 const NEXT: Record<IntakeStage, IntakeStage> = { identify: "listing", listing: "price", price: "draft", draft: "review", review: "review" };
+
+// ---------------------------------------------------------------------------
+// Variation-system classification (Step 1 of JOB-VARIATION-SYSTEM)
+// ---------------------------------------------------------------------------
+// After identify, each item gets a lane + group key per Joshua's grouping rules.
+// Items sharing a group key collect into one variation listing draft.
+// Solo-flagged items (treasure hunts, holos/hits, figures, key comics,
+// Base Set 2 Charizard 4/130) are never buried in a pick-yours pile.
+
+const SOLO_CARD_TERMS = ["holo", "holofoil", "reverse holo", "secret rare", "ultra rare", "hit", "rare"];
+const TH_TERMS = ["treasure hunt", "super treasure hunt", "sth", "premium", "short print"];
+const COMIC_TERMS = ["comic", "comics", "issue", "graphic novel", "back issue"];
+const COMIC_KEY_TERMS = ["key", "first appearance", "graded", "cgc", "pgx", "first app", "debut", "1st app"];
+const DIECAST_TERMS = ["hot wheels", "matchbox", "diecast", "mainline", "jdm", "batmobile", "car culture", "toy car"];
+const FIGURE_TERMS = ["transformers", "optimus", "bumblebee", "megavolt", "megacon", "g.i. joe", "action figure", "figure", "marvel legends", "star wars black"];
+const HYGIENE_TERMS = ["body wash", "lotion", "toothpaste", "shampoo", "soap", "deodorant", "mouthwash", "cleanser", "moisturizer", "cream"];
+const APPAREL_TERMS = ["jeans", "denim", "pants", "waist", "inseam", "shirt", "t-shirt", "jacket", "clothing", "apparel"];
+
+const FORBIDDEN_CARD = { name: "charizard", set: "base set 2", number: "4/130" };
+
+function blobOf(draft: any): string {
+  return `${draft.title || ""} ${draft.brand || ""} ${draft.category || ""} ${Array.isArray(draft.flaws) ? draft.flaws.join(" ") : ""}`.toLowerCase();
+}
+
+function cardMatch(card: any): boolean {
+  if (!card) return false;
+  const n = String(card.name || "").toLowerCase();
+  const s = String(card.set || "").toLowerCase();
+  const num = String(card.number || "").toLowerCase();
+  return n.includes(FORBIDDEN_CARD.name) && s.includes(FORBIDDEN_CARD.set) && num.includes(FORBIDDEN_CARD.number);
+}
+
+function isLikelyTH(draft: any): boolean {
+  const t = blobOf(draft);
+  return TH_TERMS.some((k) => t.includes(k));
+}
+
+function isLikelyHolo(draft: any): boolean {
+  const t = blobOf(draft);
+  return SOLO_CARD_TERMS.some((k) => t.includes(k));
+}
+
+export type Classified = {
+  lane: IntakeDraft["lane"];
+  groupKey: string | null;
+  solo: boolean;
+  soloReason: string | null;
+}
+
+export function classify(draft: any): Classified {
+  const t = blobOf(draft);
+  const card = draft.card;
+
+  // --- Comics lane (added goal) ---
+  const isComic = COMIC_TERMS.some((k) => t.includes(k));
+  if (isComic) {
+    const isKey = COMIC_KEY_TERMS.some((k) => t.includes(k));
+    if (isKey) {
+      return { lane: "comics", groupKey: null, solo: true, soloReason: "Key issue / graded / first appearance — solo listing" };
+    }
+    const issue = t.match(/(?:issue|#)\s*(\d+)/i);
+    const era = t.match(/\b(19[4-9]\d|20[0-2]\d)\b/);
+    const titleWord = t.match(/[a-z][a-z\-&' ]{2,}/)?.[0] || "comic";
+    return {
+      lane: "comics",
+      groupKey: `comics:${titleWord.trim()}:${era ? era[0] : "unknown-era"}`,
+      solo: false,
+      soloReason: null,
+    };
+  }
+
+  // --- Trading cards (Pokémon, sports, Magic, ...) ---
+  if (card || t.includes("card") || t.includes("pokemon") || t.includes("trading card")) {
+    // Never put Base Set 2 Charizard 4/130 in any group or draft
+    if (card && cardMatch(card)) {
+      return { lane: "cards", groupKey: null, solo: true, soloReason: "Base Set 2 Charizard 4/130 — never grouped, never drafted" };
+    }
+    // Holos and hits = solo
+    if (isLikelyHolo(draft)) {
+      return { lane: "cards", groupKey: null, solo: true, soloReason: "Holo / hit — solo listing" };
+    }
+    // Commons/uncommons grouped by set
+    const set = card?.set || "unknown-set";
+    return { lane: "cards", groupKey: `cards:commons:${set}`, solo: false, soloReason: null };
+  }
+
+  // --- Hot Wheels / diecast ---
+  const isDiecast = DIECAST_TERMS.some((k) => t.includes(k));
+  if (isDiecast) {
+    // TH/STH/premium pulled OUT and listed solo
+    if (isLikelyTH(draft)) {
+      return { lane: "diecast", groupKey: null, solo: true, soloReason: "Treasure hunt / premium — solo listing" };
+    }
+    // Group by series/theme
+    const theme = detectDiecastTheme(t);
+    return { lane: "diecast", groupKey: `diecast:${theme}`, solo: false, soloReason: null };
+  }
+
+  // --- Transformers / figures: solo always ---
+  const isFigure = FIGURE_TERMS.some((k) => t.includes(k));
+  if (isFigure) {
+    return { lane: "figures", groupKey: null, solo: true, soloReason: "Figure — buyers search by character name, solo listing" };
+  }
+
+  // --- Hygiene / beauty / oral ---
+  const isHygiene = HYGIENE_TERMS.some((k) => t.includes(k));
+  if (isHygiene) {
+    const type = detectHygieneType(t);
+    return { lane: "hygiene", groupKey: `hygiene:${type}`, solo: false, soloReason: null };
+  }
+
+  // --- Jeans / apparel ---
+  const isApparel = APPAREL_TERMS.some((k) => t.includes(k));
+  if (isApparel) {
+    const style = detectApparelStyle(draft);
+    return { lane: "apparel", groupKey: `apparel:${style}`, solo: false, soloReason: null };
+  }
+
+  return { lane: "other", groupKey: null, solo: true, soloReason: null };
+}
+
+function detectDiecastTheme(t: string): string {
+  const themes: [string, string][] = [
+    ["batmobile", "batmobiles & movie cars"],
+    ["jdm", "jdm imports"],
+    ["muscle", "mainline muscle cars"],
+    ["mainline", "mainline"],
+    ["car culture", "car culture"],
+    ["import", "imports"],
+  ];
+  for (const [kw, label] of themes) {
+    if (t.includes(kw)) return label;
+  }
+  return "other diecast";
+}
+
+function detectHygieneType(t: string): string {
+  const types: [string, string][] = [
+    ["toothpaste", "toothpaste"],
+    ["body wash", "body wash"],
+    ["lotion", "lotion"],
+    ["shampoo", "shampoo"],
+    ["deodorant", "deodorant"],
+    ["soap", "soap"],
+    ["mouthwash", "mouthwash"],
+  ];
+  for (const [kw, label] of types) {
+    if (t.includes(kw)) return label;
+  }
+  return "hygiene";
+}
+
+function detectApparelStyle(draft: any): string {
+  const b = String(draft.brand || "").trim();
+  const t = String(draft.title || "").trim();
+  const blob = blobOf(draft);
+  if (blob.includes("jean") || blob.includes("denim")) return `jeans${b ? " " + b : ""}`;
+  if (blob.includes("shirt") || blob.includes("t-shirt")) return `shirts${b ? " " + b : ""}`;
+  return `apparel${b ? " " + b : ""}`;
+}
 
 const hold = (allowPaid: boolean): ProviderOptions["hold"] => (p) => (PAID_HELD.includes(p) && !allowPaid ? "paid buddy held" : null);
 const text = (v: unknown, max = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -70,9 +232,10 @@ Return {"title":"","brand":null,"category":"","condition":"new|like-new|used|for
   if (card && deps.readCard) {
     try { card = (await deps.readCard(images[0])) || card; } catch { /* keep the general buddy's read */ }
   }
+  const classified = classify({ ...item.draft, card, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence });
   return {
-    draft: { ...item.draft, card, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence },
-    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${text(p?.notes, 120)}`,
+    draft: { ...item.draft, card, title, brand: text(p?.brand, 60) || null, category: text(p?.category, 60) || null, condition: text(p?.condition, 20) || null, flaws: list(p?.flaws, 8), confidence, lane: classified.lane, groupKey: classified.groupKey, solo: classified.solo, soloReason: classified.soloReason },
+    note: `Identified "${title}" (${Math.round(confidence * 100)}% sure).${flawsOf(p) ? ` Flaws seen: ${flawsOf(p)}.` : " No flaws seen."} ${classified.soloReason ? ` ${classified.soloReason}.` : ""} ${text(p?.notes, 120)}`,
     provider: result.provider,
   };
 }
@@ -137,12 +300,31 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
     if (item.stage === "identify") {
       const r = await identify(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Identify boss";
+      // Grouping (Step 2): non-solo items with a groupKey collect into a group draft.
+      // Solo items (treasure hunts, holos/hits, figures, key comics, Charizard 4/130)
+      // bypass grouping and go straight to a solo draft.
+      if (r.draft.groupKey && !r.draft.solo) {
+        const g = addVariation(tenantId, id, r.draft.groupKey, r.draft.lane || "other", {
+          name: r.draft.title || "",
+          photoUrl: item.photos[0] || null,
+          quantity: 1,
+          priceSuggested: null,
+          priceBasis: "none",
+          attributes: {},
+          location: null,
+        });
+        if (g) note += ` Collected into group draft "${g.title}".`;
+      }
     } else if (item.stage === "listing") {
       const r = await writeListing(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Listing boss";
     } else if (item.stage === "price") {
       const r = await checkPrice(item, deps);
       change = { price: r.price }; note = r.note; boss = "Price boss";
+      // Step 2: write the real price suggestion back into the group draft variation.
+      if (item.draft.groupKey && !item.draft.solo && r.price?.suggested != null) {
+        editVariationPrice(tenantId, item.draft.groupKey, id, r.price.suggested);
+      }
     } else if (item.stage === "draft") {
       const sku = await deps.saveDraft(tenantId, { ...item, price: item.price });
       change = { sku }; note = `Saved as a draft (${sku}). Not live.`; boss = "Draft boss";
@@ -244,6 +426,37 @@ export async function drainQueue(tenantId: string, deps: IntakeDeps): Promise<bo
   return stillWaiting.length > 0;
 }
 
+/** Split any group draft that exceeds eBay's per-listing variation cap into
+ *  the fewest coherent listings ("Part 1 of 3", …). Splits along the existing
+ *  groupKey (already a natural line: series, set, scent, size). Solo-lane
+ *  items are never in group drafts, so they are never packed. */
+export async function packGroups(tenantId: string): Promise<void> {
+  const drafts = listGroupDrafts(tenantId);
+  for (const gd of drafts) {
+    if (gd.variations.length <= MAX_VARIATIONS_PER_LISTING) continue;
+    if (gd.status !== "draft") continue;
+    const numParts = Math.ceil(gd.variations.length / MAX_VARIATIONS_PER_LISTING);
+
+    for (let part = 1; part < numParts; part++) {
+      const start = part * MAX_VARIATIONS_PER_LISTING;
+      const chunk = gd.variations.slice(start, start + MAX_VARIATIONS_PER_LISTING);
+      const partGroupKey = `${gd.groupKey}:part-${part + 1}`;
+      const partDraft = createGroupDraft(tenantId, partGroupKey, gd.lane, "");
+      if (!partDraft) continue;
+      for (const v of chunk) {
+        addVariation(tenantId, v.itemId, partGroupKey, gd.lane, {
+          name: v.name, photoUrl: v.photoUrl, quantity: v.quantity,
+          priceSuggested: v.priceSuggested, priceBasis: v.priceBasis,
+          attributes: v.attributes, location: v.location,
+        });
+        removeVariation(tenantId, gd.groupKey, v.itemId);
+      }
+      editGroupTitle(tenantId, partDraft.id, `${gd.title} Part ${part + 1} of ${numParts}`);
+    }
+    editGroupTitle(tenantId, gd.id, `${gd.title} Part 1 of ${numParts}`);
+  }
+}
+
 /** Drain every tenant's queued items once, then reschedule if more work remains. */
 export async function drainAllQueues(): Promise<void> {
   if (workerRunning) return;
@@ -256,6 +469,8 @@ export async function drainAllQueues(): Promise<void> {
     for (const tenantId of tenants) {
       const stillWaiting = await drainQueue(tenantId, deps);
       if (stillWaiting) moreWork = true;
+      // Pack oversized groups after each tenant is drained
+      await packGroups(tenantId);
     }
     if (moreWork) scheduleWorker();
   } finally {
