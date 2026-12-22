@@ -134,3 +134,10 @@ test("Add item never shows an old draft as if it were today's", () => {
   assert.match(capture, /if \(draftIsFresh\(draft\)\) restoreDraft\(draft\);\s+else setOldDraft\(draft\);/);
   assert.match(capture, /Throw it away and start new/);
 });
+
+test("connector words reach the connected accounts and social pages", () => {
+  for (const words of ["connector", "connectors", "connector page", "connections"]) {
+    assert.equal(resolvePage(words)?.path, "/connected-accounts", words);
+  }
+  assert.equal(resolvePage("social connections")?.path, "/social");
+});
