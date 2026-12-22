@@ -63,7 +63,7 @@ test("unknown category returns null (no fallback invented)", () => {
 
 test("category id exists in taxonomy for all mapped rules", () => {
   const allMappedIds = ["629", "1180", "620", "624", "310", "14"];
-  const set = new Set(taxonomy.categoryIdSet.map(String));
+  const set = new Set(taxonomy.categories.map((c) => String(c.id)));
   for (const id of allMappedIds) {
     assert.ok(set.has(id), `category id ${id} not in taxonomy`);
   }
