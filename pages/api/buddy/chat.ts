@@ -53,8 +53,15 @@ function keepTurn(req: NextApiRequest, res: NextApiResponse, tenantId: string) {
       builderApproval: body.builderApproval,
       provider: body.provider,
       model: body.model,
-      note: body.savedLesson ? "Got it, I saved that lesson." : undefined,
-      ...(body.ok === false ? { tone: "error", outcome: "failed", retry: asked.text } : {}),
+      note: [body.note, body.savedLesson ? "Got it, I saved that lesson." : ""].filter(Boolean).join(" ") || undefined,
+      checked: body.checked,
+      data: body.data,
+      taskId: body.taskId,
+      retry: body.retry,
+      offerLounge: body.offerLounge,
+      outcome: body.outcome || (body.actions?.length || body.builderApproval ? "needs_ok" : "answered"),
+      ...(body.ok === false ? { outcome: "failed", retry: asked.text, offerLounge: res.statusCode >= 500 } : {}),
+      ...(body.ok === false || body.outcome === "failed" ? { tone: "error" } : {}),
     };
     let saved: any = null;
     if (turn) {

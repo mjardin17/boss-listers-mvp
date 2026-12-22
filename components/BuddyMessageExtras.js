@@ -4,12 +4,35 @@ import BuddyPageLinks from "./BuddyPageLinks";
 import BuddyBuilderApproval from "./BuddyBuilderApproval";
 import { setMessages } from "../lib/buddy/chatClient";
 
-export default function BuddyMessageExtras({ message }) {
+const OUTCOME = {
+  answered: ["Answered", "#6fbf8e"],
+  done: ["Done", "#6fbf8e"],
+  lounge: ["Sent to Lounge", "#e0a84a"],
+  needs_ok: ["Needs your OK", "#e0a84a"],
+  failed: ["Not done", "#e8917f"],
+};
+const tap = { minHeight: 44, border: "1px solid #e0a84a", borderRadius: 999, padding: "9px 16px", background: "#0e1522", color: "#f1e9d6", fontSize: 15, fontWeight: 600, cursor: "pointer" };
+
+export default function BuddyMessageExtras({ message, onSend, busy }) {
   if (message.role === "user") return null;
+  const [word, color] = OUTCOME[message.outcome] || [];
   return (
     <>
-      {message.note && <div style={{ fontSize: 13, color: "#6fbf8e", marginTop: 4 }}>{message.note}</div>}
+      {message.data && <div style={{ marginTop: 6, padding: "9px 12px", borderRadius: 10, background: "#0e1522", color: "#f1e9d6", fontSize: 14, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{message.data}</div>}
+      {word && (
+        <div style={{ fontSize: 13, color: "#8e9db3", marginTop: 4 }}>
+          <strong style={{ color }}>{word}</strong>
+          {message.checked?.length ? ` · checked ${message.checked.join(", ")}` : ""}
+        </div>
+      )}
+      {message.note && <div style={{ fontSize: 13, color: "#e0a84a", marginTop: 4 }}>{message.note}</div>}
       <BuddyPageLinks links={message.links} />
+      {message.retry && onSend && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+          <button type="button" disabled={busy} onClick={() => onSend(message.retry)} style={tap}>Try again</button>
+          {message.offerLounge && <button type="button" disabled={busy} onClick={() => onSend(`Send this to the Lounge: ${message.retry}`)} style={tap}>Send to the Lounge</button>}
+        </div>
+      )}
       {message.builderApproval && (
         <BuddyBuilderApproval
           approval={message.builderApproval}

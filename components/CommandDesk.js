@@ -27,7 +27,7 @@ const canRunHere = (card) => ["lounge_action", "set_price"].includes(card.type);
 
 export default function CommandDesk() {
   const router = useRouter();
-  const { messages, cards, working, trouble } = useBuddyChat();
+  const { messages, cards, shown, working, trouble } = useBuddyChat();
   const [draft, setDraft] = useState("");
   const [models, setModels] = useState([]);
   const [selectedModel, setSelectedModel] = useState("");
@@ -129,7 +129,7 @@ export default function CommandDesk() {
 
   async function submitCommand(value = draft) {
     const text = String(value || "").trim();
-    if (!text || busy) return;
+    if (!text || busy || working) return;
     setDraft("");
     setBusy(true);
     const reviewCard=cards.find(card=>card.type==="variation_review"&&card.state==="ask"&&card.draft);
@@ -219,9 +219,9 @@ export default function CommandDesk() {
       <div aria-live="polite" style={{ maxHeight: "38vh", overflowY: "auto", background: C.bg, borderRadius: 14, padding: 10, display: "grid", gap: 8 }}>
         {(messages.length ? messages : [hello]).map((message, i) => <div key={message.id || i} style={{ justifySelf: message.role === "user" ? "end" : "start", maxWidth: "92%", background: message.role === "user" ? "#554312" : C.raised, borderRadius: 12, padding: "10px 12px", lineHeight: 1.45, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           {message.text}{message.provider && <small style={{ display: "block", color: C.muted, marginTop: 4 }}>{message.provider}{message.model ? ` / ${message.model}` : ""}</small>}
-          <BuddyMessageExtras message={message} />
+          <BuddyMessageExtras message={message} onSend={submitCommand} busy={busy || working} />
         </div>)}
-        {cards.filter((card) => card.state !== "cancelled" && (card.action || card.type?.startsWith("variation_"))).map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
+        {shown.filter((card) => (card.action || card.type?.startsWith("variation_"))).map((card) => <div key={card.id} style={{ border: `1px solid ${C.amber}`, borderRadius: 12, padding: 12, background: C.raised }}>
           <b>{card.type?.startsWith("variation") ? "Variation photos · private draft" : "Check this change"}</b><p style={{ margin: "6px 0 10px", lineHeight: 1.4 }}>{card.summary}</p>
           {card.progress && <div style={{ margin: "8px 0" }}><progress value={card.progress.percent||0} max="100" style={{width:"100%",height:16}}/><small style={{display:"block",color:C.muted}}>{card.progress.completed}/{card.progress.total} photos · {card.phase==="grouping"?"matching same physical items":`${card.progress.percent}%`}</small></div>}
           {card.type === "variation_setup" && (card.state === "ask" || (card.state === "failed" && card.phase !== "preparing")) && <div style={{ display: "grid", gap: 8 }}><p>Buddy will match the same physical item across the whole batch, independent of order.</p><button type="button" onClick={() => readVariationPhotos(card)} style={{ ...button, background: C.amber, color: C.bg }}>{card.state === "failed" ? "Resume failed chunk" : "Analyze and group photos"}</button></div>}
@@ -247,7 +247,7 @@ export default function CommandDesk() {
         <button type="button" aria-label="Attach up to 50 variation photos" disabled={busy} onClick={() => photoInputRef.current?.click()} style={{ ...button, background: C.raised, color: C.ink, padding: "8px 12px" }}>📷</button>
         <input aria-label="Command for Buddy" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Tell your AI what to do…" style={{ minWidth: 0, flex: 1, minHeight: 56, borderRadius: 14, padding: "10px 14px", fontSize: 17, color: C.ink, background: C.bg, border: "1px solid #334155" }} />
         <button type="button" aria-label={listening ? "Listening" : "Speak command"} onClick={startMic} disabled={busy} style={{ ...button, width: 56, padding: 0, fontSize: 22, background: listening ? C.red : C.raised, color: C.ink }}>{listening ? "◼" : "🎙"}</button>
-        <button type="submit" disabled={busy || !draft.trim()} style={{ ...button, background: C.amber, color: C.bg, opacity: busy || !draft.trim() ? .55 : 1 }}>Send</button>
+        <button type="submit" disabled={busy || working || !draft.trim()} style={{ ...button, background: C.amber, color: C.bg, opacity: busy || working || !draft.trim() ? .55 : 1 }}>Send</button>
       </form>
       <ClearChatButton onClear={clearChat} style={{ ...button, minHeight: 44, padding: "8px 14px", marginTop: 8, fontSize: 14, background: C.raised, color: C.muted }} />
       <p style={{ margin: "8px 2px 0", color: C.muted, fontSize: 12 }}>Private commands only. No selling-site posts or listings from this screen.</p>

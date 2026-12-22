@@ -18,8 +18,8 @@ import { safePath } from "../lib/buddy/pageTrail";
 
 export default function BuddyLive() {
   const router = useRouter();
-  const { messages, cards, working, trouble } = useBuddyChat();
-  const pending = cards.filter((card) => card.action && card.state !== "cancelled");
+  const { messages, shown, working, trouble } = useBuddyChat();
+  const pending = shown.filter((card) => card.action);
   const [text, setText] = useState(""),
     [alerts, setAlerts] = useState([]),
     [whatNeedsMe, setWhatNeedsMe] = useState([]),
@@ -179,6 +179,9 @@ export default function BuddyLive() {
     const q = text.trim();
     if (!q || working) return;
     setText("");
+    await ask(q);
+  }
+  async function ask(q) {
     setError("");
     const j = await sendMessage(q, { page: "/buddy-live" });
     // Set only when Josh clearly asked to go somewhere.
@@ -612,7 +615,7 @@ export default function BuddyLive() {
         {messages.map((m, i) => (
           <div key={m.id || i} style={{ marginBottom: 10 }}>
             <p><b>{m.role === "user" ? "You" : "Buddy"}:</b> {m.text}</p>
-            <BuddyMessageExtras message={m} />
+            <BuddyMessageExtras message={m} onSend={ask} busy={working} />
           </div>
         ))}
         <form onSubmit={send} style={{ display: "flex", gap: 8 }}>

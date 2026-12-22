@@ -32,7 +32,7 @@ export default function BuddyBubble() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
-  const { messages, cards, working, trouble } = useBuddyChat();
+  const { messages, cards, shown, working, trouble } = useBuddyChat();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("buddy");
@@ -93,10 +93,15 @@ export default function BuddyBubble() {
   async function send(event) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || busy || working) return;
     setDraft("");
     const building = cards.find((c) => c.type === "variation" && c.state === "ask");
     if (building) { await editByChat(building, text); return; }
+    await ask(text);
+  }
+
+  async function ask(text) {
+    if (busy || working) return;
     setBusy(true);
     try {
       const json = await sendMessage(text, { page: router.pathname });
@@ -374,10 +379,10 @@ export default function BuddyBubble() {
             {(messages.length ? messages : [hello]).map((m, i) => (
               <div key={m.id || i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}>
                 <div style={{ background: m.role === "user" ? AMBER : RAISED, color: m.role === "user" ? GROUND : m.tone === "error" ? RED : INK, borderRadius: 14, padding: "9px 13px", fontSize: 15, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{m.text}</div>
-                <BuddyMessageExtras message={m} />
+                <BuddyMessageExtras message={m} onSend={ask} busy={busy || working} />
               </div>
             ))}
-            {cards.filter((c) => c.state !== "cancelled" && (c.action || ["photo", "stack", "variation"].includes(c.type))).map((card) => (
+            {shown.filter((c) => (c.action || ["photo", "stack", "variation"].includes(c.type))).map((card) => (
               <div key={card.id} style={{ background: GROUND, borderRadius: 14, padding: 14 }}>
                 <div style={{ fontSize: 13, color: AMBER, marginBottom: 6 }}>{card.type === "stack" ? `${card.count} photos` : card.type === "variation" ? "Variation listing (draft)" : card.type === "photo" ? (card.kind === "card" ? "Card read from your photo" : "Item read from your photo") : card.type === "lounge_action" ? `${okWord(card)}: ${card.action.operation} Lounge item` : card.type === "post_listing" ? `${okWord(card)}: goes live` : card.type === "set_price" ? `${okWord(card)}: price change` : okWord(card)}</div>
                 {card.type !== "stack" && card.type !== "variation" && <div style={{ fontSize: 15, lineHeight: 1.45 }}>{card.type === "photo" ? card.title : card.summary}</div>}
@@ -475,7 +480,7 @@ export default function BuddyBubble() {
               placeholder="What sold this week?"
               style={{ flex: 1, minWidth: 0, background: GROUND, color: INK, border: 0, borderRadius: 999, padding: "10px 14px", fontSize: 16 }}
             />
-            <button type="submit" disabled={busy || !draft.trim()} style={{ ...button(AMBER, GROUND), opacity: busy || !draft.trim() ? 0.5 : 1 }}>Send</button>
+            <button type="submit" disabled={busy || working || !draft.trim()} style={{ ...button(AMBER, GROUND), opacity: busy || working || !draft.trim() ? 0.5 : 1 }}>Send</button>
           </form>
         </section>
       )}

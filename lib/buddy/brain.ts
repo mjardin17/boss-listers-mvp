@@ -9,11 +9,12 @@ import { TOOL_HELP, runTool, type BuddyDeps, type ProposedAction } from "./tools
 import { lessonsForPrompt, type Lesson } from "./lessons";
 import { routeIntent } from "./intentRouter";
 import type { PageLink } from "./tools";
+const { checkedLabel, plainData, asksAboutRecords } = require("./turnData");
 const { parseNavigation, pageName, cleanPath, commonLinks, HOME_PATH } = require("./navigation");
 
 export type ChatTurn = { role: "user" | "buddy"; text: string };
 export type BuddyContext = { page?: string; previousPage?: string; lessons: Lesson[]; memories?: string; allowPaid: boolean };
-export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; links?: PageLink[]; workflow?: string; provider?: AiProviderId; model?: string };
+export type BuddyAnswer = { reply: string; actions: ProposedAction[]; navigate?: string; links?: PageLink[]; outcome?: "answered" | "done" | "lounge" | "needs_ok" | "failed"; checked?: string[]; data?: string; note?: string; retry?: string; offerLounge?: boolean; workflow?: string; provider?: AiProviderId; model?: string };
 
 const MAX_STEPS = 4;
 const PAID_HELD: AiProviderId[] = ["deepseek", "openai", "anthropic"];
@@ -66,10 +67,10 @@ export function navigationTurn(text: string, ctx: { page?: string; previousPage?
     const previous = cleanPath(ctx.previousPage);
     if (!previous || previous === here)
       return { reply: "I don't know which page you were on before this one. Pick where you want to go:", actions: [], links: commonLinks() };
-    return { reply: `Taking you back to ${pageName(previous)}.`, actions: [], navigate: previous };
+    return { reply: `Taking you back to ${pageName(previous)}.`, actions: [], navigate: previous, outcome: "done" };
   }
   if (nav.page.path === here) return { reply: `You are already on ${pageName(here)}.`, actions: [], ...(nav.rest ? { rest: nav.rest } : {}) };
-  return { reply: `Taking you to ${pageName(nav.page.path)}.`, actions: [], navigate: nav.page.path, ...(nav.rest ? { rest: nav.rest } : {}) };
+  return { reply: `Taking you to ${pageName(nav.page.path)}.`, actions: [], navigate: nav.page.path, outcome: "done", ...(nav.rest ? { rest: nav.rest } : {}) };
 }
 
 export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: BuddyDeps, options: ProviderOptions = {}): Promise<BuddyAnswer> {
@@ -87,22 +88,41 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
       const more = await buddyTurn(turns, ctx, deps, options);
       return { ...more, reply: `${moved.reply}\n\n${more.reply}`, ...(more.navigate || moved.navigate ? { navigate: more.navigate || moved.navigate } : {}) };
     } catch {
-      return { ...moved, reply: `${moved.reply}\n\nI could not do the rest ("${rest}") because no free AI answered. Ask me again in a minute.` };
+      return { ...moved, reply: `${moved.reply}\n\nI could not do the rest ("${rest}") because no free AI answered.`, outcome: "failed", retry: rest, offerLounge: true };
     }
   }
   const convo = history.slice(-12).map((t) => `${t.role === "user" ? "Josh" : "Buddy"}: ${t.text}`).join("\n");
   const lastUser = [...history].reverse().find((turn) => turn.role === "user");
   const handoff = lastUser ? routeIntent(lastUser.text) : null;
   if (handoff?.id === "broken_listings") {
-    const repair = await runTool("broken_listings", {}, deps);
+    let repair;
+    try {
+      repair = await runTool("broken_listings", {}, deps);
+    } catch (error: unknown) {
+      console.error("[buddy] broken_listings failed:", error instanceof Error ? error.message : error);
+      return { reply: "I could not read your stock just now, so I checked nothing and changed nothing.", actions: [], outcome: "failed", retry: lastUser?.text, workflow: handoff.id };
+    }
     const result = repair.result as { summary?: string };
-    return { reply: result.summary || handoff.reply, actions: repair.actions || [], workflow: handoff.id };
+    return { reply: result.summary || handoff.reply, actions: repair.actions || [], outcome: repair.actions?.length ? "needs_ok" : "answered", checked: ["your stock list"], workflow: handoff.id };
   }
   if (handoff) return { reply: handoff.reply, actions: [], ...(handoffLinks(handoff, ctx.page) ? { links: handoffLinks(handoff, ctx.page) } : {}), ...(handoff.id ? { workflow: handoff.id } : {}) };
   let scratch = "";
+  const question = asked?.text || "";
+  const checked: string[] = [];
+  const data: string[] = [];
+  const evidence = () => ({ ...(checked.length ? { checked } : {}), ...(data.length ? { data: data.join("\n\n") } : {}) });
+  // One way out for every turn that did not produce an answer: say so, show
+  // whatever real records were read, and offer what to do next.
+  const plainEnd = (why: string): BuddyAnswer => {
+    if (actions.length) return { reply: "I lined it up. Check the card below. Nothing changes until you confirm.", actions, ...answerLinks(), outcome: "needs_ok", ...evidence(), ...last };
+    if (data.length) return { reply: `${why} Here is what I looked up for you:`, actions, ...answerLinks(), outcome: "answered", ...evidence(), ...last };
+    return { reply: `${why} Nothing was changed. You can try again, say it another way, or hand it to the Lounge.`, actions, ...answerLinks(), outcome: "failed", retry: question, offerLounge: true, ...evidence(), ...last };
+  };
   let last: { provider?: AiProviderId; model?: string } = {};
   for (let step = 0; step < MAX_STEPS; step += 1) {
-    const result = await generateText(
+    let result;
+    try {
+      result = await generateText(
       { system: buildSystem(ctx), prompt: `${convo}${scratch ? `\n\nTool results so far:\n${scratch}` : ""}\n\nBuddy (JSON):`, temperature: 0.3, maxTokens: 700 },
       {
         ...options,
@@ -110,20 +130,46 @@ export async function buddyTurn(history: ChatTurn[], ctx: BuddyContext, deps: Bu
         hold: options.hold || providerHold(ctx.allowPaid === true),
         validateText: (text) => extractJson(text),
       },
-    );
+      );
+    } catch (error) {
+      // Real records already read are still worth showing.
+      if (data.length || actions.length) return plainEnd("The AI stopped before it could sum this up.");
+      throw error;
+    }
     last = { provider: result.provider, model: result.model };
     let parsed: any;
-    try { parsed = extractJson(result.text); } catch { return { reply: String(result.text).slice(0, 600), actions, ...answerLinks(), ...last }; }
+    try { parsed = extractJson(result.text); } catch { parsed = { reply: String(result.text || "").slice(0, 600) }; }
     if (parsed && typeof parsed.tool === "string") {
-      const outcome = await runTool(parsed.tool, parsed.args, deps);
+      let outcome;
+      try {
+        outcome = await runTool(parsed.tool, parsed.args, deps);
+      } catch (error: unknown) {
+        // Never let the AI guess at records it could not read.
+        console.error(`[buddy] ${parsed.tool} failed:`, error instanceof Error ? error.message : error);
+        return plainEnd(`I could not finish: the ${parsed.tool.replace(/_/g, " ")} lookup did not work.`);
+      }
+      const label = checkedLabel(parsed.tool, parsed.args, outcome.result);
+      if (label && !checked.includes(label)) checked.push(label);
+      const lines = plainData(parsed.tool, outcome.result);
+      if (lines && !data.includes(lines)) data.push(lines);
       if (outcome.action) actions.push(outcome.action);
       if (outcome.actions) actions.push(...outcome.actions);
       for (const item of outcome.links || []) if (!links.some((old) => old.path === item.path)) links.push(item);
       scratch += `${parsed.tool}(${JSON.stringify(parsed.args || {}).slice(0, 200)}) -> ${JSON.stringify(outcome.result).slice(0, 1500)}\n`;
       continue;
     }
-    const reply = typeof parsed?.reply === "string" && parsed.reply.trim() ? parsed.reply.trim() : "I'm not sure. Can you say that another way?";
-    return { reply, actions, ...answerLinks(), ...last };
+    const reply = typeof parsed?.reply === "string" ? parsed.reply.trim() : "";
+    if (!reply) return plainEnd("The AI came back blank.");
+    const unchecked = !checked.length && !actions.length && asksAboutRecords(question);
+    return {
+      reply,
+      actions,
+      ...answerLinks(),
+      outcome: actions.length ? "needs_ok" : "answered",
+      ...evidence(),
+      ...(unchecked ? { note: "No records were looked up for this answer, so check any numbers in it." } : {}),
+      ...last,
+    };
   }
-  return { reply: actions.length ? "I lined it up. Check the card below." : "I got stuck on that one. Try asking it simpler.", actions, ...answerLinks(), ...last };
+  return plainEnd("I looked things up but did not get to an answer.");
 }

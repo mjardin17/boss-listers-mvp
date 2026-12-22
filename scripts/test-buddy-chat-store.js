@@ -58,9 +58,10 @@ test("a card runs once, whoever taps it", () => {
   // A screen that still shows the old open card cannot reopen it.
   store.saveItems(t, { cards: [{ ...card, state: "ask" }] });
   const chat = store.loadChat(t);
+  assert.equal(chat.messages.some((m) => m.outcome === "needs_ok"), false);
   assert.equal(chat.cards[0].state, "done");
   assert.equal(chat.messages.at(-1).outcome, "done");
-  assert.equal(chat.messages.at(-1).text, "TF-1 is now $40.");
+  assert.equal(chat.messages.at(-1).text, "TF-1 is now $40.\nWhat you confirmed: Change TF-1 to $40");
 });
 
 test("a photo card the phone already marked as running can still be taken once", () => {
