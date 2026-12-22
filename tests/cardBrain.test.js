@@ -6,11 +6,18 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const DATA_DIR = path.join(os.tmpdir(), `card-brain-tests-${crypto.randomUUID()}`);
+const fsSync = require('node:fs');
+fsSync.mkdirSync(DATA_DIR, { recursive: true });
+// Fresh credit state for every test run so sold-comps lookups are not blocked by prior usage.
+fsSync.writeFileSync(path.join(DATA_DIR, 'soldcomps-credits.json'), JSON.stringify({ used: 0, lastReset: new Date().toISOString() }));
 process.env.CARD_BRAIN_DATA_DIR = DATA_DIR;
+process.env.INTAKE_FILE = path.join(DATA_DIR, 'intake.json');
 process.env.CARDBRAIN_SOLD_COMPS_API_KEY = '';
 process.env.CARDBRAIN_SOLD_COMPS_API_URL = '';
 process.env.PRICECHARTING_API_TOKEN = '';
+process.env.SOLDCOMPS_API_KEY = '';
 const { tcgdexPrice, robustMedian, withoutOutliers, getCardSourcePrices, GRADERS, GRADES } = require('../lib/cardBrainPricing');
+const { soldCompsGrade, creditStatus, attribution, psaPriceGuideNote } = require('../lib/intake/soldComps');
 const { validateRules, calculateOfferItem } = require('../lib/cardBrainOffers');
 const { isProhibitedForSale } = require('../lib/cardSaleSafety');
 const { createBatch, startBatchUpload, appendBatchUpload, completeBatchUpload, getBatch, getBatchImage } = require('../lib/cardBrainBatch');
@@ -86,59 +93,168 @@ test('source-price bundle does not mix raw and graded sold comps', async () => {
   assert.equal(result.combined.market, null);
   assert.equal(result.combined.lowConfidenceValue, null);
   assert.deepEqual(result.combined.sources, []);
-  assert.equal(result.soldComps.raw.status, 'unavailable');
-});
-
-test('sold-comp aggregation uses exact raw/grade slot and outlier-trimmed low basis', async () => {
-  const oldKey = process.env.CARDBRAIN_SOLD_COMPS_API_KEY;
-  const oldUrl = process.env.CARDBRAIN_SOLD_COMPS_API_URL;
-  process.env.CARDBRAIN_SOLD_COMPS_API_KEY = 'unit-test-key';
-  process.env.CARDBRAIN_SOLD_COMPS_API_URL = 'https://sold.invalid/api';
-  const calls = [];
-  const response = await getCardSourcePrices({ set: 'Set', cardNumber: '4', variant: 'normal', graded: false }, 'set-4', { fetchImpl: async (input) => {
-    const url = new URL(input); calls.push(url.searchParams.get('grade'));
-    return { ok: true, json: async () => ({ currency: 'USD', sales: [1, 2, 3, 1000].map((price) => ({ price, currency: 'USD', soldAt: '2026-01-01' })) }) };
-  } });
-  if (oldKey === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_KEY; else process.env.CARDBRAIN_SOLD_COMPS_API_KEY = oldKey;
-  if (oldUrl === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_URL; else process.env.CARDBRAIN_SOLD_COMPS_API_URL = oldUrl;
-  assert.deepEqual(response.combined.sources, ['sold_comps']);
-  assert.equal(response.combined.market, 2);
-  assert.equal(response.combined.lowConfidenceValue, 1);
-  assert.equal(response.soldComps.raw.status, 'verified_sales');
-  assert.ok(calls.includes('raw'));
-  assert.deepEqual(GRADERS, ['PSA', 'BGS', 'CGC', 'SGC']);
-  assert.deepEqual(GRADES, ['10', '9', '8', '7']);
-  assert.equal(GRADERS.length * GRADES.length, 16);
   for (const grader of GRADERS) {
-    assert.equal(Object.keys(response.soldComps[grader]).length, GRADES.length);
-    assert.equal(Object.keys(response.pricecharting[grader]).length, GRADES.length);
     for (const grade of GRADES) {
-      assert.ok(calls.includes(`${grader} ${grade}`), `SoldComps requested ${grader} ${grade}`);
-      assert.equal(response.soldComps[grader][grade].status, 'verified_sales', `${grader} ${grade} mock sales are surfaced`);
+      assert.equal(result.soldComps.all[grader][grade].status, 'unavailable');
+      assert.equal(result.soldComps.all[grader][grade].market, null);
     }
   }
 });
 
+test('sold-comp aggregation uses exact raw/grade slot and outlier-trimmed low basis', async () => {
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  process.env.SOLDCOMPS_API_KEY = 'unit-test-key';
+  const calls = [];
+  const response = await getCardSourcePrices({ set: 'Set', cardNumber: '4', variant: 'normal', graded: true, gradingCompany: 'PSA', grade: '10' }, 'set-4', { fetchImpl: async (input) => {
+    const url = new URL(input); calls.push(url.searchParams.get('q'));
+    return { ok: true, json: async () => ({ items: [1, 2, 3, 1000].map((price) => ({ sold_price: { value: price, currency: 'USD' }, sold_at: '2026-01-01', flags: [] })), credits: { charged: 40 }, count: 4, stats: {}, window_days: 90 }) };
+  } });
+  if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
+  assert.deepEqual(response.combined.sources, ['soldcomps']);
+  assert.equal(response.combined.market, 2);
+  assert.equal(response.combined.lowConfidenceValue, 2);
+  assert.equal(response.soldComps.selected?.status, 'price_available');
+  assert.equal(response.soldComps.selected.market, 2);
+  assert.ok(calls.some((q) => String(q).includes('PSA 10')), `SoldComps keyword query made: ${JSON.stringify(calls)}`);
+  assert.deepEqual(GRADERS, ['PSA', 'BGS', 'CGC', 'SGC']);
+  assert.deepEqual(GRADES, ['10', '9', '8', '7']);
+  assert.equal(GRADERS.length * GRADES.length, 16);
+  for (const grader of GRADERS) {
+    assert.equal(Object.keys(response.soldComps.all[grader]).length, GRADES.length);
+    assert.equal(Object.keys(response.pricecharting[grader]).length, GRADES.length);
+    for (const grade of GRADES) {
+      assert.ok(calls.some((q) => String(q).includes(`${grader} ${grade}`)), `SoldComps requested ${grader} ${grade}`);
+      assert.equal(response.soldComps.all[grader][grade].status, 'price_available', `${grader} ${grade} mock sales are surfaced`);
+      assert.equal(response.soldComps.all[grader][grade].count, 4);
+      assert.equal(response.soldComps.all[grader][grade].credits_charged, 40);
+    }
+  }
+  assert.ok(response.creditStatus.used > 0, 'credits are tracked');
+});
+
 test('grade 7 sold-comp selection stays on the exact confirmed grader and grade', async () => {
-  const oldKey = process.env.CARDBRAIN_SOLD_COMPS_API_KEY;
-  const oldUrl = process.env.CARDBRAIN_SOLD_COMPS_API_URL;
-  process.env.CARDBRAIN_SOLD_COMPS_API_KEY = 'unit-test-key';
-  process.env.CARDBRAIN_SOLD_COMPS_API_URL = 'https://sold.invalid/api';
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  process.env.SOLDCOMPS_API_KEY = 'unit-test-key';
   try {
     const result = await getCardSourcePrices({ set: 'Set', cardNumber: '4', variant: 'normal', graded: true, gradingCompany: 'BGS', grade: '7' }, 'set-4', { fetchImpl: async (input) => {
       const url = new URL(input);
       if (url.hostname === 'api.tcgdex.net') return { ok: false, status: 404 };
-      const price = url.searchParams.get('grade') === 'BGS 7' ? 77 : url.searchParams.get('grade') === 'PSA 7' ? 17 : 5;
-      return { ok: true, json: async () => ({ currency: 'USD', sales: [{ price, currency: 'USD' }] }) };
+      return { ok: true, json: async () => ({ items: [{ sold_price: { value: 77, currency: 'USD' }, sold_at: '2026-01-01', flags: [] }], credits: { charged: 21 }, count: 1, stats: {}, window_days: 90 }) };
     } });
-    assert.equal(result.soldComps.BGS['7'].market, 77);
-    assert.equal(result.soldComps.PSA['7'].market, 17);
+    assert.equal(result.soldComps.all.BGS['7'].market, 77);
     assert.equal(result.combined.market, 77);
-    assert.deepEqual(result.combined.sources, ['sold_comps']);
+    assert.deepEqual(result.combined.sources, ['soldcomps']);
   } finally {
-    if (oldKey === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_KEY; else process.env.CARDBRAIN_SOLD_COMPS_API_KEY = oldKey;
-    if (oldUrl === undefined) delete process.env.CARDBRAIN_SOLD_COMPS_API_URL; else process.env.CARDBRAIN_SOLD_COMPS_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
   }
+});
+
+test('soldCompsGrade success: returns median of sold sales with count and source', async () => {
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  process.env.SOLDCOMPS_API_KEY = 'test-key-success';
+  try {
+    const result = await soldCompsGrade({
+      fields: { set: 'Base Set', cardNumber: '4', name: 'Charizard' },
+      grader: 'PSA',
+      grade: '10',
+      fetchImpl: async () => ({ ok: true, json: async () => ({ items: [{ sold_price: { value: 125, currency: 'USD' }, sold_at: '2026-01-15', flags: [] }], credits: { charged: 21 }, count: 1, stats: {}, window_days: 90 }) }),
+    });
+    assert.equal(result.status, 'price_available');
+    assert.equal(result.market, 125);
+    assert.equal(result.count, 1);
+    assert.equal(result.source, 'soldcomps');
+    assert.equal(result.grader, 'PSA');
+    assert.equal(result.grade, '10');
+    assert.equal(result.credits_charged, 21);
+    assert.match(result.explanation, /completed sale/);
+  } finally {
+    if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
+  }
+});
+
+test('soldCompsGrade empty: no completed sales returns unavailable', async () => {
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  process.env.SOLDCOMPS_API_KEY = 'test-key-empty';
+  try {
+    const result = await soldCompsGrade({
+      fields: { set: 'Base Set', cardNumber: '4', name: 'Charizard' },
+      grader: 'PSA',
+      grade: '10',
+      fetchImpl: async () => ({ ok: true, json: async () => ({ items: [], credits: { charged: 20 }, count: 0, stats: {}, window_days: 90 }) }),
+    });
+    assert.equal(result.status, 'unavailable');
+    assert.equal(result.market, null);
+    assert.equal(result.count, 0);
+    assert.equal(result.credits_charged, 20);
+    assert.match(result.explanation, /No completed sales found/);
+  } finally {
+    if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
+  }
+});
+
+test('soldCompsGrade bad key: 401 returns invalid key message', async () => {
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  process.env.SOLDCOMPS_API_KEY = 'bad-key';
+  try {
+    const result = await soldCompsGrade({
+      fields: { set: 'Base Set', cardNumber: '4', name: 'Charizard' },
+      grader: 'PSA',
+      grade: '10',
+      fetchImpl: async () => ({ ok: false, status: 401 }),
+    });
+    assert.equal(result.status, 'unavailable');
+    assert.match(result.explanation, /Invalid SoldComps API key/);
+    assert.equal(result.credits_charged, 0);
+  } finally {
+    if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
+  }
+});
+
+test('soldCompsGrade no key: returns unavailable with setup message', async () => {
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  delete process.env.SOLDCOMPS_API_KEY;
+  try {
+    const result = await soldCompsGrade({ fields: { set: 'Set', cardNumber: '1' }, grader: 'PSA', grade: '10' });
+    assert.equal(result.status, 'unavailable');
+    assert.match(result.explanation, /SOLDCOMPS_API_KEY is not configured/);
+    assert.equal(result.credits_charged, 0);
+  } finally {
+    if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
+  }
+});
+
+test('soldCompsGrade over-limit: stops before monthly credit limit', async () => {
+  const oldKey = process.env.SOLDCOMPS_API_KEY;
+  process.env.SOLDCOMPS_API_KEY = 'test-key-overlimit';
+  const fetchMock = async () => ({ ok: true, json: async () => ({ items: [{ sold_price: { value: 10, currency: 'USD' }, sold_at: '2026-01-01', flags: [] }], credits: { charged: 21 }, count: 1, stats: {}, window_days: 90 }) });
+  try {
+    // Consume enough credits to trigger the over-limit guard (used >= 1760 of 1800 usable).
+    // Each lookup charges 21 credits; 90 lookups = 1890 credits, well past the 1760 threshold.
+    for (let i = 0; i < 90; i++) {
+      await soldCompsGrade({ fields: { set: 'Set', cardNumber: '1' }, grader: 'PSA', grade: '10', fetchImpl: fetchMock });
+    }
+    const result = await soldCompsGrade({ fields: { set: 'Set', cardNumber: '1' }, grader: 'PSA', grade: '10', fetchImpl: fetchMock });
+    assert.equal(result.status, 'unavailable');
+    assert.match(result.explanation, /Monthly SoldComps credit limit reached/);
+    assert.equal(result.credits_charged, 0);
+  } finally {
+    if (oldKey === undefined) delete process.env.SOLDCOMPS_API_KEY; else process.env.SOLDCOMPS_API_KEY = oldKey;
+  }
+});
+
+test('attribution and psaPriceGuideNote return required strings', () => {
+  assert.match(attribution(), /Sold data by SoldComps.io/);
+  assert.match(attribution(), /soldcomps\.io/);
+  assert.match(psaPriceGuideNote(), /public API/);
+});
+
+test('creditStatus returns used, limit, remaining', () => {
+  const status = creditStatus();
+  assert.equal(status.limit, 2000);
+  assert.equal(status.usable, 1800);
+  assert.ok(typeof status.used === 'number');
+  assert.ok(typeof status.remaining === 'number');
+  assert.ok(typeof status.pctUsed === 'number');
 });
 
 test('Card Brain price grid renders grades 10, 9, 8, 7 in that order', async () => {

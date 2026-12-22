@@ -120,3 +120,48 @@ test("a price Josh confirmed in Buddy chat survives the Lounge price stage witho
   assert.equal(done.price.suggested, 17.25);
   assert.match(done.price.note, /Set by Josh/);
 });
+
+test("treasure hunt / super treasure hunt / premium diecast route to solo draft, never a group", () => {
+  const th = pipeline.classify({ title: "2024 Hot Wheels Mainline Treasure Hunt #42", brand: "Hot Wheels", category: "diecast cars", condition: "used", flaws: [], confidence: 0.95 });
+  assert.equal(th.lane, "diecast");
+  assert.equal(th.groupKey, null);
+  assert.equal(th.solo, true);
+  assert.match(th.soloReason, /treasure hunt/i);
+
+  const sth = pipeline.classify({ title: "2024 Hot Wheels Super Treasure Hunt Lamborghini", brand: "Hot Wheels", category: "diecast cars", condition: "used", flaws: [], confidence: 0.95 });
+  assert.equal(sth.lane, "diecast");
+  assert.equal(sth.groupKey, null);
+  assert.equal(sth.solo, true);
+  assert.match(sth.soloReason, /treasure hunt/i);
+
+  const premium = pipeline.classify({ title: "2024 Hot Wheels Car Culture Premium #1/10", brand: "Hot Wheels", category: "diecast cars", condition: "used", flaws: [], confidence: 0.95 });
+  assert.equal(premium.lane, "diecast");
+  assert.equal(premium.groupKey, null);
+  assert.equal(premium.solo, true);
+  assert.match(premium.soloReason, /treasure hunt|premium/i);
+
+  const regular = pipeline.classify({ title: "2024 Hot Wheels Mainline Muscle Car #42", brand: "Hot Wheels", category: "diecast cars", condition: "used", flaws: [], confidence: 0.95 });
+  assert.equal(regular.lane, "diecast");
+  assert.equal(regular.groupKey, "diecast:mainline muscle cars");
+  assert.equal(regular.solo, false);
+});
+
+test("Base Set 2 Charizard 4/130 is blocked from entering a group draft", () => {
+  // classify routes it to solo, so it never reaches addVariation
+  const classified = pipeline.classify({ title: "Base Set 2 Charizard 4/130", brand: "Pokemon", set: "Base Set 2", number: "4/130", year: "1999", flaws: [], confidence: 0.99 });
+  assert.equal(classified.solo, true);
+  assert.equal(classified.groupKey, null);
+
+  // addVariation must reject it even if called directly
+  const drafts = loadTsModule("lib/intake/groupDrafts.ts");
+  const blocked = drafts.addVariation("tenant-charizard", "item-charizard-1", "cards:commons:Base Set 2", "cards", {
+    name: "Base Set 2 Charizard 4/130",
+    photoUrl: null,
+    quantity: 1,
+    priceSuggested: null,
+    priceBasis: "none",
+    attributes: {},
+    location: null,
+  });
+  assert.equal(blocked, null);
+});
