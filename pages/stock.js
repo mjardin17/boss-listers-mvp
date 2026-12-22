@@ -385,6 +385,7 @@ export default function StockPage() {
   const [groupDrafts, setGroupDrafts] = useState([]);
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupError, setGroupError] = useState("");
+  const [editingTitle, setEditingTitle] = useState(null); // group draft id being title-edited
 
   const load = () =>
     authedFetch("/api/stock")
@@ -567,6 +568,10 @@ export default function StockPage() {
     await groupDraftAction("editLocation", { groupKey, itemId, location });
   }
 
+  async function editTitleUI(id, title) {
+    await groupDraftAction("editTitle", { id, title });
+  }
+
   function QueuePanel() {
     const total = Object.values(intakeCounts).reduce((n, c) => n + c, 0);
     const needsOk = intakeItems.filter((it) => it.status === "needs_ok");
@@ -651,20 +656,40 @@ export default function StockPage() {
         {groupError && <p className="st-err">{groupError}</p>}
         {groupDrafts.length === 0 && !groupBusy ? <p className="st-gd-empty">No variation listing drafts yet. Grouped intake items (same series, set, scent or style) collect here automatically.</p> : (
           <>
-            {groupDrafts.map((gd) => (
-              <div className="st-gdraft" key={gd.id}>
-                <div className="st-gdhead">
-                  <div className="st-gdtitle">{gd.title}</div>
-                  <div className="st-gdmeta">{gd.lane} &middot; {gd.itemCount} variation&{gd.itemCount !== 1 ? "s" : ""} &middot; {gd.status}</div>
-                  <div className="st-gdacts">
-                    {gd.status === "draft" && (
-                      <button className="st-btn primary" disabled={groupBusy} onClick={() => approveGroupDraftUI(gd.id)}>
-                        Approve listing
-                      </button>
+            {groupDrafts.map((gd) => {
+              const titleLen = gd.title.length;
+              const overLimit = titleLen > 80;
+              const isEditingTitle = editingTitle === gd.id;
+              return (
+                <div className="st-gdraft" key={gd.id}>
+                  <div className="st-gdhead">
+                    {isEditingTitle ? (
+                      <div className="st-gdtitle">
+                        <input className="st-gd-input" type="text" defaultValue={gd.title} maxLength={80}
+                          onBlur={(e) => { editTitleUI(gd.id, e.target.value); setEditingTitle(null); }}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.target.blur(); } if (e.key === "Escape") { setEditingTitle(null); } }}
+                        />
+                        <div style={{ fontSize: "11px", color: overLimit ? "#e8917f" : "#8e9db3", marginTop: "4px" }}>
+                          {titleLen} / 80 eBay chars{overLimit ? " — OVER LIMIT" : ""}
+                        </div>
+                        <button className="st-btn quiet" onClick={() => setEditingTitle(null)} style={{ fontSize: "11px", padding: "4px 8px" }}>Cancel</button>
+                      </div>
+                    ) : (
+                      <div className="st-gdtitle" onClick={() => setEditingTitle(gd.id)} style={{ cursor: "pointer" }}>{gd.title}</div>
                     )}
-                    {gd.status === "ready" && <span className="st-gdsolo">Ready for Lounge OK</span>}
+                    <div className="st-gdmeta">{gd.lane} &middot; {gd.itemCount} variation&{gd.itemCount !== 1 ? "s" : ""} &middot; {gd.status}</div>
+                    <div className="st-gdacts">
+                      {gd.status === "draft" && (
+                        <>
+                          <button className="st-btn primary" disabled={groupBusy} onClick={() => approveGroupDraftUI(gd.id)}>
+                            Approve listing
+                          </button>
+                          <button className="st-btn quiet" onClick={() => setEditingTitle(gd.id)}>Edit title</button>
+                        </>
+                      )}
+                      {gd.status === "ready" && <span className="st-gdsolo">Ready for Lounge OK</span>}
+                    </div>
                   </div>
-                </div>
                 {gd.variations.map((v) => (
                   <div className="st-gdvar" key={v.itemId}>
                     <div className="st-gdthumb" title={v.name || ""}>
@@ -690,9 +715,9 @@ export default function StockPage() {
                   </div>
                 ))}
               </div>
-            ))}
-          </>
-        )}
+              )})}
+            </>
+          )}
       </section>
     );
   }

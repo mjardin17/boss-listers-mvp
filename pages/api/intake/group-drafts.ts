@@ -6,7 +6,7 @@
 //   { action: "editPrice", groupKey, itemId, price } -> set price suggestion
 //   { action: "editLocation", groupKey, itemId, location } -> set shelf/bin/box
 import type { NextApiRequest, NextApiResponse } from "next";
-import { listGroupDrafts, getGroupDraftByKey, approveGroupDraft, removeVariation, markSplitToSolo, editVariationPrice, editVariationLocation } from "../../../lib/intake/groupDrafts";
+import { listGroupDrafts, getGroupDraftByKey, approveGroupDraft, removeVariation, markSplitToSolo, editVariationPrice, editVariationLocation, editGroupTitle } from "../../../lib/intake/groupDrafts";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
@@ -56,6 +56,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     case "editLocation": {
       const { groupKey, itemId, location } = req.body || {};
       const draft = editVariationLocation(tenantId, groupKey, itemId, location);
+      if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+      return res.status(200).json({ ok: true, draft });
+    }
+    case "editTitle": {
+      const { id, title } = req.body || {};
+      const draft = editGroupTitle(tenantId, id, title);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({ ok: true, draft });
     }

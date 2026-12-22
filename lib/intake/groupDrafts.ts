@@ -179,6 +179,20 @@ export function editVariationLocation(tenantId: string, groupKey: string, itemId
   return next;
 }
 
+/** Edit the group draft title (eBay hard limit: 80 chars, counted exactly). */
+export function editGroupTitle(tenantId: string, id: string, title: string): GroupDraft | null {
+  const all = readAll();
+  const index = all.findIndex((d) => d.tenantId === tenantId && d.id === id);
+  if (index === -1) return null;
+  const next: GroupDraft = {
+    ...all[index],
+    title: title.slice(0, MAX_TITLE),
+    updatedAt: new Date().toISOString(),
+  };
+  writeAll([...all.slice(0, index), next, ...all.slice(index + 1)]);
+  return next;
+}
+
 /** Approve the whole group draft (marks ready, nothing posted live). */
 export function approveGroupDraft(tenantId: string, id: string): GroupDraft | null {
   const all = readAll();
