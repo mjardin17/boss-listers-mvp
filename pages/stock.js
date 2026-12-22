@@ -68,6 +68,33 @@ dialog.st-dlg h3{margin:0 0 14px;font-size:16px}
 .st-profit b{color:#8fd19e}
 .st-profit b.neg{color:#e8917f}
 .st-money{font-size:12px;color:#8e9db3;text-align:right}
+
+/* Intake queue panel */
+.st-qcap{border:1px solid #1f2a3b;border-radius:12px;padding:14px;background:#111927;margin-top:8px}
+.st-qcap h2{margin:0 0 10px;font-size:15px;font-weight:650}
+.st-qcounts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.st-qcount{flex:1 1 120px;min-width:110px;padding:10px 12px;border-radius:10px;border:1px solid #1f2a3b;background:#0c121c}
+.st-qcount b{display:block;font-size:18px;font-weight:650}
+.st-qcount span{font-size:12px;color:#8e9db3}
+.st-qcount.queued b{color:#8fd19e}
+.st-qcount.working b{color:#f4cf6e}
+.st-qcount.needs_ok b{color:#e0a84a}
+.st-qcount.stuck b{color:#e8917f}
+.st-qcount.approved b{color:#8fd19e}
+.st-qrun{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.st-qlist{border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;max-height:300px;overflow:auto}
+.st-qitem{display:flex;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid #161f2e}
+.st-qitem:last-child{border-bottom:0}
+.st-qid{font-size:11px;color:#8e9db3;min-width:60px;word-break:break-all}
+.st-qtitle{font-weight:600;min-width:0;flex:1}
+.st-qstage{font-size:11px;text-transform:uppercase;letter-spacing:.05em;min-width:70px}
+.st-qstatus{font-size:11px;font-weight:650;min-width:70px}
+.st-qstatus.needs_ok{color:#e0a84a}
+.st-qstatus.stuck{color:#e8917f}
+.st-qstatus.approved{color:#8fd19e}
+.st-qstatus.queued{color:#8fd19e}
+.st-qacts{display:flex;gap:6px;min-width:150px;justify-content:flex-end}
+.st-qempty{color:#8e9db3;padding:14px 4px;margin:0;font-size:13px}
 @media (max-width:820px){.st-capgrid{grid-template-columns:1fr 1fr}.st-f input,.st-f select,.st-f textarea,.st-dlg input,.st-dlg select{font-size:16px}.st-btn{padding:11px 14px;font-size:14px}.st-money{text-align:left}.st-add{grid-template-columns:1fr 1fr}.st-add .st-f:first-child{grid-column:1/-1}.st-row{grid-template-columns:52px 1fr}.st-thumb{width:52px;height:52px}.st-price{text-align:left}.st-acts{grid-column:1/-1;justify-content:flex-start}.st-body,.st-top{padding-left:16px;padding-right:16px}}
 `;
 
@@ -326,6 +353,10 @@ export default function StockPage() {
   const [editing, setEditing] = useState(null);
   const [videoItem, setVideoItem] = useState(null);
   const dialogRef = useRef(null);
+  const [intakeItems, setIntakeItems] = useState([]);
+  const [intakeCounts, setIntakeCounts] = useState({});
+  const [intakeBusy, setIntakeBusy] = useState(false);
+  const [intakeError, setIntakeError] = useState("");
 
   const load = () =>
     authedFetch("/api/stock")
@@ -333,7 +364,20 @@ export default function StockPage() {
       .then((j) => (j.ok ? setData(j) : setError(j.error || "Could not load your stock")))
       .catch(() => setError("Could not load your stock"));
 
-  useEffect(() => { load(); }, []);
+  const loadIntake = () =>
+    authedFetch("/api/intake")
+      .then((r) => r.json())
+      .then((j) => {
+        if (!j.ok) throw new Error(j.error || "Could not load intake queue");
+        const items = Array.isArray(j.items) ? j.items : [];
+        const counts = { queued: 0, working: 0, needs_ok: 0, stuck: 0, approved: 0, rejected: 0 };
+        for (const it of items) { if (counts[it.status] !== undefined) counts[it.status] += 1; }
+        setIntakeItems(items);
+        setIntakeCounts(counts);
+      })
+      .catch(() => setIntakeError("Could not load the intake queue."));
+
+  useEffect(() => { load(); loadIntake(); }, []);
   // Open on the first stage that has something in it, starting with what needs Josh.
   const pickedStage = useRef(false);
   useEffect(() => {
@@ -404,6 +448,104 @@ export default function StockPage() {
   const openEdit = (item) => setEditing({ item, fields: { title: item.title, price: item.price ?? "", cost: item.cost ?? "", quantity: item.quantity, condition: item.condition || "", location: item.location || "", description: item.description || "" } });
   const setField = (k, v) => setEditing((cur) => ({ ...cur, fields: { ...cur.fields, [k]: v } }));
 
+  async function postIntake(body) {
+    const r = await authedFetch("/api/intake", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error(j.error || "That could not be saved");
+    return j.item;
+  }
+
+  async function runIntakeQueue() {
+    setIntakeBusy(true); setIntakeError("");
+    try {
+      const r = await authedFetch("/api/intake/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      const j = await r.json();
+      if (!j.ok) { setIntakeError(j.error || "The queue run did not finish."); return false; }
+      setNotice("Intake queue ran — items advanced through their bosses.");
+      await loadIntake();
+      return true;
+    } catch { setIntakeError("The queue run request did not reach the server."); return false; }
+    finally { setIntakeBusy(false); }
+  }
+
+  async function decideIntake(item, action) {
+    setIntakeError("");
+    try {
+      const r = await authedFetch("/api/intake/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, action }),
+      });
+      const j = await r.json();
+      if (!j.ok) { setIntakeError(j.error || "That decision could not be saved."); return; }
+      setNotice(`Intake item ${item.id.slice(0, 8)} marked ${action}.`);
+      await loadIntake();
+    } catch { setIntakeError("The decision request did not reach the server."); }
+  }
+
+  function QueuePanel() {
+    const total = Object.values(intakeCounts).reduce((n, c) => n + c, 0);
+    const needsOk = intakeItems.filter((it) => it.status === "needs_ok");
+    const stuck = intakeItems.filter((it) => it.status === "stuck");
+    return (
+      <section className="st-qcap">
+        <h2>Intake queue</h2>
+        <div className="st-qcounts">
+          <div className="st-qcount queued"><b>{intakeCounts.queued || 0}</b><span>queued</span></div>
+          <div className="st-qcount working"><b>{intakeCounts.working || 0}</b><span>working</span></div>
+          <div className="st-qcount needs_ok"><b>{intakeCounts.needs_ok || 0}</b><span>needs your OK</span></div>
+          <div className="st-qcount stuck"><b>{intakeCounts.stuck || 0}</b><span>stuck</span></div>
+          <div className="st-qcount approved"><b>{intakeCounts.approved || 0}</b><span>approved</span></div>
+        </div>
+        <div className="st-qrun">
+          <button className="st-btn primary" disabled={intakeBusy} onClick={runIntakeQueue}>
+            {intakeBusy ? "Running…" : "Run queue"}
+          </button>
+          {intakeCounts.queued > 0 && <span className="st-note">{intakeCounts.queued} item waiting to be identified, listed, priced and drafted.</span>}
+        </div>
+        {intakeError && <p className="st-err">{intakeError}</p>}
+        <h3 style={{ margin: "0 0 8px", fontSize: "13px", color: "#c9d2e0" }}>Needs your OK</h3>
+        {needsOk.length === 0 && !intakeBusy ? <p className="st-qempty">Nothing waiting for your decision.</p> : (
+          <div className="st-qlist">
+            {needsOk.map((it) => (
+              <div className="st-qitem" key={it.id}>
+                <div className="st-qid">{it.id.slice(0, 8)}…</div>
+                <div className="st-qtitle" title={it.draft?.title || ""}>{it.draft?.title || it.id}</div>
+                <div className="st-qstage">{it.stage}</div>
+                <div className={`st-qstatus ${it.status}`}>{it.status}</div>
+                <div className="st-qacts">
+                  <button className="st-btn primary" disabled={intakeBusy} onClick={() => decideIntake(it, "approve")}>Approve</button>
+                  <button className="st-btn quiet" disabled={intakeBusy} onClick={() => decideIntake(it, "reject")}>Reject</button>
+                  <button className="st-btn quiet" disabled={intakeBusy} onClick={() => decideIntake(it, "retry")}>Retry</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {stuck.length > 0 && (
+          <>
+            <h3 style={{ margin: "12px 0 8px", fontSize: "13px", color: "#c9d2e0" }}>Stuck — needs a fix</h3>
+            <div className="st-qlist">
+              {stuck.map((it) => (
+                <div className="st-qitem" key={it.id}>
+                  <div className="st-qid">{it.id.slice(0, 8)}…</div>
+                  <div className="st-qtitle" title={it.draft?.title || ""}>{it.draft?.title || it.id}</div>
+                  <div className="st-qstage">{it.stage}</div>
+                  <div className="st-qstatus stuck">{it.status}</div>
+                  <div className="st-qacts">
+                    <button className="st-btn quiet" disabled={intakeBusy} onClick={() => decideIntake(it, "retry")}>Retry</button>
+                    <span className="st-note" style={{ fontSize: "11px", color: "#8e9db3" }}>{it.error || "no reason"}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {total === 0 && <p className="st-qempty">No intake items yet. Add one from the capture panel above.</p>}
+      </section>
+    );
+  }
+
   const shell = (children) => <main className="st-root"><style dangerouslySetInnerHTML={{ __html: CSS }} />{children}</main>;
   if (!data && error) return shell(<div className="st-body"><p className="st-err">{error}</p></div>);
   if (!data) return shell(<div className="st-body"><p className="st-note">Loading your stock…</p></div>);
@@ -423,6 +565,7 @@ export default function StockPage() {
         <StockAlertsPanel />
 
         <CapturePanel busy={busy} onSaved={itemSaved} />
+        <QueuePanel />
 
         <div className="st-stages" role="group" aria-label="Stage">
           {data.stages.map((s) => (
