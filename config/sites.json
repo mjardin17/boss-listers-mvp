@@ -1,0 +1,214 @@
+{
+  "version": "2026-12-22.1",
+  "note": "One site list shared by BossListers and Shelfline. Add a site with ONE entry here — no code change. Mark unsure login URLs with 'check' in notes. Never store passwords, tokens, or credentials.",
+  "sites": [
+    {
+      "id": "ebay",
+      "name": "eBay",
+      "group": "marketplace",
+      "loginUrl": "https://signin.ebay.com/",
+      "signedInCheck": { "url": "https://www.ebay.com/", "visibleWhenSignedOut": "Sign in or register" },
+      "notes": "Signed-out check: eBay homepage shows 'Sign in or register' when NOT signed in (absent when signed in). Signed-in state = indicator absent."
+    },
+    {
+      "id": "etsy",
+      "name": "Etsy",
+      "group": "marketplace",
+      "loginUrl": "https://www.etsy.com/signin",
+      "signedInCheck": { "url": "https://www.etsy.com/", "visibleWhenSignedIn": "You" },
+      "notes": "Signed-in check: Etsy homepage shows the 'You' account menu when signed in."
+    },
+    {
+      "id": "amazon",
+      "name": "Amazon Seller Central",
+      "group": "marketplace",
+      "loginUrl": "https://sellercentral.amazon.com/",
+      "signedInCheck": { "url": "https://sellercentral.amazon.com/", "visibleWhenSignedIn": "Dashboard" },
+      "notes": "Signed-in check: Seller Central homepage shows Dashboard when signed in."
+    },
+    {
+      "id": "facebook",
+      "name": "Facebook",
+      "group": "social",
+      "loginUrl": "https://www.facebook.com/login/",
+      "signedInCheck": { "url": "https://www.facebook.com/", "visibleWhenSignedIn": "What's on your mind" },
+      "notes": "No formal OAuth redirect flow — token is minted manually. check: loginUrl may vary by region."
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "group": "social",
+      "loginUrl": "https://www.instagram.com/accounts/login/",
+      "signedInCheck": { "url": "https://www.instagram.com/", "visibleWhenSignedIn": "New post" },
+      "notes": "check: Instagram may redirect logged-out users to login automatically."
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "group": "social",
+      "loginUrl": "https://www.tiktok.com/login",
+      "signedInCheck": { "url": "https://www.tiktok.com/", "visibleWhenSignedIn": "Inbox" },
+      "notes": "check: TikTok may serve a login wall to anonymous visitors."
+    },
+    {
+      "id": "pinterest",
+      "name": "Pinterest",
+      "group": "social",
+      "loginUrl": "https://www.pinterest.com/login/",
+      "signedInCheck": { "url": "https://www.pinterest.com/", "visibleWhenSignedIn": "Your boards" },
+      "notes": "Pinterest already has OAuth in BossListers; this entry shares the same site list."
+    },
+    {
+      "id": "whatnot",
+      "name": "Whatnot",
+      "group": "marketplace",
+      "loginUrl": "https://whatnot.com/login",
+      "signedInCheck": { "url": "https://whatnot.com/", "visibleWhenSignedIn": "Sign in" },
+      "notes": "check: Whatnot auth may be at login.whatnot.com; sign-out button absent when signed in."
+    },
+    {
+      "id": "woocommerce",
+      "name": "WooCommerce",
+      "group": "marketplace",
+      "loginUrl": "https://wordpress.com/log-in",
+      "signedInCheck": { "url": "https://wordpress.com/", "visibleWhenSignedIn": "My Sites" },
+      "notes": "check: WooCommerce store login is store-specific; this is the WordPress.com entry point."
+    },
+    {
+      "id": "bonanza",
+      "name": "Bonanza",
+      "group": "marketplace",
+      "loginUrl": "https://www.bonanza.com/login",
+      "signedInCheck": { "url": "https://www.bonanza.com/", "visibleWhenSignedIn": "Sell on Bonanza" },
+      "notes": "Bonanza's API has no OAuth — static dev keys in .env.local. This entry tracks web sign-in state only. check: loginUrl may vary."
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "group": "infrastructure",
+      "loginUrl": "https://supabase.com/login",
+      "signedInCheck": { "url": "https://supabase.com/dashboard", "visibleWhenSignedIn": "Projects" },
+      "notes": "Signed-in check: Supabase dashboard shows Projects when signed in."
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "group": "infrastructure",
+      "loginUrl": "https://dashboard.stripe.com/login",
+      "signedInCheck": { "url": "https://dashboard.stripe.com/", "visibleWhenSignedIn": "Home" },
+      "notes": "Signed-in check: Stripe dashboard shows Home when signed in."
+    },
+    {
+      "id": "payhip",
+      "name": "Payhip",
+      "group": "marketplace",
+      "loginUrl": "https://payhip.com/login",
+      "signedInCheck": { "url": "https://payhip.com/", "visibleWhenSignedIn": "Dashboard" },
+      "notes": "check: Payhip login URL may be dashboard.payhip.com; signed-in state shows Dashboard."
+    },
+    {
+      "id": "shelfline",
+      "name": "Shelfline",
+      "group": "other",
+      "loginUrl": "check",
+      "signedInCheck": { "url": "check", "visibleWhenSignedIn": "check" },
+      "notes": "Shelfline is Joshua's Google AI Studio app. check: URL and sign-in indicator to be confirmed once Shelfline is reachable."
+    },
+    {
+      "id": "google-ai-studio",
+      "name": "Google AI Studio",
+      "group": "ai",
+      "loginUrl": "https://aistudio.google.com/",
+      "signedInCheck": { "url": "https://aistudio.google.com/", "visibleWhenSignedIn": "Sign in to Google AI Studio" },
+      "notes": "check: Signed-out state shows 'Sign in to Google AI Studio'; absent when signed in."
+    },
+    {
+      "id": "arena",
+      "name": "Arena",
+      "group": "other",
+      "loginUrl": "check",
+      "signedInCheck": { "url": "check", "visibleWhenSignedIn": "check" },
+      "notes": "check: Arena.ai sign-in URL and signed-in indicator to be confirmed."
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "group": "other",
+      "loginUrl": "check",
+      "signedInCheck": { "url": "check", "visibleWhenSignedIn": "check" },
+      "notes": "check: Antigravity sign-in URL and signed-in indicator to be confirmed."
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "group": "ai",
+      "loginUrl": "https://perplexity.ai/login",
+      "signedInCheck": { "url": "https://perplexity.ai/", "visibleWhenSignedIn": "Library" },
+      "notes": "check: Perplexity shows Library when signed in."
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel",
+      "group": "infrastructure",
+      "loginUrl": "https://vercel.com/login",
+      "signedInCheck": { "url": "https://vercel.com/dashboard", "visibleWhenSignedIn": "Projects" },
+      "notes": "Signed-in check: Vercel dashboard shows Projects when signed in."
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "group": "infrastructure",
+      "loginUrl": "https://github.com/login",
+      "signedInCheck": { "url": "https://github.com/", "visibleWhenSignedIn": "Your profile" },
+      "notes": "Signed-in check: GitHub homepage shows profile menu when signed in."
+    },
+    {
+      "id": "lovable",
+      "name": "Lovable",
+      "group": "other",
+      "loginUrl": "check",
+      "signedInCheck": { "url": "check", "visibleWhenSignedIn": "check" },
+      "notes": "check: Lovable.dev sign-in URL and signed-in indicator to be confirmed."
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "group": "social",
+      "loginUrl": "https://accounts.google.com/",
+      "signedInCheck": { "url": "https://www.youtube.com/", "visibleWhenSignedIn": "Create" },
+      "notes": "YouTube shares Google Account sign-in; signed-in state shows Create/Upload button."
+    },
+    {
+      "id": "google-merchant",
+      "name": "Google Merchant Center",
+      "group": "infrastructure",
+      "loginUrl": "https://merchantcenter.google.com/",
+      "signedInCheck": { "url": "https://merchantcenter.google.com/", "visibleWhenSignedIn": "Dashboard" },
+      "notes": "check: Merchant Center shows Dashboard when signed in; may require a verified account."
+    },
+    {
+      "id": "meta-developers",
+      "name": "Meta for Developers",
+      "group": "infrastructure",
+      "loginUrl": "https://developers.facebook.com/",
+      "signedInCheck": { "url": "https://developers.facebook.com/", "visibleWhenSignedIn": "My Apps" },
+      "notes": "check: Meta developers portal shows My Apps when signed in."
+    },
+    {
+      "id": "tiktok-developers",
+      "name": "TikTok for Developers",
+      "group": "infrastructure",
+      "loginUrl": "https://developers.tiktok.com/",
+      "signedInCheck": { "url": "https://developers.tiktok.com/", "visibleWhenSignedIn": "Dashboard" },
+      "notes": "check: TikTok developers portal shows Dashboard when signed in."
+    },
+    {
+      "id": "domain-email",
+      "name": "Domain & Email Provider",
+      "group": "infrastructure",
+      "loginUrl": "check",
+      "signedInCheck": { "url": "check", "visibleWhenSignedIn": "check" },
+      "notes": "check: Joshua's domain registrar / email provider URL and signed-in indicator to be confirmed."
+    }
+  ]
+}
