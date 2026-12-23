@@ -154,6 +154,9 @@ export default function VideoDraftsPage() {
               <p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-300">Drafts go to Shelfline for Joshua's review. Nothing uploads to YouTube from BossListers. Publishing happens only in Shelfline after you tap approve there.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Link href="/video-calendar" className="rounded-full border border-zinc-600 bg-zinc-950 px-3.5 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800">
+                Weekly Calendar
+              </Link>
               <Link href="/video-scoreboard" className="rounded-full border border-emerald-400/50 bg-emerald-400/10 px-3.5 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-400/20">
                 What sold from video
               </Link>

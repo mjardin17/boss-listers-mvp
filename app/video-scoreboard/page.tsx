@@ -130,6 +130,9 @@ export default function VideoScoreboardPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Link href="/video-calendar" className="rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm font-bold text-zinc-100 hover:bg-zinc-800">
+                Weekly Calendar
+              </Link>
               <Link href="/video-drafts" className="rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm font-bold text-zinc-100 hover:bg-zinc-800">
                 Video Drafts
               </Link>
