@@ -13,12 +13,13 @@ const { tradingConditionId } = require("../channels/ebayGroupListing");
 const { conditionFromId } = require("../ebayCondition");
 const { findBlockedListing } = require("../listingGuards");
 const { checkBlockedItem } = require("../blockedItems");
+const { bannedWords } = require("../listofa/vero");
 const { categoryRules, resolvePolicies } = require("../ebayPublishInputs");
 const { TITLE_MAX_CHARS, MAX_PICTURES_PER_LISTING } = require("./ebayLimits");
 
 export type EbayProblem = {
   /** Which part of the draft to fix. */
-  field: "approval" | "blocked" | "photos" | "title" | "description" | "price" | "category" | "condition" | "details" | "shipping" | "ebay";
+  field: "approval" | "blocked" | "words" | "photos" | "title" | "description" | "price" | "category" | "condition" | "details" | "shipping" | "ebay";
   /** The one item detail this is about, e.g. "Brand". */
   detail?: string;
   text: string;
@@ -33,6 +34,8 @@ export type EbayPolicies = {
   fulfillment_policy_id: string; payment_policy_id: string; return_policy_id: string; merchant_location_key: string;
   names?: { shipping: string; payment: string; returns: string };
   needs_weight?: boolean;
+  /** How the shipping policy was picked, and the names of the ones that were not. */
+  shipping_choice?: { why: "only" | "default" | "first"; others: string[] };
 };
 
 export type EbayDryRun = {
@@ -46,6 +49,8 @@ export type EbayDryRun = {
     categoryId: string | null; categoryName: string | null; condition: string | null;
     details: { name: string; value: string }[];
     policies: { shipping: string; payment: string; returns: string } | null;
+    /** Plain words about the shipping policy: why this one, and whether it charges by weight. */
+    shippingNotes: string[];
   };
   /** The exact eBay request bodies. Null until every problem is fixed. */
   payload: { inventory_item: Record<string, unknown>; offer: Record<string, unknown> } | null;
@@ -187,6 +192,19 @@ const POLICY_WORDS: Record<string, string> = {
 };
 const POLICY_KEYS = Object.keys(POLICY_WORDS) as (keyof EbayPolicies)[];
 
+/** Never lets a shipping policy be picked quietly: says why this one, and what it left out. */
+function aboutShipping(policies: EbayPolicies | null): string[] {
+  if (!policies) return [];
+  const { why, others = [] } = policies.shipping_choice || {};
+  return [
+    why === "only" ? "It is the only shipping policy on your eBay account." : "",
+    why === "default" ? "It is the one eBay marks as your default." : "",
+    why === "first" ? "eBay did not mark a default, so this is the first one it returned." : "",
+    others.length ? `Not used: ${others.join(", ")}.` : "",
+    policies.needs_weight ? "It charges by weight. This draft has no weight, so the shipping cost can't be worked out." : "",
+  ].filter(Boolean);
+}
+
 /** Builds the listing from facts already read. No network. */
 export async function buildEbayDryRun(
   item: IntakeItem,
@@ -205,13 +223,15 @@ export async function buildEbayDryRun(
   const rules = facts.rules || null;
   const show: EbayDryRun["show"] = {
     title, description, price, quantity: 1, photos, categoryId, categoryName: clean(draft.category) || null,
-    condition: null, details: [], policies: facts.policies?.names || null,
+    condition: null, details: [], policies: facts.policies?.names || null, shippingNotes: aboutShipping(facts.policies || null),
   };
 
   if (isBlocked(item, sku)) {
     return { ok: false, problems: [{ field: "blocked", text: "This item is on your never-list. It can't be posted." }], notes, show, payload: null };
   }
   if (item.status !== "approved") problems.push({ field: "approval", text: "You have not approved this draft yet." });
+  const banned = bannedWords([title, description, draft.brand, ...Object.values(draft.specifics || {})].join(" | "));
+  if (banned.length) problems.push({ field: "words", text: `Take out ${banned.map((w: string) => `"${w}"`).join(", ")}. eBay removes listings that use ${banned.length > 1 ? "these words" : "this word"}.` });
   if (!photos.length) problems.push({ field: "photos", text: "No photo. eBay needs at least one." });
   if (!title) problems.push({ field: "title", text: "No title yet." });
   else if (title.length > TITLE_MAX_CHARS) problems.push({ field: "title", text: `The title is ${title.length} letters. eBay allows ${TITLE_MAX_CHARS}.` });
@@ -253,12 +273,13 @@ export async function buildEbayDryRun(
   return { ok: true, problems, notes, show, payload: run.payloads };
 }
 
-type Reads = { rules?: (categoryId: string) => Promise<EbayRules>; policies?: (tenantId: string) => Promise<EbayPolicies> };
+/** The two things this reads from eBay. There is nothing here that can create or change a listing. */
+export type EbayReads = { rules?: (categoryId: string) => Promise<EbayRules>; policies?: (tenantId: string) => Promise<EbayPolicies> };
 
-const readPolicies = async (tenantId: string): Promise<EbayPolicies> => resolvePolicies(await new EbayConnector()._getAccessToken(tenantId));
+const readPolicies = async (tenantId: string): Promise<EbayPolicies> => resolvePolicies(await new EbayConnector()._getAccessToken(tenantId), { useDefaultShipping: true });
 
 /** The dry run Joshua sees: reads eBay's rules and his own policies (free, read-only), then builds. */
-export async function dryRunEbayDraft(item: IntakeItem, reads: Reads = {}): Promise<EbayDryRun> {
+export async function dryRunEbayDraft(item: IntakeItem, reads: EbayReads = {}): Promise<EbayDryRun> {
   const categoryId = clean(item.draft.ebayCategoryId);
   const [rules, policies] = await Promise.allSettled([
     categoryId ? (reads.rules || categoryRules)(categoryId) : Promise.resolve(null),
