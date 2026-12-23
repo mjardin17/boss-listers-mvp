@@ -307,21 +307,8 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
     if (item.stage === "identify") {
       const r = await identify(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Identify boss";
-      // Grouping (Step 2): non-solo items with a groupKey collect into a group draft.
-      // Solo items (treasure hunts, holos/hits, figures, key comics, Charizard 4/130)
-      // bypass grouping and go straight to a solo draft.
-      if (r.draft.groupKey && !r.draft.solo) {
-        const g = addVariation(tenantId, id, r.draft.groupKey, r.draft.lane || "other", {
-          name: r.draft.title || "",
-          photoUrl: item.photos[0] || null,
-          quantity: 1,
-          priceSuggested: null,
-          priceBasis: "none",
-          attributes: {},
-          location: null,
-        });
-        if (g) note += ` Collected into group draft "${g.title}".`;
-      }
+      // No automatic grouping: every photo set stays its own draft. Joshua combines drafts himself.
+      change = { draft: { ...r.draft, groupKey: null } };
     } else if (item.stage === "listing") {
       const r = await writeListing(item, deps);
       change = { draft: r.draft }; note = r.note; provider = r.provider; boss = "Listing boss";
