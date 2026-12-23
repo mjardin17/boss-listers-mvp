@@ -9,6 +9,7 @@ const { listStock } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
 const { listDrafts } = require("../videoDraft");
 const { listVideoLinks } = require("../videoTracking");
+const shelfline = require("../shelflineClient");
 
 export function depsForTenant(tenantId: string): BuddyDeps {
   return {
@@ -16,6 +17,15 @@ export function depsForTenant(tenantId: string): BuddyDeps {
     listLoungeItems: async () => listItems(tenantId),
     listVideoDrafts: async () => listDrafts(tenantId, 200),
     listVideoLinks: async () => listVideoLinks({ tenantId }),
+    listShelflineStats: async () => {
+      try {
+        await shelfline.loadStoredSettingsIntoEnv();
+        const result = await shelfline.getStats();
+        return result.ok ? result.stats : [];
+      } catch {
+        return [];
+      }
+    },
     priceCheck: async (title: string) => {
       const sold = await fetchSoldComps({ query: title, source: "buddy_chat_price_check", stage: "title_similarity_lookup" });
       const prices = (sold?.items || []).map((item: any) => Number(item.price)).filter((n: number) => Number.isFinite(n) && n > 0).sort((a: number,b: number) => a-b);

@@ -22,12 +22,29 @@ type VideoRow = {
   postedAt: string | null;
   shortUrl: string | null;
   clicks: number | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  watchTimeSeconds: number | null;
+  sites: string[];
+  clickToSaleRate: number | null;
   salesCount: number;
   trackedSalesCount: number;
   inferredSalesCount: number;
   revenue: number;
   confidence: "tracked" | "inferred" | "mixed" | "none";
   confidenceLabel: string;
+};
+
+type BestVideo = {
+  draftId: string | null;
+  title: string;
+  channel: string;
+  views: number | null;
+  salesCount: number;
+  revenue: number;
+  sampleSize: number;
+  notEnoughData?: boolean;
 };
 
 type ScoreboardData = {
@@ -39,11 +56,14 @@ type ScoreboardData = {
     inferredSales: number;
     totalRevenue: number;
     totalClicks: number | null;
+    totalViews: number | null;
   };
   highlights: {
     bestChannelThisMonth: Highlight;
     bestItemType: Highlight;
     bestDayAndHour: Highlight;
+    bestVideoByViews: BestVideo;
+    bestVideoBySales: BestVideo;
   };
   videos: VideoRow[];
 };
@@ -63,6 +83,16 @@ type LearnLoopData = {
 
 function fmtMoney(n: number) {
   return `$${Number(n || 0).toFixed(2)}`;
+}
+
+function fmtRate(rate: number | null) {
+  if (rate === null || rate === undefined) return "—";
+  return `${(Number(rate) * 100).toFixed(1)}%`;
+}
+
+function fmtViews(n: number | null) {
+  if (n === null || n === undefined) return "—";
+  return String(n);
 }
 
 function fmtDate(iso: string | null) {
@@ -89,6 +119,7 @@ export default function VideoScoreboardPage() {
   const [scoreboard, setScoreboard] = useState<ScoreboardData | null>(null);
   const [learnLoop, setLearnLoop] = useState<LearnLoopData | null>(null);
   const [ordersNote, setOrdersNote] = useState<string | null>(null);
+  const [statsNote, setStatsNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -104,6 +135,7 @@ export default function VideoScoreboardPage() {
       setScoreboard(data.scoreboard);
       setLearnLoop(data.learnLoop || null);
       setOrdersNote(data.ordersNote || null);
+      setStatsNote(data.statsNote || null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load video results.");
     } finally {
@@ -157,6 +189,11 @@ export default function VideoScoreboardPage() {
             {ordersNote}
           </div>
         )}
+        {statsNote && (
+          <div role="status" className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm text-sky-100">
+            {statsNote}
+          </div>
+        )}
 
         <section aria-label="What is working" className="rounded-3xl border border-emerald-500/30 bg-emerald-950/20 p-6">
           <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">What is working (rules only)</p>
@@ -173,6 +210,47 @@ export default function VideoScoreboardPage() {
               {learnLoop ? learnLoop.statusText : "Checking video sales…"}
             </p>
           )}
+        </section>
+
+        <section aria-label="Best video by views and by sales" className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-sky-500/40 bg-sky-950/30 p-5">
+            <p className="text-xs font-bold uppercase tracking-wider text-sky-300">Best video by views</p>
+            {highlights && !highlights.bestVideoByViews.notEnoughData ? (
+              <>
+                <p className="mt-2 text-2xl font-black text-zinc-50">{highlights.bestVideoByViews.title}</p>
+                <p className="mt-1 text-sm font-bold text-sky-300">
+                  {(highlights.bestVideoByViews.views ?? 0).toLocaleString()} views ·{" "}
+                  {highlights.bestVideoByViews.salesCount} sale{highlights.bestVideoByViews.salesCount === 1 ? "" : "s"} ·{" "}
+                  {fmtMoney(highlights.bestVideoByViews.revenue)}
+                </p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Picked from {highlights.bestVideoByViews.sampleSize} video{highlights.bestVideoByViews.sampleSize === 1 ? "" : "s"} with counted views.
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-2xl font-black text-zinc-50">No views counted yet</p>
+            )}
+          </div>
+          <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-5">
+            <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">Best video by sales</p>
+            {highlights && !highlights.bestVideoBySales.notEnoughData ? (
+              <>
+                <p className="mt-2 text-2xl font-black text-zinc-50">{highlights.bestVideoBySales.title}</p>
+                <p className="mt-1 text-sm font-bold text-emerald-300">
+                  {highlights.bestVideoBySales.salesCount} sale{highlights.bestVideoBySales.salesCount === 1 ? "" : "s"} ·{" "}
+                  {fmtMoney(highlights.bestVideoBySales.revenue)}
+                  {highlights.bestVideoBySales.views !== null
+                    ? ` · ${highlights.bestVideoBySales.views.toLocaleString()} views`
+                    : ""}
+                </p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Picked from {highlights.bestVideoBySales.sampleSize} video{highlights.bestVideoBySales.sampleSize === 1 ? "" : "s"}.
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-2xl font-black text-zinc-50">Not enough sales yet</p>
+            )}
+          </div>
         </section>
 
         <section aria-label="Top video winners" className="grid gap-4 sm:grid-cols-3">
@@ -221,6 +299,7 @@ export default function VideoScoreboardPage() {
                 {scoreboard.totals.totalVideos} video{scoreboard.totals.totalVideos === 1 ? "" : "s"} ·{" "}
                 {scoreboard.totals.totalSales} sale{scoreboard.totals.totalSales === 1 ? "" : "s"} ·{" "}
                 {fmtMoney(scoreboard.totals.totalRevenue)}
+                {scoreboard.totals.totalViews !== null ? ` · ${scoreboard.totals.totalViews.toLocaleString()} views` : ""}
                 {scoreboard.totals.totalClicks !== null ? ` · ${scoreboard.totals.totalClicks} clicks` : ""}
               </p>
             </div>
@@ -248,7 +327,19 @@ export default function VideoScoreboardPage() {
                       </span>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3 text-center">
+                    <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3 text-center sm:grid-cols-6">
+                      <div>
+                        <p className="text-xs font-semibold uppercase text-zinc-400">Views</p>
+                        <p className="mt-1 text-xl font-black text-zinc-100">{fmtViews(v.views)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold uppercase text-zinc-400">Likes</p>
+                        <p className="mt-1 text-xl font-black text-zinc-100">{fmtViews(v.likes)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold uppercase text-zinc-400">Comments</p>
+                        <p className="mt-1 text-xl font-black text-zinc-100">{fmtViews(v.comments)}</p>
+                      </div>
                       <div>
                         <p className="text-xs font-semibold uppercase text-zinc-400">Clicks</p>
                         <p className="mt-1 text-xl font-black text-zinc-100">{v.clicks !== null ? v.clicks : "—"}</p>
@@ -262,6 +353,12 @@ export default function VideoScoreboardPage() {
                         <p className="mt-1 text-xl font-black text-emerald-300">{fmtMoney(v.revenue)}</p>
                       </div>
                     </div>
+                    <p className="mt-2 text-xs text-zinc-400">
+                      Click-to-sale rate:{" "}
+                      <span className="font-bold text-zinc-200">{fmtRate(v.clickToSaleRate)}</span>
+                      {v.clickToSaleRate === null ? " (sales ÷ views — shown once views are counted)" : " (sales ÷ views)"}
+                      {v.sites && v.sites.length > 0 ? ` · Sites: ${v.sites.join(", ")}` : ""}
+                    </p>
                   </article>
                 ))}
               </div>
