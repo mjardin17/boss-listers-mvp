@@ -8,6 +8,7 @@ const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
 const { listDrafts } = require("../../../lib/videoDraft");
 const { listVideoLinks } = require("../../../lib/videoTracking");
 const { buildVideoScoreboard } = require("../../../lib/videoScoreboard");
+const { analyzeVideoScoreboard } = require("../../../lib/videoLearnLoop");
 
 async function readOrdersSafe(tenantId) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -58,10 +59,12 @@ export default async function handler(req, res) {
       orders: orderResult.orders,
       links,
     });
+    const learnLoop = analyzeVideoScoreboard(scoreboard);
 
     return res.status(200).json({
       ok: true,
       scoreboard,
+      learnLoop,
       ordersNote: orderResult.note,
     });
   } catch (err) {

@@ -48,6 +48,19 @@ type ScoreboardData = {
   videos: VideoRow[];
 };
 
+type LearnLoopData = {
+  minGroupSales: number;
+  enoughData: boolean;
+  statusText: string;
+  suggestions: Array<{
+    id: string;
+    kind: string;
+    text: string;
+    salesCount: number;
+    revenue: number;
+  }>;
+};
+
 function fmtMoney(n: number) {
   return `$${Number(n || 0).toFixed(2)}`;
 }
@@ -74,6 +87,7 @@ function badgeClass(confidence: VideoRow["confidence"]) {
 
 export default function VideoScoreboardPage() {
   const [scoreboard, setScoreboard] = useState<ScoreboardData | null>(null);
+  const [learnLoop, setLearnLoop] = useState<LearnLoopData | null>(null);
   const [ordersNote, setOrdersNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -88,6 +102,7 @@ export default function VideoScoreboardPage() {
       const data = await res.json();
       if (!res.ok || data.ok === false) throw new Error(data.error || "Could not load video results.");
       setScoreboard(data.scoreboard);
+      setLearnLoop(data.learnLoop || null);
       setOrdersNote(data.ordersNote || null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load video results.");
@@ -139,6 +154,23 @@ export default function VideoScoreboardPage() {
             {ordersNote}
           </div>
         )}
+
+        <section aria-label="What is working" className="rounded-3xl border border-emerald-500/30 bg-emerald-950/20 p-6">
+          <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">What is working (rules only)</p>
+          {learnLoop && learnLoop.suggestions.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {learnLoop.suggestions.map((s) => (
+                <li key={s.id} className="text-lg font-bold text-zinc-100">
+                  • {s.text}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-base text-zinc-300">
+              {learnLoop ? learnLoop.statusText : "Checking video sales…"}
+            </p>
+          )}
+        </section>
 
         <section aria-label="Top video winners" className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
