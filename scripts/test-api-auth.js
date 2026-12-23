@@ -50,6 +50,7 @@ const PUBLIC_ALLOWLIST = new Set([
   "cron/launch-check.js", // constant-time LAUNCH_CHECK_CRON_SECRET; live read-only connection checks
   "cron/social-connections.js", // constant-time SOCIAL_CONNECTION_CRON_SECRET; refreshes tokens and performs read-only checks
   "cron/signin-watcher.js", // constant-time SIGNIN_WATCHER_CRON_SECRET; read-only sign-in status watcher
+  "v/[code].js", // public short tracked-link redirect for video drafts; only redirects to stored http/https listing URLs
 ]);
 
 // Reviewed: reject a missing token, then forward the caller's own bearer token

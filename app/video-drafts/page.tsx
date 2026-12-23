@@ -15,6 +15,15 @@ type Draft = {
   titleLength: number;
   titleMax: number;
   description: string;
+  pinnedComment?: string | null;
+  trackedLink?: {
+    code: string;
+    ref: string;
+    shortUrl: string;
+    targetUrl: string;
+    trackedUrl: string;
+    utm?: { source: string; medium: string; campaign: string };
+  } | null;
   tags: string[];
   thumbnailFrame: string | null;
   videoFilePath: string | null;
@@ -179,6 +188,17 @@ export default function VideoDraftsPage() {
                         <p className="font-semibold">{draft.title}</p>
                         <p className="text-xs text-zinc-400">{draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} · {ch?.name || "channel not set"} · {ch?.connected ? "connected" : "not connected"}</p>
                         <p className="text-xs text-zinc-500">{tagText}</p>
+                        {draft.trackedLink?.shortUrl && (
+                          <p className="mt-1.5 text-xs text-emerald-300">
+                            Tracked link:{" "}
+                            <a href={draft.trackedLink.shortUrl} target="_blank" rel="noreferrer" className="underline">
+                              {draft.trackedLink.shortUrl}
+                            </a>
+                          </p>
+                        )}
+                        {draft.pinnedComment && (
+                          <p className="mt-1 text-xs text-zinc-400">Pinned comment: {draft.pinnedComment}</p>
+                        )}
                       </div>
                       <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${statusStyle(draft.status)}`}>{draft.status.replaceAll("_", " ")}</span>
                     </div>
