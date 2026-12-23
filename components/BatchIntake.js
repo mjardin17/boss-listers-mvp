@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import imageCompression from "browser-image-compression";
 import { authedFetch } from "../lib/clientAuth";
+import EbayDraftPreview from "./EbayDraftPreview";
 
 const INK = "#f1e9d6";
 const MUTED = "#8e9db3";
@@ -52,6 +53,7 @@ export default function BatchIntake() {
   const [picked, setPicked] = useState([]);
   const [open, setOpen] = useState(null);
   const [matches, setMatches] = useState(null);
+  const [preview, setPreview] = useState(null);
   const fileRef = useRef(null);
 
   async function load() {
@@ -119,16 +121,24 @@ export default function BatchIntake() {
   }
 
   async function openDraft(item) {
-    setOpen(item); setMatches(null);
+    setOpen(item); setMatches(null); setPreview(null);
     const res = await authedFetch(`/api/intake/matches?id=${encodeURIComponent(item.id)}`).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) : {};
     setMatches(data.ok ? data.matches : []);
   }
 
+  async function loadPreview(id) {
+    setPreview({ id });
+    const res = await authedFetch(`/api/intake/ebay-preview?id=${encodeURIComponent(id)}`).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    const next = data.ok ? { id, data: data.preview } : { id, error: data.error || "Could not load the eBay preview. Try again." };
+    setPreview((cur) => (cur?.id === id ? next : cur)); // another draft may be open by now
+  }
+
   async function startFrom(m) {
     const res = await authedFetch("/api/intake/matches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: open.id, itemId: m.itemId, match: m }) }).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) : {};
-    if (data.ok) { setOpen(data.item); setNotice(`Draft now starts from that listing: title, category, condition and ${data.copied} item details copied. Your photos stay.`); await load(); }
+    if (data.ok) { setOpen(data.item); setNotice(`Draft now starts from that listing: title, category, condition and ${data.copied} item details copied. Your photos stay.`); if (preview) loadPreview(data.item.id); await load(); }
     else setError(data.error || "Could not start from that one.");
   }
 
@@ -194,6 +204,7 @@ export default function BatchIntake() {
                 <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                   {item.status === "needs_ok" && <button type="button" onClick={() => decide(item.id, "approve")} style={{ background: GREEN, color: "#0d1a12", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontWeight: 600 }}>{item.stage === "review" ? "Approve" : "Looks right, keep going"}</button>}
                   {item.status === "stuck" && <button type="button" onClick={() => decide(item.id, "retry")} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer" }}>Try again</button>}
+                  {item.status === "approved" && <button type="button" onClick={() => { openDraft(item); loadPreview(item.id); }} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontWeight: 600 }}>See what eBay will show</button>}
                   {["needs_ok", "stuck"].includes(item.status) && <button type="button" onClick={() => decide(item.id, "reject")} style={{ background: "transparent", color: MUTED, border: `1px solid ${MUTED}`, borderRadius: 6, padding: "6px 10px", cursor: "pointer" }}>Reject</button>}
                 </div>
               </article>
@@ -209,6 +220,7 @@ export default function BatchIntake() {
               <button type="button" onClick={() => setOpen(null)} style={{ background: RAISED, color: INK, border: 0, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontWeight: 700 }}>Close</button>
             </div>
             <p style={{ color: MUTED, fontSize: 13, margin: "6px 0 12px" }}>{(STATUS[open.status] || [""])[0]} · {open.photos.length} photos{open.price?.suggested ? ` · Suggested $${open.price.suggested}` : ""}</p>
+            {preview && <EbayDraftPreview data={preview.data} error={preview.error} />}
             <div style={{ display: "grid", gap: 10 }}>
               {open.photos.map((src, n) => <img key={src + n} src={src} alt={`${open.draft.title || "Item"} photo ${n + 1}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />)}
             </div>
