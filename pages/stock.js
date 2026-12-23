@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import StockAlertsPanel from "../components/StockAlertsPanel";
 import EbayListingVideoPanel from "../components/EbayListingVideoPanel";
+import StockCommercialChoice from "../components/StockCommercialChoice";
 
 // In-house stock: everything Josh physically has, listed or not. Same operator console look
 // as Storefronts: deep slate, warm cream type, amber for the one primary action per row.
@@ -328,7 +329,7 @@ const STAGE_HELP = {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen }) {
+function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen, ticked, onToggleTick }) {
   const fileRef = useRef(null);
   const mainRef = useRef(null);
   const photoCount = Array.isArray(item.image_urls) && item.image_urls.length ? item.image_urls.length : item.image_url ? 1 : 0;
@@ -359,6 +360,16 @@ function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen 
         {item.stage === "listed" && item.ebay_listing_id && (
           <button className="st-btn quiet" disabled={busy} onClick={() => onVideo(item)}>Video</button>
         )}
+        {inHouse && onToggleTick && (
+          <input
+            type="checkbox"
+            checked={Boolean(ticked)}
+            onChange={() => onToggleTick(item)}
+            aria-label={`Tick ${item.title} for a stock commercial`}
+            title="Tick for a stock commercial (3-6 of one category makes a roundup)"
+            style={{ width: 20, height: 20, accentColor: "#e0a84a", cursor: "pointer" }}
+          />
+        )}
         {inHouse && onMakeVideo && (
           <button className="st-btn quiet" disabled={busy} onClick={() => onMakeVideo(item)}>Make video</button>
         )}
@@ -381,8 +392,8 @@ export default function StockPage() {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null);
   const [videoItem, setVideoItem] = useState(null);
-  const [makeVideoItem, setMakeVideoItem] = useState(null);
-  const [makeVideoBusy, setMakeVideoBusy] = useState(false);
+  const [makeVideoChoice, setMakeVideoChoice] = useState(null); // { items, source: "row" | "ticked" | "group" }
+  const [tickedSkus, setTickedSkus] = useState([]);
   const [makeVideoMessage, setMakeVideoMessage] = useState("");
   const [makeVideoError, setMakeVideoError] = useState("");
   const dialogRef = useRef(null);
@@ -395,57 +406,70 @@ export default function StockPage() {
   const [groupError, setGroupError] = useState("");
   const [editingTitle, setEditingTitle] = useState(null); // group draft id being title-edited
 
-  async function createMakeVideoDraft() {
-    if (!makeVideoItem) return;
-    setMakeVideoBusy(true); setMakeVideoError(""); setMakeVideoMessage("");
-    try {
-      const items = [makeVideoItem];
-      const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
-      const res = await fetch("/api/video-drafts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, channel, format: "short" }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.ok === false) throw new Error(data.error || "Could not create video draft.");
-      setMakeVideoMessage(`Video draft created: ${data.draft.title}. Go to Video Drafts to choose a channel and approve.`);
-      setMakeVideoItem(null);
-    } catch (e) {
-      setMakeVideoError(e instanceof Error ? e.message : "Could not create video draft.");
-    } finally { setMakeVideoBusy(false); }
+  // One mapping from a stock row to the draft-item shape every Make-video
+  // entry point uses (row button, ticked items). Category stays null when the
+  // row has none so detection can fall back to the item's own title.
+  function draftItemFromRow(row) {
+    return {
+      id: row.sku,
+      title: row.title,
+      set: null,
+      cardNumber: null,
+      variant: null,
+      condition: row.condition,
+      priceMedian: row.price,
+      priceSource: "listing price",
+      lane: row.lane || row.category || null,
+      category: row.category || row.lane || null,
+      imageUrl: row.image_url || "",
+      storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "",
+      description: row.description || "",
+    };
   }
 
-  async function setMakeVideoGroup(gd) {
-    setMakeVideoBusy(true); setMakeVideoError(""); setMakeVideoMessage("");
-    try {
-      const items = (gd.variations || []).map((v) => ({
-        id: v.itemId,
-        title: v.name || "(unnamed)",
-        set: null,
-        cardNumber: null,
-        variant: null,
-        condition: null,
-        priceMedian: v.priceSuggested || null,
-        priceSource: "suggested",
-        lane: gd.lane || "trading_cards",
-        category: "trading_cards",
-        imageUrl: v.photoUrl || "",
-        storeUrl: "",
-        description: "",
-      }));
-      if (items.length === 0) throw new Error("No items in this group draft.");
-      const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
-      const res = await fetch("/api/video-drafts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, channel, format: "short" }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.ok === false) throw new Error(data.error || "Could not create video draft.");
-      setMakeVideoMessage(`Video draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
-    } catch (e) {
-      setMakeVideoError(e instanceof Error ? e.message : "Could not create video draft.");
-    } finally { setMakeVideoBusy(false); }
+  async function postVideoDraft(items, stockCommercial) {
+    setMakeVideoError(""); setMakeVideoMessage("");
+    const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
+    const res = await authedFetch("/api/video-drafts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items,
+        channel,
+        format: "short",
+        ...(stockCommercial ? { stockCommercial } : {}),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || "Could not create video draft.");
+    setMakeVideoMessage(`Video draft created: ${data.draft.title}. Go to Video Drafts to choose a channel and approve.`);
+    if (makeVideoChoice && makeVideoChoice.source === "ticked") setTickedSkus([]);
+    return data.draft;
+  }
+
+  const handleJustItems = (items) => postVideoDraft(items, null);
+  const handleStockCommercial = ({ items, ...stockCommercial }) => postVideoDraft(items, stockCommercial);
+
+  function toggleTicked(row) {
+    setTickedSkus((cur) => (cur.includes(row.sku) ? cur.filter((s) => s !== row.sku) : [...cur, row.sku]));
+  }
+
+  function groupDraftItems(gd) {
+    return (gd.variations || []).map((v) => ({
+      id: v.itemId,
+      title: v.name || "(unnamed)",
+      set: null,
+      cardNumber: null,
+      variant: null,
+      condition: null,
+      priceMedian: v.priceSuggested || null,
+      priceSource: "suggested",
+      lane: gd.lane || null,
+      category: gd.lane || null,
+      imageUrl: v.photoUrl || "",
+      storeUrl: "",
+      description: "",
+    }));
   }
 
   const load = () =>
@@ -746,7 +770,7 @@ export default function StockPage() {
                             Approve listing
                           </button>
                           <button className="st-btn quiet" onClick={() => setEditingTitle(gd.id)}>Edit title</button>
-                          <button className="st-btn quiet" disabled={makeVideoBusy} onClick={() => setMakeVideoGroup(gd)}>Make video</button>
+                          <button className="st-btn quiet" onClick={() => setMakeVideoChoice({ items: groupDraftItems(gd), source: "group" })}>Make video</button>
                         </>
                       )}
                       {gd.status === "ready" && <span className="st-gdsolo">Ready for Lounge OK</span>}
@@ -834,9 +858,30 @@ export default function StockPage() {
           {error ? <p className="st-err">{error}</p> : <p className="st-note">{notice || STAGE_HELP[stage]}</p>}
         </div>
 
+        {tickedSkus.length > 0 && (
+          <div className="st-cap" role="status" aria-label="Ticked items">
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <b>{tickedSkus.length} {tickedSkus.length === 1 ? "item" : "items"} ticked</b>
+              <span className="st-note">Tick 1 item for a single stock commercial, or 3 to 6 of one category for one roundup commercial.</span>
+              <button
+                className="st-btn primary"
+                onClick={() =>
+                  setMakeVideoChoice({
+                    items: data.items.filter((row) => tickedSkus.includes(row.sku)).map(draftItemFromRow),
+                    source: "ticked",
+                  })
+                }
+              >
+                Make video
+              </button>
+              <button className="st-btn quiet" onClick={() => setTickedSkus([])}>Clear ticks</button>
+            </div>
+          </div>
+        )}
+
         <section aria-label={`${stage} items`}>
           {shown.length
-            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} onOpen={(row) => setViewer({ name: row.title, photos: Array.isArray(row.image_urls) && row.image_urls.length ? row.image_urls : [row.image_url], priceSuggested: Number(row.price) > 0 ? row.price : null })} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} onMakeVideo={(row) => setMakeVideoItem({ id: row.sku, title: row.title, set: null, cardNumber: null, variant: null, condition: row.condition, priceMedian: row.price, priceSource: "listing price", lane: "trading_cards", category: "trading_cards", imageUrl: row.image_url, storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "", description: "" })} />)
+            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} ticked={tickedSkus.includes(item.sku)} onToggleTick={toggleTicked} onOpen={(row) => setViewer({ name: row.title, photos: Array.isArray(row.image_urls) && row.image_urls.length ? row.image_urls : [row.image_url], priceSuggested: Number(row.price) > 0 ? row.price : null })} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} onMakeVideo={(row) => setMakeVideoChoice({ items: [draftItemFromRow(row)], source: "row" })} />)
             : <p className="st-empty">Nothing here.</p>}
         </section>
       </div>
@@ -871,22 +916,13 @@ export default function StockPage() {
         onClose={() => setVideoItem(null)}
         onLive={(res) => setNotice(`Video live on ${videoItem?.title || videoItem?.sku} (${res.videoId}).`)}
       />
-      {makeVideoItem && (
-        <dialog className="st-dlg">
-          <h3>Make video from stock item</h3>
-          <div className="st-dlg-grid">
-            <label>Item<span className="st-need">*</span></label>
-            <div className="st-f"><strong>{makeVideoItem.title}</strong></div>
-            <label>Channel</label>
-            <div className="st-f">Cards (trading cards channel)</div>
-            <label>Format</label>
-            <div className="st-f">Short (15-45s)</div>
-          </div>
-          <div className="st-dlg-acts">
-            <button type="button" className="st-btn quiet" onClick={() => setMakeVideoItem(null)} disabled={makeVideoBusy}>Cancel</button>
-            <button className="st-btn primary" disabled={makeVideoBusy} onClick={createMakeVideoDraft}>{makeVideoBusy ? "Creating…" : "Create video draft"}</button>
-          </div>
-        </dialog>
+      {makeVideoChoice && (
+        <StockCommercialChoice
+          items={makeVideoChoice.items}
+          onJustItems={handleJustItems}
+          onStockCommercial={handleStockCommercial}
+          onClose={() => setMakeVideoChoice(null)}
+        />
       )}
       {makeVideoError && <p className="st-err">{makeVideoError}</p>}
       {makeVideoMessage && <p className="st-note">{makeVideoMessage}</p>}

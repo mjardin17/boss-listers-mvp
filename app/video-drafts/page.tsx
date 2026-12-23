@@ -12,6 +12,14 @@ type Draft = {
   format: string;
   formatLabel: string;
   status: string;
+  kind?: string;
+  stockCommercial?: {
+    mode?: string;
+    backgroundId?: string;
+    backgroundLabel?: string;
+    previewFrame?: string | null;
+    totalSeconds?: number;
+  } | null;
   title: string;
   titleLength: number;
   titleMax: number;
@@ -334,6 +342,19 @@ export default function VideoDraftsPage() {
                         )}
                         {draft.pinnedComment && (
                           <p className="mt-1 text-xs text-zinc-400">Pinned comment: {draft.pinnedComment}</p>
+                        )}
+                        {draft.kind === "stock-commercial" && draft.stockCommercial && (
+                          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                            <span className="rounded-full bg-amber-400/15 border border-amber-400/40 px-2 py-0.5 font-bold text-amber-200">
+                              Stock commercial{draft.stockCommercial.backgroundLabel ? ` · ${draft.stockCommercial.backgroundLabel}` : ""}
+                              {draft.stockCommercial.mode === "roundup" ? ` · roundup (${draft.items.length} items)` : ""}
+                              {draft.stockCommercial.totalSeconds ? ` · ${draft.stockCommercial.totalSeconds}s` : ""}
+                            </span>
+                            {draft.stockCommercial.previewFrame && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={draft.stockCommercial.previewFrame} alt="" className="h-14 w-9 rounded border border-zinc-700 object-cover" />
+                            )}
+                          </p>
                         )}
                       </div>
                       <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${statusStyle(draft.status)}`}>{draft.status.replaceAll("_", " ")}</span>

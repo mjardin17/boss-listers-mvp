@@ -59,3 +59,12 @@ public/commercials/
 
 # rendered videos and other build output
 out/
+
+# Stock commercial renders (generated once, gitignored)
+public/stock-commercials/
+
+# Buy banner settings hold Joshua's contact line: never commit (this repo is public)
+stock-banner-settings.json*
+
+# My styles hold Joshua's own commercial setups: never commit (this repo is public)
+stock-style-settings.json*

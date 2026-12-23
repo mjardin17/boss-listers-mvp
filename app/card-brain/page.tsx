@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { authedFetch, getValidSession } from "../../lib/clientAuth";
 import imageCompression from "browser-image-compression";
+import StockCommercialChoice from "../../components/StockCommercialChoice";
 
 type CardFields = { set?: string | null; cardNumber?: string | null; name?: string | null; player?: string | null; variant?: string | null; edition?: string | null; language?: string | null; graded?: boolean | null; gradingCompany?: string | null; grade?: string | null; conditionNotes?: string | null; [key: string]: unknown };
 type Candidate = CardFields & { similarity?: number; cardId?: string };
@@ -48,6 +49,7 @@ export default function CardBrainPage() {
   const [showGradedSettings, setShowGradedSettings] = useState(false);
   const [gradedBusy, setGradedBusy] = useState(false);
   const [videoDraft, setVideoDraft] = useState<any>(null);
+  const [showVideoChoice, setShowVideoChoice] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoError, setVideoError] = useState("");
   const [videoMessage, setVideoMessage] = useState("");
@@ -173,13 +175,15 @@ export default function CardBrainPage() {
     finally { setBusy(false); }
   }
 
-  async function createVideoDraft() {
-    if (!batch) return;
-    const confirmed = batch.items.filter((item: any) => item.identification?.status === "confirmed" && !item.prohibitedForSale);
-    if (confirmed.length === 0) { setVideoError("No confirmed, sellable cards in this batch."); return; }
-    setVideoBusy(true); setVideoError(""); setVideoMessage("");
-    try {
-      const items = confirmed.map((item: any) => ({
+  // Confirmed, sellable cards in this batch as draft items. The photo is the
+  // batch's own front image (served by the authenticated batch image route);
+  // grade fields ride along so a stock commercial can show a grade badge
+  // when grade data exists.
+  function confirmedVideoItems() {
+    if (!batch) return [];
+    return batch.items
+      .filter((item: any) => item.identification?.status === "confirmed" && !item.prohibitedForSale)
+      .map((item: any) => ({
         id: item.id,
         title: item.identification?.fields?.name || item.identification?.fields?.player || `Photo ${item.ordinal}`,
         set: item.identification?.fields?.set || null,
@@ -190,10 +194,20 @@ export default function CardBrainPage() {
         priceSource: "consensus",
         lane: "trading_cards",
         category: "trading_cards",
-        imageUrl: "",
+        imageUrl: batch.id ? `/api/card-brain/batches/${batch.id}/images/${item.id}?side=front` : "",
         storeUrl: "",
         description: "",
+        graded: item.identification?.fields?.graded ?? null,
+        grade: item.identification?.fields?.grade ?? null,
+        gradingCompany: item.identification?.fields?.gradingCompany ?? null,
       }));
+  }
+
+  async function createVideoDraft(customItems?: any[]) {
+    const items = customItems || confirmedVideoItems();
+    if (items.length === 0) { setVideoError("No confirmed, sellable cards in this batch."); return; }
+    setVideoBusy(true); setVideoError(""); setVideoMessage("");
+    try {
       // Default channel by niche: trading cards -> Cards channel.
       const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
       const data = await request("/api/video-drafts", {
@@ -202,7 +216,21 @@ export default function CardBrainPage() {
       });
       setVideoDraft(data.draft);
       setVideoMessage(`Video draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
-    } catch (e) { setVideoError(e instanceof Error ? e.message : "Could not create video draft."); }
+    } catch (e) { setVideoError(e instanceof Error ? e.message : "Could not create video draft."); throw e; }
+    finally { setVideoBusy(false); }
+  }
+
+  async function createStockVideoDraft({ items, ...stockCommercial }: { items: any[]; backgroundId: string; mode: string; bannerMode: string }) {
+    setVideoBusy(true); setVideoError(""); setVideoMessage("");
+    try {
+      const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
+      const data = await request("/api/video-drafts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items, channel, format: "short", stockCommercial }),
+      });
+      setVideoDraft(data.draft);
+      setVideoMessage(`Stock commercial draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
+    } catch (e) { setVideoError(e instanceof Error ? e.message : "Could not create stock commercial draft."); throw e; }
     finally { setVideoBusy(false); }
   }
 
@@ -370,11 +398,19 @@ export default function CardBrainPage() {
         <button disabled={gradedBusy || !batch} onClick={analyzeGraded} className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-extrabold text-zinc-950 disabled:opacity-40">{gradedBusy ? "Analyzing…" : "Analyze batch for worth-to-grade"}</button>
         <button disabled={gradedBusy || !gradedRun?.shortlist?.length} onClick={exportShortlist} className="rounded-xl border border-emerald-500/50 px-4 py-3 text-sm font-bold text-emerald-200 disabled:opacity-40">Export Send-to-grade shortlist (CSV)</button>
         <button disabled={gradedBusy} onClick={() => setShowGradedSettings(true)} className="rounded-xl border border-zinc-600 px-4 py-3 text-sm font-bold hover:bg-zinc-800 disabled:opacity-40">Settings (fee, chance table)</button>
-        <button disabled={videoBusy || !batch} onClick={createVideoDraft} className="rounded-xl bg-amber-300 px-4 py-3 text-sm font-extrabold text-zinc-950 disabled:opacity-40">{videoBusy ? "Creating video draft…" : "Make video from confirmed cards"}</button>
+        <button disabled={videoBusy || !batch} onClick={() => { if (confirmedVideoItems().length === 0) { setVideoError("No confirmed, sellable cards in this batch."); return; } setShowVideoChoice(true); }} className="rounded-xl bg-amber-300 px-4 py-3 text-sm font-extrabold text-zinc-950 disabled:opacity-40">{videoBusy ? "Creating video draft…" : "Make video from confirmed cards"}</button>
       </div>
       {videoError && <p className="mt-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-sm text-rose-200">{videoError}</p>}
       {videoMessage && <p className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-100">{videoMessage}</p>}
       {videoDraft && <p className="mt-2 text-xs text-zinc-400">Draft: {videoDraft.title} · {videoDraft.items.length} items · status: {videoDraft.status}</p>}
+      {showVideoChoice && (
+        <StockCommercialChoice
+          items={confirmedVideoItems()}
+          onJustItems={async (its) => { await createVideoDraft(its as any[]); }}
+          onStockCommercial={async ({ items: its, ...stockCommercial }) => { await createStockVideoDraft({ items: its as any[], ...stockCommercial }); }}
+          onClose={() => setShowVideoChoice(false)}
+        />
+      )}
 
       <div className="mt-5">
         {gradedRun ? (
