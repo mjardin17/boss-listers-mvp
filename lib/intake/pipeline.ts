@@ -45,7 +45,7 @@ const SOLO_CARD_TERMS = ["holo", "holofoil", "reverse holo", "secret rare", "ult
 const TH_TERMS = ["treasure hunt", "super treasure hunt", "sth", "premium", "short print"];
 const COMIC_TERMS = ["comic", "comics", "issue", "graphic novel", "back issue"];
 const COMIC_KEY_TERMS = ["key", "first appearance", "graded", "cgc", "pgx", "first app", "debut", "1st app"];
-const DIECAST_TERMS = ["hot wheels", "matchbox", "diecast", "mainline", "jdm", "batmobile", "car culture", "toy car"];
+const DIECAST_TERMS = ["hot wheels", "matchbox", "diecast", "die-cast", "die cast", "mainline", "jdm", "batmobile", "car culture", "toy car", "pixar cars", "toy vehicle"];
 const FIGURE_TERMS = ["transformers", "optimus", "bumblebee", "megavolt", "megacon", "g.i. joe", "action figure", "figure", "marvel legends", "star wars black"];
 const HYGIENE_TERMS = ["body wash", "lotion", "toothpaste", "shampoo", "soap", "deodorant", "mouthwash", "cleanser", "moisturizer", "cream"];
 const APPAREL_TERMS = ["jeans", "denim", "pants", "waist", "inseam", "shirt", "t-shirt", "jacket", "clothing", "apparel"];
@@ -111,7 +111,10 @@ export function classify(draft: any): Classified {
   }
 
   // --- Trading cards (Pokémon, sports, Magic, ...) ---
-  if (card || t.includes("card") || t.includes("pokemon") || t.includes("trading card")) {
+  // The bare word "card" also appears on toy packaging ("New on Card"), so it only
+  // means a trading card when the item is not clearly a die-cast vehicle.
+  const looksDiecast = DIECAST_TERMS.some((k) => t.includes(k));
+  if (card || (t.includes("card") && !looksDiecast) || t.includes("pokemon") || t.includes("trading card")) {
     // Never put Base Set 2 Charizard 4/130 in any group or draft
     if (cardMatch(card) || isBlockedCharizard(draft)) {
       return { lane: "cards", groupKey: null, solo: true, soloReason: "Base Set 2 Charizard 4/130 — never grouped, never drafted" };

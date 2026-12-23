@@ -121,6 +121,19 @@ test("a price Josh confirmed in Buddy chat survives the Lounge price stage witho
   assert.match(done.price.note, /Set by Josh/);
 });
 
+test("a die-cast car sold 'on Card' stays in the diecast lane, not trading cards", () => {
+  for (const title of [
+    "Disney Pixar Cars Flo Diecast Car Mattel New on Card",
+    "Mattel Disney Pixar Cars Barry Depedal Die-Cast Toy Car New",
+    "Disney Pixar Cars Fillmore Race to Celebrate Mattel Toy Vehicle",
+  ]) {
+    const out = pipeline.classify({ title, brand: "Mattel", category: "Toys & Games", condition: "new", flaws: [], confidence: 0.9 });
+    assert.equal(out.lane, "diecast", title);
+  }
+  const card = pipeline.classify({ title: "Pokemon Kyogre 036/159 Holo Rare Trading Card", brand: "Pokemon", category: "Toys & Games", condition: "used", flaws: [], confidence: 0.9 });
+  assert.equal(card.lane, "cards");
+});
+
 test("treasure hunt / super treasure hunt / premium diecast route to solo draft, never a group", () => {
   const th = pipeline.classify({ title: "2024 Hot Wheels Mainline Treasure Hunt #42", brand: "Hot Wheels", category: "diecast cars", condition: "used", flaws: [], confidence: 0.95 });
   assert.equal(th.lane, "diecast");
