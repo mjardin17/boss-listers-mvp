@@ -80,6 +80,11 @@ headers intact. Therefore: **the first time, upload a 1–2 row test file**; if 
 reports "headers not valid", download a fresh `Export From Live`/`Export Filtered CSV`,
 copy its exact header row over ours (same columns, same order), and re-check.
 
+**UNVERIFIED — `Product Line` labels.** The official glossary describes the column but
+does not publish the exact labels. BossListers writes `Pokemon`, `Magic`, `Yu-Gi-Oh!`,
+`One Piece`, `Lorcana` (the names TCGplayer's catalog and search use). If the portal
+rejects a label, copy the exact spelling from a fresh TCGplayer export.
+
 ## Condition values
 
 - Confirmed allowed marketplace conditions: **Near Mint, Lightly Played, Moderately Played,
