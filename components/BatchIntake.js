@@ -70,10 +70,16 @@ export default function BatchIntake() {
   }
 
   async function onPick(event) {
-    const files = [...(event.target.files || [])].filter((f) => f.type.startsWith("image/"));
+    const picked = [...(event.target.files || [])];
+    const isPhoto = (f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|gif|avif|heic|heif)$/i.test(f.name || "");
+    const files = picked.filter(isPhoto);
+    const skipped = picked.filter((f) => !isPhoto(f));
     event.target.value = "";
-    if (!files.length) return;
-    setError("");
+    if (!files.length) {
+      if (picked.length) setError(`None of the ${picked.length} files you picked look like photos, so nothing was added.`);
+      return;
+    }
+    setError(skipped.length ? `Skipped ${skipped.length} file${skipped.length === 1 ? "" : "s"} that did not look like photos: ${skipped.slice(0, 3).map((f) => f.name).join(", ")}${skipped.length > 3 ? "..." : ""}` : "");
     const groups = [];
     for (let i = 0; i < files.length; i += perItem) groups.push(files.slice(i, i + perItem));
     try {
