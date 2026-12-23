@@ -147,17 +147,30 @@ async function prepareItems(selected, tenantId, game) {
   if (!items.length) throw Object.assign(new Error("None of those picks are available right now."), { status: 400 });
 
   // Derive stock fields once per game group, using only the fetched group list.
+  // A catalog that cannot be reached degrades to empty groups + a flagged
+  // reason — the preview never dies because the network hiccuped.
   const groupsByCat = new Map();
+  const failedCats = new Set();
   const needCats = [...new Set(items.filter((i) => !i.fields && i.categoryId).map((i) => i.categoryId))];
-  for (const cat of needCats) groupsByCat.set(cat, await getGroups(cat, throttledFetch));
+  for (const cat of needCats) {
+    try {
+      groupsByCat.set(cat, await getGroups(cat, throttledFetch));
+    } catch {
+      failedCats.add(cat);
+      groupsByCat.set(cat, []);
+    }
+  }
   for (const item of items) {
     if (!item.fields) {
       const groups = item.categoryId ? groupsByCat.get(item.categoryId) || [] : [];
       item.fields = deriveFieldsFromTitle(item.title, groups);
     }
+    if (item.categoryId && failedCats.has(item.categoryId)) item.catalogUnreachable = true;
   }
   return { items, groupsByCat };
 }
+
+const CATALOG_DOWN = "TCGplayer's catalog could not be reached right now — try Review again in a moment.";
 
 async function gradeListFor(tenantId) {
   const all = await readJson(GRADE_LIST, {});
@@ -190,19 +203,29 @@ async function handlePreview(req, res, session) {
     const fields = item.fields || {};
     const hasFacts = Boolean(fields.name && fields.set && fields.cardNumber);
     if (hasFacts) {
-      const consensus = await rawConsensus(fields, { fetchImpl: throttledFetch });
-      if (consensus.excluded) { blockedCount += 1; continue; } // guard hit — name never shown
-      consensusBy[item.key] = { value: consensus.value, confidence: consensus.confidence };
+      try {
+        const consensus = await rawConsensus(fields, { fetchImpl: throttledFetch });
+        if (consensus.excluded) { blockedCount += 1; continue; } // guard hit — name never shown
+        consensusBy[item.key] = { value: consensus.value, confidence: consensus.confidence };
+      } catch {
+        consensusBy[item.key] = null;
+      }
     } else {
       consensusBy[item.key] = null;
     }
-    if (item.categoryId && hasFacts) {
-      matches[item.key] = await matchCard({
-        fields: item.fields,
-        categoryId: item.categoryId,
-        fetchImpl: throttledFetch,
-        groups: groupsByCat.get(item.categoryId) || null,
-      });
+    if (item.catalogUnreachable) {
+      matches[item.key] = { status: "no_match", reason: CATALOG_DOWN };
+    } else if (item.categoryId && hasFacts) {
+      try {
+        matches[item.key] = await matchCard({
+          fields: item.fields,
+          categoryId: item.categoryId,
+          fetchImpl: throttledFetch,
+          groups: groupsByCat.get(item.categoryId) || null,
+        });
+      } catch {
+        matches[item.key] = { status: "no_match", reason: CATALOG_DOWN };
+      }
     } else {
       matches[item.key] = {
         status: "no_match",
