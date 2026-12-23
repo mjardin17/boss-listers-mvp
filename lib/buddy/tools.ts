@@ -38,6 +38,8 @@ export type BuddyDeps = {
   listLoungeItems?: () => Promise<IntakeItem[]>;
   listVideoDrafts?: () => Promise<any[]>;
   listVideoLinks?: () => Promise<any[]>;
+  /** Real per-post video stats from Shelfline (views, likes, comments, watch time). */
+  listShelflineStats?: () => Promise<any[]>;
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
@@ -122,7 +124,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - set_parcel {"sku":"...","weightLb":1.2,"lengthIn":9,"widthIn":6,"heightIn":4} : save the real package weight and box size for an item so Shippo can price its labels; requires a Confirm card. Ask for these whenever a shipping plan says they are missing.
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
-- video_suggestions {} : read the "What sold from video" scoreboard and plain rules-only suggestions (only speaks when a group has at least 5 real sales).
+- video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
 - start_book_draft {"kind":"ornament_checklist|diecast_checklist|reseller_logbook|inventory_tracker"} : prepare a low-content book from observed inventory and wait for confirmation before saving; never upload to KDP.
 - make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
@@ -714,19 +716,64 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
   if (name === "video_suggestions") {
     const nowMs = deps.now ? deps.now() : Date.now();
     const sinceIso = new Date(nowMs - 90 * 86400000).toISOString();
-    const [drafts, links, orders] = await Promise.all([
+    const [drafts, links, orders, stats] = await Promise.all([
       deps.listVideoDrafts ? deps.listVideoDrafts() : Promise.resolve([]),
       deps.listVideoLinks ? deps.listVideoLinks() : Promise.resolve([]),
       deps.listOrders(sinceIso).catch(() => []),
+      deps.listShelflineStats ? deps.listShelflineStats().catch(() => []) : Promise.resolve([]),
     ]);
-    const scoreboard = buildVideoScoreboard({ drafts, orders, links, now: new Date(nowMs) });
+    const scoreboard = buildVideoScoreboard({ drafts, orders, links, stats, now: new Date(nowMs) });
     const analysis = analyzeVideoScoreboard(scoreboard);
+
+    // Top three videos by views and by sales, plus the one thing to do next.
+    const withViews = scoreboard.videos.filter((v: any) => typeof v.views === "number" && v.views > 0);
+    const topByViews = withViews.slice(0, 3).map((v: any) => ({
+      title: v.title,
+      channel: v.channel,
+      views: v.views,
+      likes: v.likes,
+      comments: v.comments,
+      salesCount: v.salesCount,
+      revenue: v.revenue,
+    }));
+    const topBySales = scoreboard.videos
+      .filter((v: any) => v.salesCount > 0)
+      .sort((a: any, b: any) => b.revenue - a.revenue || b.salesCount - a.salesCount)
+      .slice(0, 3)
+      .map((v: any) => ({ title: v.title, channel: v.channel, salesCount: v.salesCount, revenue: v.revenue, views: typeof v.views === "number" ? v.views : null }));
+
+    let nextAction: string;
+    if (analysis.suggestions.length) {
+      nextAction = analysis.suggestions[0].text;
+    } else if (!scoreboard.videos.length) {
+      nextAction = "No videos yet — create a video draft and post one.";
+    } else if (!withViews.length) {
+      nextAction = "No views counted yet — connect Shelfline (SHELFLINE_URL and SHELFLINE_KEY) so views, likes and comments show up next to sales.";
+    } else {
+      nextAction = `Keep posting — ${scoreboard.videos.length} videos so far; a group needs 5 sales before a pattern is said out loud.`;
+    }
+
+    const parts: string[] = [];
+    if (topByViews.length) {
+      parts.push(`Top 3 by views: ${topByViews.map((v: any, i: number) => `${i + 1}) ${v.title} — ${v.views.toLocaleString()} views`).join("; ")}.`);
+    }
+    if (topBySales.length) {
+      parts.push(`Top 3 by sales: ${topBySales.map((v: any, i: number) => `${i + 1}) ${v.title} — ${v.salesCount} sale${v.salesCount === 1 ? "" : "s"} ($${Number(v.revenue).toFixed(2)})`).join("; ")}.`);
+    }
+    if (!topByViews.length && !topBySales.length) {
+      parts.push("No video stats yet.");
+    }
+    parts.push(`One thing to do next: ${nextAction}`);
+
     return {
       result: {
         enoughData: analysis.enoughData,
         minGroupSales: analysis.minGroupSales,
         suggestions: analysis.suggestions.map((s: any) => s.text),
-        summary: formatSuggestionsForBuddy(analysis),
+        topByViews,
+        topBySales,
+        nextAction,
+        summary: parts.join(" "),
         highlights: scoreboard.highlights,
         totals: scoreboard.totals,
       },
