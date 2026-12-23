@@ -51,6 +51,7 @@ export default function BatchIntake() {
   const [notice, setNotice] = useState("");
   const [picked, setPicked] = useState([]);
   const [open, setOpen] = useState(null);
+  const [matches, setMatches] = useState(null);
   const fileRef = useRef(null);
 
   async function load() {
@@ -111,6 +112,20 @@ export default function BatchIntake() {
     else setError(data.error || "Could not combine those.");
   }
 
+  async function openDraft(item) {
+    setOpen(item); setMatches(null);
+    const res = await authedFetch(`/api/intake/matches?id=${encodeURIComponent(item.id)}`).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setMatches(data.ok ? data.matches : []);
+  }
+
+  async function startFrom(m) {
+    const res = await authedFetch("/api/intake/matches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: open.id, title: m.title, category: m.category }) }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (data.ok) { setOpen(data.item); setNotice("Draft now starts from that match. Your photos stay."); await load(); }
+    else setError(data.error || "Could not start from that one.");
+  }
+
   const waiting = items.filter((i) => i.status === "queued").length;
 
   return (
@@ -145,9 +160,9 @@ export default function BatchIntake() {
               <article key={item.id} style={{ background: RAISED, borderRadius: 12, padding: 12 }}>
                 <label style={{ display: "flex", alignItems: "center", justifyContent: "flex-start", textAlign: "left", gap: 6, fontSize: 12, color: MUTED, marginBottom: 6 }}><input type="checkbox" checked={picked.includes(item.id)} onChange={() => toggle(item.id)} /> Same listing as others</label>
                 <div style={{ display: "flex", gap: 10 }}>
-                  <img src={item.photos[0]} alt="" width={64} height={64} onClick={() => setOpen(item)} style={{ objectFit: "cover", borderRadius: 8, flex: "none", cursor: "pointer" }} />
+                  <img src={item.photos[0]} alt="" width={64} height={64} onClick={() => openDraft(item)} style={{ objectFit: "cover", borderRadius: 8, flex: "none", cursor: "pointer" }} />
                   <div style={{ minWidth: 0 }}>
-                    <strong onClick={() => setOpen(item)} style={{ fontSize: 14, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: "pointer" }}>{item.draft.title || "Looking at the photos..."}</strong>
+                    <strong onClick={() => openDraft(item)} style={{ fontSize: 14, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: "pointer" }}>{item.draft.title || "Looking at the photos..."}</strong>
                     <span style={{ color, fontSize: 12 }}>● {label}</span>
                     <span style={{ color: MUTED, fontSize: 12 }}> · {item.photos.length} photos · step {Math.min(step + 1, 5)} of 5</span>
                   </div>
@@ -193,6 +208,21 @@ export default function BatchIntake() {
             </div>
             {open.draft.description && <p style={{ fontSize: 14, lineHeight: 1.5, margin: "14px 0 0", whiteSpace: "pre-wrap" }}>{open.draft.description}</p>}
             {open.draft.condition && <p style={{ fontSize: 13, color: MUTED, margin: "8px 0 0" }}>Condition: {open.draft.condition}</p>}
+            <h4 style={{ margin: "18px 0 8px", fontSize: 15 }}>Who sells this on eBay now</h4>
+            {matches === null && <p style={{ color: MUTED, fontSize: 13 }}>Looking it up...</p>}
+            {matches && !matches.length && <p style={{ color: MUTED, fontSize: 13 }}>No live eBay listings found for this one.</p>}
+            <div style={{ display: "grid", gap: 8 }}>
+              {(matches || []).slice(0, 12).map((m) => (
+                <div key={m.itemId} style={{ display: "flex", gap: 10, alignItems: "center", background: RAISED, borderRadius: 10, padding: 8 }}>
+                  {m.image && <img src={m.image} alt="" width={56} height={56} style={{ objectFit: "cover", borderRadius: 6, flex: "none" }} />}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <a href={m.url} target="_blank" rel="noreferrer" style={{ color: INK, fontSize: 13, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.title}</a>
+                    <span style={{ color: MUTED, fontSize: 12 }}>${m.price} · {m.seller || "seller"}{m.condition ? ` · ${m.condition}` : ""}</span>
+                  </div>
+                  <button type="button" onClick={() => startFrom(m)} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 8, padding: "8px 10px", fontWeight: 700, cursor: "pointer", flex: "none" }}>Sell one like this</button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
