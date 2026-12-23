@@ -211,12 +211,12 @@ export function approveGroupDraft(tenantId: string, id: string): GroupDraft | nu
 /** A coherent group title from the lane and variation count. */
 function groupTitle(lane: string, count: number): string {
   const byLane: Record<string, string> = {
-    diecast: "pick yours",
-    cards: "pick yours",
+    diecast: "Die-Cast Toy Cars - Pick Your Car",
+    cards: "Trading Cards - Pick Your Card",
     hygiene: "pick yours",
     apparel: "pick yours",
-    comics: "pick yours",
+    comics: "Comics - Pick Your Issue",
   };
   const base = byLane[lane] || "pick yours";
-  return `${base} (${count})`;
+  return count > 1 ? `${base} (${count} to choose from)` : base;
 }

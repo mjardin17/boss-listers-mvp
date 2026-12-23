@@ -48,7 +48,6 @@ export default function BatchIntake() {
   const [perItem, setPerItem] = useState(6);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const fileRef = useRef(null);
 
   async function load() {
@@ -99,20 +98,6 @@ export default function BatchIntake() {
     if (action !== "reject") await run();
   }
 
-  const [carCount, setCarCount] = useState(0);
-  useEffect(() => {
-    authedFetch("/api/intake/combine").then((r) => r.json()).then((d) => setCarCount(d.ok ? d.count : 0)).catch(() => setCarCount(0));
-  }, [items]);
-
-  async function combineCars() {
-    setBusy("Combining the cars...");
-    const res = await authedFetch("/api/intake/combine", { method: "POST" }).catch(() => null);
-    const data = res ? await res.json().catch(() => ({})) : {};
-    setBusy("");
-    if (data.ok) { setNotice(`${data.draft.itemCount} cars are now one variation listing. Review it on the Stock page.`); setCarCount(0); }
-    else setError(data.error || "Could not combine the cars.");
-  }
-
   const waiting = items.filter((i) => i.status === "queued").length;
 
   return (
@@ -133,8 +118,6 @@ export default function BatchIntake() {
           {waiting > 0 && !busy && <button type="button" onClick={run} style={{ background: RAISED, color: INK, border: 0, borderRadius: 8, padding: "9px 14px", cursor: "pointer" }}>Run {waiting} waiting</button>}
         </div>
       </div>
-      {carCount > 1 && !busy && <button type="button" onClick={combineCars} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 8, padding: "10px 14px", fontWeight: 700, cursor: "pointer", marginTop: 12 }}>Combine {carCount} cars into one listing</button>}
-      {notice && <p style={{ color: GREEN, fontSize: 13, margin: "10px 0 0" }}>{notice}</p>}
       {busy && <p style={{ color: AMBER, fontSize: 13, margin: "10px 0 0" }}>{busy}</p>}
       {error && <p style={{ color: RED, fontSize: 13, margin: "10px 0 0" }}>{error}</p>}
       {items.length > 0 && (
