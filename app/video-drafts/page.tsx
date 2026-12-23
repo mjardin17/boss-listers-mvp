@@ -53,6 +53,32 @@ type Draft = {
   }>;
 };
 
+type RoutingSiteCap = {
+  site: string;
+  label: string;
+  mode: "publish-ready" | "package-only" | "not-available";
+  how: string;
+  needs: string | null;
+};
+
+type RoutingRule = {
+  category: string;
+  channelId: string | null;
+  channelGroup: string | null;
+  sites: RoutingSiteCap[];
+  channel: { id: string; name: string } | null;
+};
+
+type RoutingByCategory = { diecast: RoutingRule; cards: RoutingRule; "store/social": RoutingRule };
+
+/** Draft category for the routing table: cards, diecast, or the store/social lane. */
+function categoryForDraft(draft: Draft): keyof RoutingByCategory {
+  const niche = String(draft.channel?.niche || "").toLowerCase();
+  if (niche.includes("card")) return "cards";
+  if (niche.includes("diecast")) return "diecast";
+  return "store/social";
+}
+
 export default function VideoDraftsPage() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [channels, setChannels] = useState<Array<{ id: string; name: string; connected: boolean; uploadsLeft: number }>>([]);
@@ -60,6 +86,9 @@ export default function VideoDraftsPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [routing, setRouting] = useState<RoutingByCategory | null>(null);
+  const [destPanelFor, setDestPanelFor] = useState<string | null>(null);
+  const [channelOverride, setChannelOverride] = useState<Record<string, string>>({});
 
   const request = useCallback(async (url: string, init: RequestInit = {}) => {
     const session = await getValidSession("/video-drafts");
@@ -80,6 +109,12 @@ export default function VideoDraftsPage() {
       setDrafts(draftsData.drafts || []);
       if (channelsData.ok) setChannels(channelsData.channels || []);
       if (settingsData.ok) setShelfline(settingsData);
+      try {
+        const routingData = await fetch("/api/creator-routing").then((r) => r.json());
+        if (routingData.ok) setRouting(routingData.routing?.byCategory || null);
+      } catch {
+        setRouting(null); // routing is owner-only; the page works without it
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load video drafts.");
     }
@@ -190,6 +225,43 @@ export default function VideoDraftsPage() {
     return channels.find((c) => c.name === draft.channel?.name) || null;
   };
 
+  /** Routing rule for this draft's category (owner only; null otherwise). */
+  const ruleForDraft = (draft: Draft): RoutingRule | null => {
+    if (!routing) return null;
+    try {
+      return routing[categoryForDraft(draft)] || null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** Channel actually used when sending: Joshua's per-draft override wins, then the routing default. */
+  const effectiveChannel = (draft: Draft) => {
+    const rule = ruleForDraft(draft);
+    const overrideId = channelOverride[draft.id];
+    if (overrideId) {
+      const c = channels.find((x) => x.id === overrideId);
+      if (c) return c;
+    }
+    if (rule?.channel?.id) {
+      const ruleChannel = rule.channel;
+      const c = channels.find((x) => x.id === ruleChannel.id);
+      if (c) return c;
+    }
+    if (rule?.channelGroup) {
+      const c = channels.find((x) => (x as any).group === rule.channelGroup || x.name === rule.channelGroup);
+      if (c) return c;
+    }
+    return channelForDraft(draft);
+  };
+
+  const modeChip = (mode: string) =>
+    mode === "publish-ready"
+      ? "rounded-full border border-emerald-500/50 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300"
+      : mode === "package-only"
+        ? "rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-300"
+        : "rounded-full border border-zinc-600 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-400";
+
   return (
     <main className="min-h-screen bg-zinc-950 px-4 py-8 text-zinc-100 sm:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
@@ -235,14 +307,15 @@ export default function VideoDraftsPage() {
           ) : (
             <div className="mt-5 space-y-3">
               {drafts.map((draft) => {
-                const ch = channelForDraft(draft);
+                const ch = effectiveChannel(draft);
+                const rule = ruleForDraft(draft);
                 const tagText = draft.tags.slice(0, 4).join(" ");
                 return (
                   <article key={draft.id} className="rounded-xl border border-zinc-700 bg-zinc-950 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold">{draft.title}</p>
-                        <p className="text-xs text-zinc-400">{draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} · {ch?.name || "channel not set"} · {ch?.connected ? "connected" : "not connected"}</p>
+                        <p className="text-xs text-zinc-400">{draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} · {ch?.name || "channel not set"} · {ch?.connected ? "connected" : "not connected"}{rule?.channelGroup ? ` · routed: ${rule.channelGroup}` : ""}</p>
                         <p className="text-xs text-zinc-500">{tagText}</p>
                         {draft.trackedLink?.shortUrl && (
                           <p className="mt-1.5 text-xs text-emerald-300">
@@ -266,6 +339,12 @@ export default function VideoDraftsPage() {
                       {draft.status === "ready_for_review" && (
                         <button disabled={busy} onClick={() => void sendToShelfline(draft, ch?.name || "a channel")} className="rounded-lg border border-emerald-500/50 px-3 py-2 text-xs font-bold text-emerald-200 disabled:opacity-40">Send to Shelfline</button>
                       )}
+                      <button
+                        onClick={() => setDestPanelFor(destPanelFor === draft.id ? null : draft.id)}
+                        className="rounded-lg border border-sky-500/50 bg-sky-500/10 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/20"
+                      >
+                        Destinations
+                      </button>
                       {draft.status === "published" && draft.videoFilePath && (
                         <a href={draft.videoFilePath} className="rounded-lg border border-zinc-600 px-3 py-2 text-xs font-bold hover:bg-zinc-800">View video</a>
                       )}
@@ -279,6 +358,50 @@ export default function VideoDraftsPage() {
                         </button>
                       )}
                     </div>
+
+                    {destPanelFor === draft.id && (
+                      <div className="mt-3 rounded-xl border border-sky-500/30 bg-sky-950/20 p-3 text-xs space-y-2">
+                        <p className="font-bold text-sky-200">Destinations for this draft</p>
+                        {rule ? (
+                          <>
+                            <p className="text-zinc-300">
+                              Default routing ({rule.category}): {rule.channelGroup || rule.channel?.name || "no channel"} →{" "}
+                              {rule.sites.map((site) => site.label).join(", ")}.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {rule.sites.map((site) => (
+                                <span key={site.site} className={modeChip(site.mode)}>
+                                  {site.label}: {site.mode === "publish-ready" ? "can publish today" : site.mode === "package-only" ? "needs setup first" : "when it exists"}
+                                </span>
+                              ))}
+                            </div>
+                            <p className="text-zinc-400">
+                              {rule.sites.some((s) => s.mode === "package-only" && s.needs) && (
+                                <>Needs first: {rule.sites.filter((s) => s.needs).map((s) => `${s.label} — ${s.needs}`).join(" · ")}</>
+                              )}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-zinc-400">Routing defaults are only shown to the owner. This draft still sends to the channel chosen below.</p>
+                        )}
+                        <label className="block text-zinc-300">
+                          Override channel for this draft:
+                          <select
+                            value={channelOverride[draft.id] || ""}
+                            onChange={(e) => setChannelOverride({ ...channelOverride, [draft.id]: e.target.value })}
+                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                          >
+                            <option value="">Use routing default{rule?.channelGroup ? ` (${rule.channelGroup})` : ""}</option>
+                            {channels.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} {c.connected ? "(connected)" : "(not connected)"}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <p className="text-zinc-400">The override applies when you tap Send to Shelfline. Nothing posts by itself.</p>
+                      </div>
+                    )}
 
                     {Array.isArray(draft.siteVariants) && draft.siteVariants.length > 0 && (
                       <div className="mt-4 grid gap-3 border-t border-zinc-800 pt-4 sm:grid-cols-3">
