@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { authedFetch, getValidSession } from "../../lib/clientAuth";
 
@@ -152,7 +153,12 @@ export default function VideoDraftsPage() {
               <h1 className="mt-2 text-3xl font-black sm:text-4xl">Video Drafts</h1>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-zinc-300">Drafts go to Shelfline for Joshua's review. Nothing uploads to YouTube from BossListers. Publishing happens only in Shelfline after you tap approve there.</p>
             </div>
-            <span className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${shelflineStatusClass}`}>{shelflineStatus}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/video-scoreboard" className="rounded-full border border-emerald-400/50 bg-emerald-400/10 px-3.5 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-400/20">
+                What sold from video
+              </Link>
+              <span className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${shelflineStatusClass}`}>{shelflineStatus}</span>
+            </div>
           </div>
         </header>
 
