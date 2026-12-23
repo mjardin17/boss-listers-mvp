@@ -23,6 +23,10 @@ export type IntakeDraft = {
   features?: string[];
   tags?: string[];
   confidence?: number;
+  /** Item specifics copied from the eBay listing Joshua started from (facts only). */
+  specifics?: Record<string, string>;
+  ebayCategoryId?: string | null;
+  startedFrom?: string | null;
   /** Set only when the item is a trading card: what the grade prices search for. */
   card?: { name: string; set: string; number: string; year: string } | null;
   /** Variation-system classification, set by the classify boss after identify. */

@@ -120,9 +120,9 @@ export default function BatchIntake() {
   }
 
   async function startFrom(m) {
-    const res = await authedFetch("/api/intake/matches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: open.id, title: m.title, category: m.category }) }).catch(() => null);
+    const res = await authedFetch("/api/intake/matches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: open.id, itemId: m.itemId, match: m }) }).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) : {};
-    if (data.ok) { setOpen(data.item); setNotice("Draft now starts from that match. Your photos stay."); await load(); }
+    if (data.ok) { setOpen(data.item); setNotice(`Draft now starts from that listing: title, category, condition and ${data.copied} item details copied. Your photos stay.`); await load(); }
     else setError(data.error || "Could not start from that one.");
   }
 
