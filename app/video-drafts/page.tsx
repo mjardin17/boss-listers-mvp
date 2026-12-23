@@ -29,6 +29,8 @@ type Draft = {
   thumbnailFrame: string | null;
   videoFilePath: string | null;
   items: Array<{ id: string; title: string; set?: string | null; cardNumber?: string | null; condition?: string | null; priceMedian?: number | null }>;
+  scheduledFor?: string | null;
+  calendarReason?: string | null;
   createdAt: string;
   updatedAt: string;
   shelflineDraftId: string | null;
@@ -316,6 +318,11 @@ export default function VideoDraftsPage() {
                       <div>
                         <p className="font-semibold">{draft.title}</p>
                         <p className="text-xs text-zinc-400">{draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} · {ch?.name || "channel not set"} · {ch?.connected ? "connected" : "not connected"}{rule?.channelGroup ? ` · routed: ${rule.channelGroup}` : ""}</p>
+                        {draft.scheduledFor && (
+                          <p className="mt-1 text-xs font-semibold text-amber-300">
+                            Scheduled slot: {draft.scheduledFor}{draft.calendarReason ? ` · ${draft.calendarReason}` : ""}
+                          </p>
+                        )}
                         <p className="text-xs text-zinc-500">{tagText}</p>
                         {draft.trackedLink?.shortUrl && (
                           <p className="mt-1.5 text-xs text-emerald-300">

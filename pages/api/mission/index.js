@@ -13,6 +13,7 @@ const {
   declineMission,
   retryPendingMissionSyncs,
 } = require("../../../lib/weeklyMissionStore");
+const { createDraftsForMission } = require("../../../lib/weeklyMissionDrafts");
 
 export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
@@ -28,7 +29,7 @@ export default async function handler(req, res) {
   const tenantId = session.tenantId;
 
   try {
-    const { mission } = await generateWeeklyMissionForTenant({ tenantId });
+    const { mission, inputs } = await generateWeeklyMissionForTenant({ tenantId });
 
     if (req.method === "GET") {
       let record = getMissionRecord(tenantId, mission.weekStart);
@@ -67,12 +68,24 @@ export default async function handler(req, res) {
       });
     }
 
-    const result = await approveMission({ tenantId, mission });
+    const result = await approveMission({
+      tenantId,
+      mission,
+      onApprovedDrafts: async ({ mission: approvedMission }) =>
+        createDraftsForMission({
+          mission: approvedMission,
+          tenantId,
+          ownerUserId: session.userId,
+          products: inputs.products,
+          channels: inputs.channels,
+        }),
+    });
     return res.status(200).json({
       ok: true,
       mission,
       record: result.record,
       boardSynced: result.boardSynced,
+      drafts: result.record?.drafts || null,
       message: result.message,
     });
   } catch (err) {
