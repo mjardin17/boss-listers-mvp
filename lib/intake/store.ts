@@ -53,6 +53,8 @@ export type IntakeItem = {
   /** Explicit owner-entered Lounge price, preserved over automated price lookup. */
   manualPrice?: number | null;
   sku: string | null;
+  /** Set once this draft is live on eBay. A draft that has it is never posted again. */
+  ebayListing?: { id: string; url: string; listedAt: string } | null;
   log: IntakeLog[];
   error: string | null;
   createdAt: string;

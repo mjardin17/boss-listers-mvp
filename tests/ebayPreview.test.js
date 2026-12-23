@@ -15,7 +15,7 @@ const RULES = {
 };
 const POLICIES = {
   fulfillment_policy_id: "SHIP", payment_policy_id: "PAY", return_policy_id: "RET", merchant_location_key: "HOME",
-  names: { shipping: "Flat $5", payment: "Pay", returns: "30 days" }, needs_weight: false, shipping_choice: { why: "only", others: [] },
+  names: { shipping: "Flat $5", payment: "Pay", returns: "30 days" }, needs_weight: false, shipping_choice: { why: "only", options: [{ id: "SHIP", name: "Flat $5", by_weight: false }] },
 };
 const item = (draft = {}, over = {}) => ({
   id: "abcd1234-0000", tenantId: "t1", photos: ["https://img.test/1.jpg"], stage: "review", status: "approved",
@@ -46,6 +46,7 @@ test("the preview shows everything a buyer sees and only reads from eBay", async
     categoryId: "222", categoryName: "Diecast Cars", condition: "Used", details: [{ name: "Brand", value: "Hot Wheels" }],
     policies: { shipping: "Flat $5", payment: "Pay", returns: "30 days" },
     shippingNotes: ["It is the only shipping policy on your eBay account."],
+    shipping: { options: [{ id: "SHIP", name: "Flat $5", by_weight: false }], id: "SHIP", saved: false },
   });
   assert.deepEqual(calls.sort(), ["policies t1", "rules 222"]);
 });
@@ -108,6 +109,19 @@ test("the default shipping policy is used, and the choice is never silent", asyn
   assert.equal(unmarked.fulfillment_policy_id, "A");
   assert.deepEqual((await preview(item(), { policies: unmarked })).show.shippingNotes, ["eBay did not mark a default, so this is the first one it returned.", "Not used: Second."]);
 
+  // His saved choice beats the one eBay marks, and a choice eBay no longer has is never swapped for another.
+  const list = [ship("A", "First", false), ship("B", "Marked", true), ship("C", "Picked")];
+  const saved = await choose(list, { useDefaultShipping: true, savedShippingId: "C" });
+  assert.equal(saved.fulfillment_policy_id, "C");
+  const shown = (await preview(item(), { policies: saved })).show;
+  assert.equal(shown.policies.shipping, "Picked");
+  assert.deepEqual(shown.shippingNotes, ["You picked it for all drafts.", "Not used: First, Marked."]);
+  const gone = await preview(item(), { policies: await choose(list, { useDefaultShipping: true, savedShippingId: "OLD" }) });
+  assert.match(gone.problems[0].text, /no longer on your eBay account/);
+  assert.equal(gone.payload, null);
+  assert.equal(gone.send, null);
+  assert.equal(gone.show.shipping.options.length, 3); // still there to pick from
+
   // The posting paths that already exist keep the policy they have always used.
   assert.equal((await choose([ship("A", "First", false), ship("B", "Mine", true)], {})).fulfillment_policy_id, "A");
   await assert.rejects(choose([]), /missing: fulfillment_policy_id/);
@@ -117,7 +131,7 @@ test("the route: approved drafts of this account only, and nothing is sent to eB
   const env = { ...process.env };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ebay-preview-")), "items.json");
   t.after(() => { process.env = env; fs.rmSync(path.dirname(file), { recursive: true, force: true }); });
-  Object.assign(process.env, { INTAKE_FILE: file, EBAY_CLIENT_ID: "id", EBAY_CLIENT_SECRET: "secret", EBAY_ENVIRONMENT: "production", SUPABASE_URL: "https://db.test", SUPABASE_SERVICE_ROLE_KEY: "service" });
+  Object.assign(process.env, { INTAKE_FILE: file, EBAY_SETTINGS_FILE: path.join(path.dirname(file), "settings.json"), EBAY_CLIENT_ID: "id", EBAY_CLIENT_SECRET: "secret", EBAY_ENVIRONMENT: "production", SUPABASE_URL: "https://db.test", SUPABASE_SERVICE_ROLE_KEY: "service" });
   const saved = JSON.stringify([item({}, { id: "yes" }), item({}, { id: "not-yet", status: "needs_ok" }), item({}, { id: "theirs", tenantId: "t2" })]);
   fs.writeFileSync(file, saved);
 
@@ -160,11 +174,13 @@ test("the route: approved drafts of this account only, and nothing is sent to eB
   assert.equal(fs.readFileSync(file, "utf8"), saved); // the draft itself is untouched
 });
 
-test("one button, on approved drafts only, and no path from here to posting or stock sync", () => {
+test("one preview button on approved drafts, and no path from here to another site or stock sync", () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const page = read("components/BatchIntake.js");
   assert.equal(page.split("See what eBay will show").length, 2);
-  assert.match(page, /item\.status === "approved" && <button[^\n]*See what eBay will show/);
-  assert.doesNotMatch(read("components/EbayDraftPreview.js"), /<button|<a |fetch\(/);
-  for (const f of ["lib/intake/ebayDraft.ts", "pages/api/intake/ebay-preview.ts"]) assert.doesNotMatch(read(f), /inventorySync|multiPlatformPoster|socialMediaPosters|dryRun: false|PUBLISH_LIVE/);
+  assert.match(page, /item\.status === "approved" && !item\.ebayListing && <button[^\n]*See what eBay will show/);
+  assert.equal(read("components/EbayDraftPreview.js").split(">Post to eBay</button>").length, 2);
+  for (const f of ["lib/intake/ebayDraft.ts", "lib/intake/ebayPost.ts", "pages/api/intake/ebay-preview.ts", "pages/api/intake/ebay-post.ts", "pages/api/intake/ebay-shipping.ts"]) {
+    assert.doesNotMatch(read(f), /(require\(|from )"[^"]*(inventorySync|multiPlatformPoster|socialMediaPosters|loungeActivity|crossList)/i);
+  }
 });

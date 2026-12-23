@@ -15,24 +15,43 @@ only returned when there are no problems.
   checked against title, description, brand and item specifics.
 - Tests: `tests/ebayPreview.test.js` (fake eBay, no network).
 
+**Step 3: Post to eBay**
+- One "Post to eBay" button, inside "What eBay will show" on approved drafts. It is off while there are problems.
+  It asks first, naming the title, price, category and shipping policy.
+- `POST /api/intake/ebay-post { id, check }` -> `lib/intake/ebayPost.ts`. It runs `dryRunEbayDraft` again and
+  stops on any problem. `check` is a fingerprint of the exact eBay request the preview showed; if anything
+  changed since (price, policy, photo), nothing is posted and the new preview is shown.
+- No second listing: overlapping taps share one run, the listing is saved on the draft as
+  `ebayListing { id, url, listedAt }`, and the connector looks the SKU up on eBay before creating.
+- A listed draft shows "Listed on eBay" with a link instead of the buttons.
+- Posting counts as a "publish" for the free trial, like the other eBay posts.
+- Tests: `tests/ebayPost.test.js` (fake eBay in memory).
+
+Connector changes made for this (`lib/channels/apiConnectors.js`):
+- eBay answers "404, error 25713" for a SKU with no offer yet. That now means "none", not a failed lookup.
+  This applies to every path that posts through `createListing`.
+- `updateResumedOffer: true` replaces an unpublished offer left by an earlier try before publishing it, so an
+  old price can't go live. Only this feature turns it on.
+
 **Shipping policy rule**
-- The app has nowhere that saves a chosen shipping policy today, so the preview always uses the default.
-  If a setting is added, `resolvePolicies` in `lib/ebayPublishInputs.js` is where it must win over the default.
-- Default = the policy eBay marks as default, else the first one eBay returns (eBay has retired the mark).
+- The preview has a dropdown of the policies on the eBay account and "Use this one for all drafts". The choice is
+  saved per account in `data/ebay-settings.json` (git-ignored, `lib/ebaySettings.js`).
+- Order: saved choice, else the policy eBay marks as default, else the first one eBay returns.
 - The preview names the policy, says why it was picked and names the ones not used.
-- A policy that charges by weight is shown with a note and counts as a problem. No weight is guessed.
-- The older posting paths still use the first policy. Only this feature passes `useDefaultShipping`.
+- If the saved policy is gone from eBay, or the file can't be read, that is a problem. It never falls back quietly.
+- A policy that charges by weight is a problem, because drafts have no weight. No weight is guessed.
+- The older posting paths still use the first policy eBay returns.
 
 **Other sites**
-Nothing in this feature posts to another site or calls stock sync. A test checks this.
+Nothing in this feature posts to another site or calls stock sync. Tests check this.
 
 ## NEXT
 
-**Step 3: Post to eBay**
-- ONE "Post to eBay" button, approved drafts only, with a clear confirm.
-- Run `dryRunEbayDraft` again at post time and stop on any problem. Post that exact payload, with the
-  same policies the preview showed.
-- Go through `EbayConnector`. A second tap must not make a second listing.
-- eBay only: no other site, and no call to stock sync.
+**Step 4: sync link**
+- Link the draft's stock row (same SKU) to the new listing id, so the existing stock sync counts it. Until then the
+  sync's new-listing step holds the listing with "this SKU is already saved but not linked to the listing".
+- If the link can't be saved, the listing stays live and the draft says so, with a way to try again.
+- Drafts already listed in Step 3 need linking too; their id is in `ebayListing`.
+- Do not start a sync or touch other sites from here.
 
-Later: Step 4 sync link, Step 5 variation listings.
+Later: Step 5 variation listings. It must refuse drafts that already have `ebayListing`.
