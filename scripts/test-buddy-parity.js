@@ -1,0 +1,234 @@
+"use strict";
+
+// scripts/test-buddy-parity.js
+// Enforces Buddy feature parity across pages/, app/, pages/api/, and app/api/.
+//
+// FAILS when:
+//  - Any NEW action route in pages/api or app/api has neither a Buddy tool in
+//    lib/buddy/tools.ts nor an explicit entry with a concrete reason in
+//    PARITY_EXEMPTIONS (lib/buddy/parity.js).
+//  - Any exemption is missing a concrete reason.
+//  - Any route-to-tool mapping references a tool not registered in lib/buddy/tools.ts.
+//  - docs/buddy-parity.md drifts from the real pages and action routes on disk.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { loadTsModule, root } = require("./helpers/load-ts");
+const tools = loadTsModule("lib/buddy/tools.ts");
+const parity = require("../lib/buddy/parity");
+
+test("every Buddy tool in BUDDY_TOOL_NAMES is documented in TOOL_HELP and registered once", () => {
+  const names = tools.BUDDY_TOOL_NAMES;
+  assert.ok(Array.isArray(names) && names.length >= 30, "Expected at least 30 registered Buddy tools");
+  assert.equal(new Set(names).size, names.length, "Duplicate tool names in BUDDY_TOOL_NAMES");
+
+  const helpTools = new Set([...tools.TOOL_HELP.matchAll(/^- ([a-z_]+)\s+\{/gm)].map((m) => m[1]));
+  for (const name of names) {
+    assert.ok(helpTools.has(name), `Tool "${name}" is in BUDDY_TOOL_NAMES but missing from TOOL_HELP`);
+  }
+  for (const name of helpTools) {
+    assert.ok(names.includes(name), `Tool "${name}" is in TOOL_HELP but missing from BUDDY_TOOL_NAMES`);
+  }
+});
+
+test("every action route in pages/api and app/api has a Buddy tool, a reasoned exemption, or a frozen Step-1 MISSING entry", () => {
+  const actionRoutes = parity.scanActionRoutes(root);
+  assert.ok(actionRoutes.length > 0, "Expected action routes in pages/api and app/api");
+
+  const result = parity.evaluateActionRouteParity({
+    actionRoutes,
+    toolNames: tools.BUDDY_TOOL_NAMES,
+    coveredByRoute: tools.coveredActionRoutes(),
+  });
+
+  assert.deepEqual(
+    result.unknownTools,
+    [],
+    `BUDDY_TOOL_ROUTES references unregistered Buddy tool(s): ${JSON.stringify(result.unknownTools)}`,
+  );
+  assert.deepEqual(
+    result.invalidExemptions,
+    [],
+    `PARITY_EXEMPTIONS entries missing a concrete reason: ${JSON.stringify(result.invalidExemptions)}`,
+  );
+  assert.deepEqual(
+    result.duplicateClassifications,
+    [],
+    `Action routes classified in more than one list: ${JSON.stringify(result.duplicateClassifications)}`,
+  );
+  assert.deepEqual(
+    result.unmapped,
+    [],
+    `New action route(s) have neither a Buddy tool in lib/buddy/tools.ts nor a reasoned exemption in PARITY_EXEMPTIONS: ${result.unmapped
+      .map((r) => `${r.url} (${r.file})`)
+      .join(", ")}`,
+  );
+  assert.deepEqual(
+    result.staleCovered,
+    [],
+    `BUDDY_TOOL_ROUTES references deleted or non-action route(s): ${result.staleCovered.join(", ")}`,
+  );
+  assert.deepEqual(
+    result.staleExemptions,
+    [],
+    `PARITY_EXEMPTIONS references deleted or non-action route(s): ${result.staleExemptions.join(", ")}`,
+  );
+  assert.deepEqual(
+    result.staleMissing,
+    [],
+    `MISSING_ACTION_ROUTES references deleted or non-action route(s): ${result.staleMissing.join(", ")}`,
+  );
+  assert.equal(
+    result.missingExceeded,
+    false,
+    `MISSING_ACTION_ROUTES (${result.missingCount}) exceeded Step-1 ceiling (${result.maxMissing}); new features must ship with a Buddy tool or exemption.`,
+  );
+  assert.equal(result.ok, true);
+});
+
+test("parity check FAILS when a new action route has neither a Buddy tool nor a reasoned exemption", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "buddy-parity-"));
+  try {
+    // Create a fake Pages Router action route, a fake App Router action route, and a read-only GET route.
+    fs.mkdirSync(path.join(dir, "pages", "api", "new-feature"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "pages", "api", "new-feature", "run.js"),
+      'export default function handler(req, res) { if (req.method !== "POST") return res.status(405).end(); res.json({ ok: true }); }\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "pages", "api", "new-feature", "status.js"),
+      'export default function handler(req, res) { if (req.method !== "GET") return res.status(405).end(); res.json({ ok: true }); }\n',
+    );
+    fs.mkdirSync(path.join(dir, "app", "api", "fresh-action"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "app", "api", "fresh-action", "route.ts"),
+      "export async function POST() { return Response.json({ ok: true }); }\n",
+    );
+
+    const discovered = parity.scanActionRoutes(dir);
+    assert.deepEqual(
+      discovered.map((r) => r.url),
+      ["/api/fresh-action", "/api/new-feature/run"],
+      "Read-only GET route should not be flagged; both POST routes must be detected",
+    );
+
+    // 1. Neither Buddy tool nor exemption -> MUST FAIL.
+    const unmapped = parity.evaluateActionRouteParity({
+      actionRoutes: discovered,
+      toolNames: ["sample_tool"],
+      coveredByRoute: {},
+      exemptions: {},
+      knownMissing: {},
+      maxMissing: 0,
+    });
+    assert.equal(unmapped.ok, false);
+    assert.deepEqual(
+      unmapped.unmapped.map((r) => r.url),
+      ["/api/fresh-action", "/api/new-feature/run"],
+    );
+
+    // 2. Exemption with blank reason -> MUST FAIL.
+    const blankReason = parity.evaluateActionRouteParity({
+      actionRoutes: discovered,
+      toolNames: ["sample_tool"],
+      coveredByRoute: { "/api/new-feature/run": ["sample_tool"] },
+      exemptions: { "/api/fresh-action": { category: "webhook", reason: "" } },
+      knownMissing: {},
+      maxMissing: 0,
+    });
+    assert.equal(blankReason.ok, false);
+    assert.deepEqual(blankReason.invalidExemptions, ["/api/fresh-action"]);
+
+    // 3. Unknown Buddy tool name -> MUST FAIL.
+    const unknownTool = parity.evaluateActionRouteParity({
+      actionRoutes: discovered,
+      toolNames: ["sample_tool"],
+      coveredByRoute: { "/api/new-feature/run": ["ghost_tool"] },
+      exemptions: { "/api/fresh-action": { category: "webhook", reason: "External machine callback only." } },
+      knownMissing: {},
+      maxMissing: 0,
+    });
+    assert.equal(unknownTool.ok, false);
+    assert.deepEqual(unknownTool.unknownTools, [{ route: "/api/new-feature/run", tool: "ghost_tool" }]);
+
+    // 4. Dumping a new route into knownMissing beyond maxMissing -> MUST FAIL.
+    const grewBacklog = parity.evaluateActionRouteParity({
+      actionRoutes: discovered,
+      toolNames: ["sample_tool"],
+      coveredByRoute: { "/api/new-feature/run": ["sample_tool"] },
+      exemptions: {},
+      knownMissing: { "/api/fresh-action": { step: "Backlog", note: "Tried to sneak in" } },
+      maxMissing: 0,
+    });
+    assert.equal(grewBacklog.ok, false);
+    assert.equal(grewBacklog.missingExceeded, true);
+
+    // 5. Real Buddy tool + reasoned exemption -> PASSES.
+    const passing = parity.evaluateActionRouteParity({
+      actionRoutes: discovered,
+      toolNames: ["sample_tool"],
+      coveredByRoute: { "/api/new-feature/run": ["sample_tool"] },
+      exemptions: { "/api/fresh-action": { category: "webhook", reason: "External machine callback only." } },
+      knownMissing: {},
+      maxMissing: 0,
+    });
+    assert.equal(passing.ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("route scanners normalize Windows paths and detect mutating HTTP methods accurately", () => {
+  assert.equal(parity.normalizePath("pages\\api\\intake\\combine.ts"), "pages/api/intake/combine.ts");
+  assert.equal(parity.apiUrlFromFile("pages\\api\\card-vault\\[id]\\reel.js"), "/api/card-vault/[id]/reel");
+  assert.equal(parity.apiUrlFromFile("app\\api\\video-studio\\render\\route.ts"), "/api/video-studio/render");
+  assert.equal(parity.pageUrlFromFile("app\\video-drafts\\page.tsx"), "/video-drafts");
+  assert.equal(parity.pageUrlFromFile("pages\\inventory\\index.js"), "/inventory");
+
+  assert.equal(
+    parity.detectRouteMethods("pages/api/example.js", 'if (req.method !== "GET") return res.status(405).end();').isAction,
+    false,
+  );
+  assert.equal(
+    parity.detectRouteMethods("pages/api/example.js", 'if (req.method === "PATCH") return res.json({});').isAction,
+    true,
+  );
+  assert.equal(
+    parity.detectRouteMethods("app/api/example/route.ts", "export async function DELETE() { return new Response(); }").isAction,
+    true,
+  );
+  assert.equal(
+    parity.detectRouteMethods("app/api/example/route.ts", "export async function GET() { return new Response(); }").isAction,
+    false,
+  );
+});
+
+test("docs/buddy-parity.md lists every page in pages/ and app/ and every action route in pages/api and app/api", () => {
+  const docPath = path.join(root, "docs", "buddy-parity.md");
+  assert.ok(fs.existsSync(docPath), "docs/buddy-parity.md must exist");
+  const doc = fs.readFileSync(docPath, "utf8");
+
+  const pages = parity.scanPages(root);
+  const missingPages = pages.filter((p) => !doc.includes(`\`${p.url}\``) || !doc.includes(`\`${p.file}\``));
+  assert.deepEqual(
+    missingPages.map((p) => `${p.url} (${p.file})`),
+    [],
+    "docs/buddy-parity.md is missing page(s) from pages/ or app/",
+  );
+
+  const actionRoutes = parity.scanActionRoutes(root);
+  const missingActionRoutes = actionRoutes.filter((r) => !doc.includes(`\`${r.url}\``) || !doc.includes(`\`${r.file}\``));
+  assert.deepEqual(
+    missingActionRoutes.map((r) => `${r.url} (${r.file})`),
+    [],
+    "docs/buddy-parity.md is missing action route(s) from pages/api or app/api",
+  );
+
+  for (const route of Object.keys(parity.PARITY_EXEMPTIONS)) {
+    assert.ok(doc.includes(`\`${route}\``), `docs/buddy-parity.md must document exempt route ${route}`);
+  }
+});

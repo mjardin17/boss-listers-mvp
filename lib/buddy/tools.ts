@@ -107,6 +107,82 @@ const ALIASES: Record<string, string> = {
   ig: "instagram",
 };
 
+export const BUDDY_TOOL_NAMES = [
+  "lounge_summary",
+  "lounge_search",
+  "lounge_activity",
+  "send_to_lounge",
+  "propose_lounge_action",
+  "inventory_summary",
+  "inventory_search",
+  "broken_listings",
+  "sales_recent",
+  "propose_store_request",
+  "propose_store_edit",
+  "stale_inventory",
+  "price_check",
+  "bundle_suggestions",
+  "shipping_status",
+  "set_parcel",
+  "propose_daily_photo",
+  "propose_daily_short",
+  "video_suggestions",
+  "weekly_mission",
+  "promotion_capabilities",
+  "start_book_draft",
+  "make_manual_promo_draft",
+  "watcher_offers",
+  "short_suggestion",
+  "morning_money",
+  "open_page",
+  "propose_price",
+  "crosspost_draft",
+  "propose_post",
+  "set_label_cap",
+] as const;
+
+export type BuddyToolName = (typeof BUDDY_TOOL_NAMES)[number];
+
+/**
+ * Action routes in pages/api and app/api currently covered by Buddy tools in
+ * this registry (executed directly or via /api/buddy/confirm). Extend this map
+ * whenever a new Buddy tool is added in Steps 2–7.
+ */
+export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>> = {
+  propose_lounge_action: ["/api/intake/decide"],
+  propose_post: [
+    "/api/inventory/post-to-platforms",
+    "/api/channels/ebay/create-listing",
+    "/api/channels/etsy/create-listing",
+    "/api/channels/facebook/create-listing",
+    "/api/channels/whatnot/create-listing",
+    "/api/channels/bonanza/create-listing",
+  ],
+  crosspost_draft: [
+    "/api/inventory/post-to-platforms",
+    "/api/channels/etsy/create-listing",
+    "/api/channels/facebook/create-listing",
+    "/api/channels/whatnot/create-listing",
+  ],
+  propose_store_edit: ["/api/my-store"],
+  propose_store_request: ["/api/my-store"],
+  start_book_draft: ["/api/kdp/book-draft"],
+  propose_daily_photo: ["/api/buddy/ads"],
+  propose_daily_short: ["/api/social/post-video"],
+};
+
+/** Returns a map of action route -> list of Buddy tool names covering it. */
+export function coveredActionRoutes(): Record<string, BuddyToolName[]> {
+  const byRoute: Record<string, BuddyToolName[]> = {};
+  for (const [tool, routes] of Object.entries(BUDDY_TOOL_ROUTES) as [BuddyToolName, readonly string[] | undefined][]) {
+    for (const route of routes || []) {
+      if (!byRoute[route]) byRoute[route] = [];
+      if (!byRoute[route].includes(tool)) byRoute[route].push(tool);
+    }
+  }
+  return byRoute;
+}
+
 export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to use one):
 - lounge_summary {} : counts of Buddy Lounge items by stage and status, including items waiting on Josh.
 - lounge_search {"query":"item title or name","limit":10} : find a Lounge item by name; returns its exact id, stage, status and price.

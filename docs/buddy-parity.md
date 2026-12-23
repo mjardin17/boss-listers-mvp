@@ -1,0 +1,454 @@
+# BossListers Buddy Parity Map
+
+> **Single assistant rule:** Every Buddy tool lives in `lib/buddy/tools.ts` (`BUDDY_TOOL_NAMES`, `BUDDY_TOOL_ROUTES`, `TOOL_HELP`, `runTool`) and calls the **same** function or API route the app's button calls, with identical guards (`lib/listingGuards.js`, suggest-never-set pricing unless Joshua gave the number, one Confirm card only for actions that go live on a public site or spend money).
+
+Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`). Any **new** action route added to `pages/api` or `app/api` that has neither a Buddy tool in `lib/buddy/tools.ts` nor an explicit reasoned entry in `PARITY_EXEMPTIONS` (`lib/buddy/parity.js`) will **fail** the test.
+
+## Summary
+
+| Surface | Total | Covered by Buddy tool(s) | `open_page` only | Exempt | MISSING |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pages in `pages/` | 64 | 12 | 21 | 10 | 21 |
+| Pages in `app/` | 22 | 1 | 2 | 0 | 19 |
+| Action routes in `pages/api/` | 190 | 11 | — | 46 | 133 |
+| Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
+| **Total action routes** | **216** | **11** | — | **49** | **156** |
+
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **31**
+- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/`, **12** in `app/api/`
+- App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
+
+### MISSING Action Routes by Planned Step
+
+| Target Step | Missing Action Routes | Focus |
+| --- | ---: | --- |
+| Step 2 | 26 | Lounge & Listing tools (capture/add photos, edit title/price/specifics, variation grouping, approve, eBay preview, post) |
+| Step 3 | 21 | Video & Commercial tools (item video, stock commercial, roundup, draft approve/decline/schedule, eBay listing video) |
+| Step 4 | 2 | Photo Studio tools (remove background, pick background, crop & brighten) |
+| Step 5 | 24 | Account & Key tools (status, reconnect, YouTube channel, Key Station; never see/type passwords) |
+| Step 6 | 20 | Money & Sync tools (run sync now, counts per site, shipping plan, repricing review, weekly mission approve) |
+| Backlog (post-Step 6) | 63 | Card Brain / Vault / Intel, Assistant Inbox, Sourcing, Research, Dropship, Store Return, KDP Exports, Where-to-Post |
+
+---
+
+## 1. Pages in `pages/` (64)
+
+| Page URL | File | Buddy Tool(s) | Coverage Status |
+| --- | --- | --- | --- |
+| `/ai-settings` | `pages/ai-settings.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/app-customizer` | `pages/app-customizer.js` | MISSING | MISSING |
+| `/app-customizer-sales` | `pages/app-customizer-sales.js` | MISSING | MISSING |
+| `/assistant` | `pages/assistant.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/bible` | `pages/bible.js` | MISSING | MISSING |
+| `/buddy-live` | `pages/buddy-live.js` | `open_page`, `morning_money`, `set_label_cap` | COVERED (partial — see action routes) |
+| `/buddy-memory` | `pages/buddy-memory.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/buy-offer` | `pages/buy-offer.js` | MISSING | MISSING |
+| `/capture` | `pages/capture.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/card-scan` | `pages/card-scan.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/card-scanner` | `pages/card-scanner.js` | MISSING | MISSING |
+| `/card-vault` | `pages/card-vault.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/cards` | `pages/cards.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/channels` | `pages/channels.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/channels/amazon-callback` | `pages/channels/amazon-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
+| `/channels/create-listing` | `pages/channels/create-listing.js` | `open_page`, `propose_post`, `crosspost_draft`, `price_check` | COVERED (partial — see action routes) |
+| `/channels/ebay-callback` | `pages/channels/ebay-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
+| `/channels/etsy-callback` | `pages/channels/etsy-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
+| `/channels/shopify-callback` | `pages/channels/shopify-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
+| `/channels/tiktok-shop-callback` | `pages/channels/tiktok-shop-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
+| `/checker` | `pages/checker.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `send_to_lounge` | COVERED (partial — see action routes) |
+| `/connected-accounts` | `pages/connected-accounts.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/costs` | `pages/costs.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/creator` | `pages/creator.js` | MISSING | MISSING |
+| `/demand-factory` | `pages/demand-factory.js` | MISSING | MISSING |
+| `/dropship` | `pages/dropship.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/gift-cards` | `pages/gift-cards.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/google-visibility` | `pages/google-visibility.js` | MISSING | MISSING |
+| `/history` | `pages/history.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/home` | `pages/home.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/inbox` | `pages/inbox.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/inventory` | `pages/inventory/index.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `broken_listings` | COVERED (partial — see action routes) |
+| `/inventory/add-product` | `pages/inventory/add-product.js` | MISSING | MISSING |
+| `/item-timeline` | `pages/item-timeline.js` | MISSING | MISSING |
+| `/kdp-book-engine` | `pages/kdp-book-engine.js` | `start_book_draft` | PARTIAL (no `open_page`) |
+| `/listofa` | `pages/listofa.js` | MISSING | MISSING |
+| `/login` | `pages/login.js` | — | EXEMPT (Authentication sign-in screen; Buddy never sees passwords) |
+| `/mission` | `pages/mission.js` | `open_page`, `weekly_mission` | COVERED (partial — see action routes) |
+| `/my-store` | `pages/my-store.js` | `open_page`, `propose_store_edit`, `propose_store_request`, `propose_daily_photo`, `propose_daily_short`, `make_manual_promo_draft`, `promotion_capabilities` | COVERED (partial — see action routes) |
+| `/my-store-attribution` | `pages/my-store-attribution.js` | MISSING | MISSING |
+| `/my-store/attribution` | `pages/my-store/attribution.js` | MISSING | MISSING |
+| `/omni-lister` | `pages/omni-lister.js` | MISSING | MISSING |
+| `/orders` | `pages/orders.js` | `open_page`, `sales_recent`, `morning_money`, `shipping_status` | COVERED (partial — see action routes) |
+| `/post` | `pages/post.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
+| `/post-checker` | `pages/post-checker.js` | MISSING | MISSING |
+| `/privacy` | `pages/privacy.js` | — | EXEMPT (Public static legal document) |
+| `/research` | `pages/research.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/set-intelligence` | `pages/set-intelligence.js` | MISSING | MISSING |
+| `/setup-guide` | `pages/setup-guide.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/signin` | `pages/signin.js` | MISSING | MISSING |
+| `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities` | COVERED (partial — see action routes) |
+| `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/start` | `pages/start.js` | MISSING | MISSING |
+| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `set_parcel`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check` | COVERED (partial — see action routes) |
+| `/store-return` | `pages/store-return.js` | MISSING | MISSING |
+| `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
+| `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
+| `/storefronts-all` | `pages/storefronts-all.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/styleframe` | `pages/styleframe.js` | MISSING | MISSING |
+| `/tcgplayer-upload` | `pages/tcgplayer-upload.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/terms` | `pages/terms.js` | — | EXEMPT (Public static legal document) |
+| `/tiktok-demo` | `pages/tiktok-demo.js` | — | EXEMPT (Static OAuth app review demo page) |
+| `/whatnot/show-prep` | `pages/whatnot/show-prep.js` | MISSING | MISSING |
+
+---
+
+## 2. Pages in `app/` (22)
+
+| Page URL | File | Buddy Tool(s) | Coverage Status |
+| --- | --- | --- | --- |
+| `/` | `app/page.tsx` | MISSING | MISSING |
+| `/aurafit` | `app/aurafit/page.tsx` | MISSING | MISSING |
+| `/card-brain` | `app/card-brain/page.tsx` | MISSING | MISSING |
+| `/dashboard` | `app/dashboard/page.tsx` | MISSING | MISSING |
+| `/dashboard/analytics` | `app/dashboard/analytics/page.tsx` | MISSING | MISSING |
+| `/dashboard/command-center` | `app/dashboard/command-center/page.tsx` | MISSING | MISSING |
+| `/dashboard/execution` | `app/dashboard/execution/page.tsx` | MISSING | MISSING |
+| `/dashboard/inventory` | `app/dashboard/inventory/page.tsx` | MISSING | MISSING |
+| `/dashboard/listings` | `app/dashboard/listings/page.tsx` | MISSING | MISSING |
+| `/dashboard/opportunities` | `app/dashboard/opportunities/page.tsx` | MISSING | MISSING |
+| `/dashboard/publishing` | `app/dashboard/publishing/page.tsx` | MISSING | MISSING |
+| `/dashboard/risks` | `app/dashboard/risks/page.tsx` | MISSING | MISSING |
+| `/dashboard/sourcing` | `app/dashboard/sourcing/page.tsx` | MISSING | MISSING |
+| `/keyword-research` | `app/keyword-research/page.tsx` | MISSING | MISSING |
+| `/keyword-research/council` | `app/keyword-research/council/page.tsx` | MISSING | MISSING |
+| `/keyword-research/niches` | `app/keyword-research/niches/page.tsx` | MISSING | MISSING |
+| `/keyword-research/saved` | `app/keyword-research/saved/page.tsx` | MISSING | MISSING |
+| `/upload` | `app/upload/page.tsx` | MISSING | MISSING |
+| `/video-calendar` | `app/video-calendar/page.tsx` | `open_page` | `open_page` only (action tools MISSING) |
+| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page` | `open_page` only (action tools MISSING) |
+| `/video-scoreboard` | `app/video-scoreboard/page.tsx` | `open_page`, `video_suggestions` | COVERED (partial — see action routes) |
+| `/video-studio` | `app/video-studio/page.tsx` | MISSING | MISSING |
+
+---
+
+## 3. Action Routes in `pages/api/` (190)
+
+| Action Route | Methods | File | Buddy Tool / Status |
+| --- | --- | --- | --- |
+| `/api/ads-webhook` | POST | `pages/api/ads-webhook.js` | EXEMPT (webhook): Signed external store attribution webhook; machine-to-machine only. |
+| `/api/app-customizer/build` | POST | `pages/api/app-customizer/build.js` | MISSING (Backlog) — Build a customized app copy. |
+| `/api/app-customizer/checkout` | POST | `pages/api/app-customizer/checkout.js` | EXEMPT (checkout-public): Stripe subscription checkout; Buddy never enters payment or card details. |
+| `/api/app-customizer/report-error` | POST | `pages/api/app-customizer/report-error.js` | EXEMPT (s2s-bridge): Machine-to-machine error telemetry from deployed copies (x-copy-report-token). |
+| `/api/app-customizer/styles` | GET, POST | `pages/api/app-customizer/styles.js` | MISSING (Backlog) — Save App Customizer style preset. |
+| `/api/app-customizer/webhook` | POST | `pages/api/app-customizer/webhook.js` | EXEMPT (webhook): External Stripe webhook for App Customizer; machine-to-machine only. |
+| `/api/assistant/conversation` | POST | `pages/api/assistant/conversation.ts` | MISSING (Backlog) — Update Jardins Assistant buyer conversation state. |
+| `/api/assistant/decision` | POST | `pages/api/assistant/decision.ts` | MISSING (Backlog) — Approve/decline a Jardins Assistant buyer reply draft. |
+| `/api/assistant/draft` | POST | `pages/api/assistant/draft.ts` | MISSING (Backlog) — Generate a Jardins Assistant buyer reply draft. |
+| `/api/assistant/promises` | GET, POST | `pages/api/assistant/promises.ts` | MISSING (Backlog) — Create or resolve a buyer promise. |
+| `/api/assistant/settings` | GET, POST | `pages/api/assistant/settings.ts` | MISSING (Backlog) — Update Jardins Assistant voice/reply settings. |
+| `/api/buddy/ads` | GET, POST | `pages/api/buddy/ads.js` | `propose_daily_photo` |
+| `/api/buddy/browser` | GET, POST | `pages/api/buddy/browser.js` | MISSING (Backlog) — Run/manage Buddy saved browser skills. |
+| `/api/buddy/builders` | GET, POST | `pages/api/buddy/builders.js` | MISSING (Backlog) — Partial: open/send works in chat.ts; create/delete saved builder chats missing. |
+| `/api/buddy/chat` | POST | `pages/api/buddy/chat.ts` | EXEMPT (buddy-runtime): Buddy chat runtime entry point itself (dispatches lib/buddy/tools.ts). |
+| `/api/buddy/confirm` | POST | `pages/api/buddy/confirm.ts` | EXEMPT (buddy-runtime): Buddy Confirm-card execution runtime itself. |
+| `/api/buddy/history` | GET, POST, DELETE | `pages/api/buddy/history.ts` | EXEMPT (buddy-runtime): Internal Buddy chat history persistence used by the chat UI. |
+| `/api/buddy/lessons` | GET, POST | `pages/api/buddy/lessons.ts` | EXEMPT (buddy-runtime): Internal Buddy correction-lesson store written automatically by chat. |
+| `/api/buddy/memory` | GET, POST, DELETE | `pages/api/buddy/memory.js` | EXEMPT (buddy-runtime): Internal Buddy memory store read and written automatically by chat. |
+| `/api/buddy/offers` | GET, POST | `pages/api/buddy/offers.js` | MISSING (Step 6) — Create or toggle Best Offer auto-responder rules. |
+| `/api/buddy/photo` | POST | `pages/api/buddy/photo.ts` | MISSING (Step 2) — Photo-to-draft analysis (chat attachment flow exists; no direct Buddy tool yet). |
+| `/api/buddy/repeat-buyer-preference` | POST | `pages/api/buddy/repeat-buyer-preference.ts` | MISSING (Backlog) — Mark a repeat buyer as opted out. |
+| `/api/buddy/repricing` | GET, POST | `pages/api/buddy/repricing.js` | MISSING (Step 6) — Review, configure margin floor, approve/decline/undo repricing proposals. |
+| `/api/buddy/variation` | POST | `pages/api/buddy/variation.ts` | MISSING (Step 2) — Photo chunk analysis and variation grouping (handoff only; no Buddy tool yet). |
+| `/api/card-batch` | GET, POST | `pages/api/card-batch/index.ts` | MISSING (Backlog) — Upload a batch of scanned trading cards. |
+| `/api/card-batch/[id]` | PATCH | `pages/api/card-batch/[id].ts` | MISSING (Backlog) — Edit a scanned card review row. |
+| `/api/card-batch/identify` | POST | `pages/api/card-batch/identify.ts` | MISSING (Backlog) — Identify scanned card crops via catalogs. |
+| `/api/card-brain/actions` | POST | `pages/api/card-brain/actions.ts` | MISSING (Backlog) — Execute a Card Brain batch action. |
+| `/api/card-brain/corrections` | POST, PATCH, DELETE | `pages/api/card-brain/corrections.ts` | MISSING (Backlog) — Add, edit, or delete Card Brain identification corrections. |
+| `/api/card-brain/graded-finder` | GET, POST, PUT | `pages/api/card-brain/graded-finder.js` | MISSING (Backlog) — Run or configure Card Brain 'Worth grading?' finder. |
+| `/api/card-intel/buy-offer-intake` | POST | `pages/api/card-intel/buy-offer-intake.ts` | MISSING (Backlog) — Ingest cards into buy-offer calculator. |
+| `/api/card-intel/buy-offers` | GET, POST, PATCH, DELETE | `pages/api/card-intel/buy-offers.ts` | MISSING (Backlog) — Create, update, or delete card buy offers. |
+| `/api/card-intel/manual-prices` | GET, POST | `pages/api/card-intel/manual-prices.ts` | MISSING (Backlog) — Save manual card price overrides. |
+| `/api/card-intel/price-check` | POST | `pages/api/card-intel/price-check.ts` | MISSING (Backlog) — Run card-specific comps price check. |
+| `/api/card-intel/pull-rates` | GET, POST | `pages/api/card-intel/pull-rates.ts` | MISSING (Backlog) — Add or look up set pull rates. |
+| `/api/card-intel/rules` | GET, PUT | `pages/api/card-intel/rules.ts` | MISSING (Backlog) — Update card intel buying/pricing rules. |
+| `/api/card-intel/set-lookup` | POST | `pages/api/card-intel/set-lookup.ts` | MISSING (Backlog) — Look up trading card set intelligence. |
+| `/api/card-vault` | GET, POST | `pages/api/card-vault/index.js` | MISSING (Backlog) — Add a card to Card Vault. |
+| `/api/card-vault/[id]/list-this` | POST | `pages/api/card-vault/[id]/list-this.js` | MISSING (Backlog) — Create a listing draft from a vaulted card. |
+| `/api/card-vault/[id]/reel` | GET, POST | `pages/api/card-vault/[id]/reel.js` | MISSING (Step 3) — Generate a Card Showcase reel for a vaulted card. |
+| `/api/card-vault/value` | GET, POST | `pages/api/card-vault/value.js` | MISSING (Backlog) — Refresh Card Vault valuation. |
+| `/api/channel-videos` | GET, PUT | `pages/api/channel-videos/index.js` | MISSING (Step 3) — Update channel-to-category video routing. |
+| `/api/channels/amazon/callback` | POST | `pages/api/channels/amazon/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/amazon/disconnect` | POST | `pages/api/channels/amazon/disconnect.js` | MISSING (Step 5) — Disconnect Amazon account. |
+| `/api/channels/bonanza/create-listing` | POST | `pages/api/channels/bonanza/create-listing.js` | `propose_post` |
+| `/api/channels/bonanza/fetch-token` | POST | `pages/api/channels/bonanza/fetch-token.js` | MISSING (Step 5) — Start Bonanza account connection (returns auth URL, never exposes token). |
+| `/api/channels/ebay/account-deletion` | GET, POST | `pages/api/channels/ebay/account-deletion.js` | EXEMPT (webhook): eBay Marketplace Account Deletion compliance webhook; external callback only. |
+| `/api/channels/ebay/best-offers` | GET, POST | `pages/api/channels/ebay/best-offers.js` | MISSING (Step 6) — Respond to pending eBay Best Offers. |
+| `/api/channels/ebay/callback` | POST | `pages/api/channels/ebay/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/ebay/card-draft-preview` | POST | `pages/api/channels/ebay/card-draft-preview.js` | MISSING (Step 2) — Preview 'What eBay will show' for a card draft. |
+| `/api/channels/ebay/create-listing` | POST | `pages/api/channels/ebay/create-listing.js` | `propose_post` |
+| `/api/channels/ebay/disconnect` | POST | `pages/api/channels/ebay/disconnect.js` | MISSING (Step 5) — Disconnect eBay account. |
+| `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | MISSING (Step 3) — Attach or manage video on an eBay listing. |
+| `/api/channels/ebay/listing-video-upload` | POST | `pages/api/channels/ebay/listing-video-upload.js` | MISSING (Step 3) — Upload video file to eBay listing. |
+| `/api/channels/ebay/sync` | GET, POST | `pages/api/channels/ebay/sync.js` | MISSING (Step 6) — Run eBay inventory/order sync now. |
+| `/api/channels/etsy/callback` | POST | `pages/api/channels/etsy/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/etsy/create-listing` | POST | `pages/api/channels/etsy/create-listing.js` | `propose_post`, `crosspost_draft` |
+| `/api/channels/etsy/disconnect` | POST | `pages/api/channels/etsy/disconnect.js` | MISSING (Step 5) — Disconnect Etsy account. |
+| `/api/channels/facebook/create-listing` | POST | `pages/api/channels/facebook/create-listing.js` | `propose_post`, `crosspost_draft` |
+| `/api/channels/facebook/test` | POST | `pages/api/channels/facebook/test.js` | MISSING (Step 5) — Test Facebook connection. |
+| `/api/channels/manual-package` | POST | `pages/api/channels/manual-package.js` | MISSING (Step 2) — Build manual marketplace copy-paste listing package. |
+| `/api/channels/manual-status` | POST | `pages/api/channels/manual-status.js` | MISSING (Step 2) — Mark manual marketplace listing status. |
+| `/api/channels/payhip/webhook` | POST | `pages/api/channels/payhip/webhook.js` | EXEMPT (webhook): External Payhip sale webhook; machine-to-machine only. |
+| `/api/channels/pinterest/boards` | GET, POST, PATCH | `pages/api/channels/pinterest/boards.js` | MISSING (Step 5) — Create/select Pinterest board. |
+| `/api/channels/pinterest/disconnect` | POST | `pages/api/channels/pinterest/disconnect.js` | MISSING (Step 5) — Disconnect Pinterest account. |
+| `/api/channels/shopify/callback` | POST | `pages/api/channels/shopify/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/shopify/disconnect` | POST | `pages/api/channels/shopify/disconnect.js` | MISSING (Step 5) — Disconnect Shopify account. |
+| `/api/channels/test` | POST | `pages/api/channels/test.js` | MISSING (Step 5) — Test a selling-site connection. |
+| `/api/channels/tiktok-shop/callback` | POST | `pages/api/channels/tiktok-shop/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/tiktok-shop/disconnect` | POST | `pages/api/channels/tiktok-shop/disconnect.js` | MISSING (Step 5) — Disconnect TikTok Shop account. |
+| `/api/channels/whatnot/connect` | POST | `pages/api/channels/whatnot/connect.js` | MISSING (Step 5) — Connect Whatnot account (Key Station / guided connect, never expose secrets). |
+| `/api/channels/whatnot/create-listing` | POST | `pages/api/channels/whatnot/create-listing.js` | `propose_post`, `crosspost_draft` |
+| `/api/channels/whatnot/disconnect` | POST | `pages/api/channels/whatnot/disconnect.js` | MISSING (Step 5) — Disconnect Whatnot account. |
+| `/api/channels/whatnot/settings` | POST | `pages/api/channels/whatnot/settings.js` | MISSING (Step 5) — Update non-secret Whatnot draft defaults. |
+| `/api/checker` | GET, POST | `pages/api/checker.ts` | MISSING (Step 5) — Run live Checker connection/health pass. |
+| `/api/costs` | GET, POST | `pages/api/costs.js` | MISSING (Step 6) — Add or update item costs and business expenses. |
+| `/api/costs/import` | POST | `pages/api/costs/import.js` | MISSING (Step 6) — Import costs CSV. |
+| `/api/costs/profit` | GET, POST | `pages/api/costs/profit.js` | MISSING (Step 6) — Recalculate true profit ledger. |
+| `/api/creator-analytics` | GET, POST | `pages/api/creator-analytics.js` | MISSING (Step 3) — Record/refresh creator video analytics. |
+| `/api/creator-publish-queue` | GET, POST | `pages/api/creator-publish-queue.js` | MISSING (Step 3) — Queue, approve, or schedule creator publish items. |
+| `/api/creator-routing` | GET, POST | `pages/api/creator-routing.js` | MISSING (Step 3) — Configure creator channel routing rules. |
+| `/api/cron/checker` | GET, POST | `pages/api/cron/checker.ts` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); user-facing check is /api/checker. |
+| `/api/cron/launch-check` | POST | `pages/api/cron/launch-check.js` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); machine-only health job. |
+| `/api/cron/morning-run` | GET, POST | `pages/api/cron/morning-run.ts` | EXEMPT (cron): Scheduled daily cron trigger (cron-secret gated); individual tasks have user-facing routes. |
+| `/api/cron/post-check` | POST | `pages/api/cron/post-check.js` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); user-facing route is /api/post-check/run. |
+| `/api/cron/signin-watcher` | POST | `pages/api/cron/signin-watcher.js` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); user-facing route is /api/signin/check-all. |
+| `/api/cron/social-connections` | POST | `pages/api/cron/social-connections.js` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); user-facing social status lives under /api/social/*. |
+| `/api/cron/stock-sync` | POST | `pages/api/cron/stock-sync.js` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); user-facing sync lives under /api/inventory/sync-*. |
+| `/api/cron/store-return` | POST | `pages/api/cron/store-return.js` | EXEMPT (cron): Scheduled cron trigger (cron-secret gated); machine-only background job. |
+| `/api/cron/weekly-video-calendar` | POST | `pages/api/cron/weekly-video-calendar.js` | EXEMPT (cron): Scheduled Monday cron trigger (cron-secret gated); user-facing route is /api/video-calendar. |
+| `/api/demand-factory` | GET, POST | `pages/api/demand-factory/index.js` | MISSING (Backlog) — Run Demand Factory signal job. |
+| `/api/dropship/cron` | POST | `pages/api/dropship/cron.js` | EXEMPT (cron): Scheduled dropship monitor cron trigger (cron-secret gated); user-facing route is /api/dropship/monitor. |
+| `/api/dropship/find` | POST | `pages/api/dropship/find.js` | MISSING (Backlog) — Search dropship candidate products. |
+| `/api/dropship/import` | POST | `pages/api/dropship/import.js` | MISSING (Backlog) — Import a dropship product draft. |
+| `/api/dropship/monitor` | GET, POST | `pages/api/dropship/monitor.js` | MISSING (Backlog) — Run dropship price/stock monitor. |
+| `/api/dropship/orders` | GET, POST | `pages/api/dropship/orders.js` | MISSING (Backlog) — Update dropship order status. |
+| `/api/empire/ads/[decision]` | POST | `pages/api/empire/ads/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/ads. |
+| `/api/empire/books/draft` | POST | `pages/api/empire/books/draft.js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/kdp/book-draft. |
+| `/api/empire/builders` | GET, POST | `pages/api/empire/builders.js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/builders. |
+| `/api/empire/bundles/[decision]` | POST | `pages/api/empire/bundles/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers confirmation runs via /api/buddy/confirm. |
+| `/api/empire/event` | GET, POST | `pages/api/empire/event.js` | EXEMPT (s2s-bridge): Server-to-server Empire OS event ingest (X-Empire-Key); machine-to-machine only. |
+| `/api/empire/item-edit` | POST | `pages/api/empire/item-edit.js` | EXEMPT (s2s-bridge): Server-to-server Shelfline item-edit bridge (X-Empire-Key); BossListers route is /api/stock. |
+| `/api/empire/messages/[decision]` | POST | `pages/api/empire/messages/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/assistant/decision. |
+| `/api/empire/repricing/[decision]` | POST | `pages/api/empire/repricing/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/repricing. |
+| `/api/empire/shipping/[decision]` | POST | `pages/api/empire/shipping/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers confirmation runs via /api/buddy/confirm. |
+| `/api/empire/stock/add` | POST | `pages/api/empire/stock/add.js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/stock. |
+| `/api/intake` | GET, POST | `pages/api/intake/index.ts` | MISSING (Step 2) — Add a photo item to Buddy Lounge intake. |
+| `/api/intake/bulk` | POST | `pages/api/intake/bulk.ts` | MISSING (Step 2) — Bulk-add photo sets to Buddy Lounge intake. |
+| `/api/intake/combine` | POST | `pages/api/intake/combine.ts` | MISSING (Step 2) — Group named Lounge drafts into one variation listing draft. |
+| `/api/intake/decide` | POST | `pages/api/intake/decide.ts` | `propose_lounge_action` |
+| `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | MISSING (Step 2) — Edit, approve, or split Lounge variation group drafts. |
+| `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | MISSING (Step 2) — Apply matched eBay listing setup (title/category/condition/specifics) to a draft. |
+| `/api/intake/run` | POST | `pages/api/intake/run.ts` | MISSING (Step 2) — Advance queued Lounge items through intake pipeline. |
+| `/api/inventory` | GET, POST | `pages/api/inventory.js` | MISSING (Step 2) — Create/publish a generated listing into tenant inventory. |
+| `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | MISSING (Step 2) — Analyze product image into draft fields. |
+| `/api/inventory/ebay-webhook` | GET, POST | `pages/api/inventory/ebay-webhook.js` | EXEMPT (webhook): External eBay notification webhook; machine-to-machine only. |
+| `/api/inventory/post-to-platforms` | POST | `pages/api/inventory/post-to-platforms.js` | `propose_post`, `crosspost_draft` |
+| `/api/inventory/sync-ebay` | POST | `pages/api/inventory/sync-ebay.js` | MISSING (Step 6) — Run eBay stock sync now. |
+| `/api/inventory/sync-facebook` | POST | `pages/api/inventory/sync-facebook.js` | MISSING (Step 6) — Run Facebook stock sync now. |
+| `/api/inventory/sync-instagram` | POST | `pages/api/inventory/sync-instagram.js` | MISSING (Step 6) — Run Instagram stock sync now. |
+| `/api/inventory/sync-shopify` | POST | `pages/api/inventory/sync-shopify.js` | MISSING (Step 6) — Run Shopify inbound stock sync. |
+| `/api/inventory/sync-shopify-outbound` | POST | `pages/api/inventory/sync-shopify-outbound.js` | MISSING (Step 6) — Push stock to Shopify. |
+| `/api/item-timeline/pinterest` | POST | `pages/api/item-timeline/pinterest.js` | MISSING (Backlog) — Choose Pinterest board and authorize item timeline step. |
+| `/api/item-timeline/retry` | POST | `pages/api/item-timeline/retry.js` | MISSING (Backlog) — Retry a failed Item Follower timeline step. |
+| `/api/kdp/book-draft` | POST | `pages/api/kdp/book-draft.ts` | `start_book_draft` |
+| `/api/keyword-funnel` | GET, POST | `pages/api/keyword-funnel.js` | MISSING (Backlog) — Run/save keyword funnel analysis. |
+| `/api/listings/variation-drafts` | GET, POST, DELETE | `pages/api/listings/variation-drafts.js` | MISSING (Step 2) — Save, edit, or delete variation listing drafts. |
+| `/api/listofa/tools` | POST | `pages/api/listofa/tools.js` | MISSING (Backlog) — Run Listofa helper tools. |
+| `/api/meta/catalog-refresh` | POST | `pages/api/meta/catalog-refresh.js` | MISSING (Step 6) — Refresh Meta commerce catalog. |
+| `/api/mission` | GET, POST | `pages/api/mission/index.js` | MISSING (Step 6) — Partial: weekly_mission reads it; approving/declining weekly mission from chat is missing. |
+| `/api/my-store` | GET, POST | `pages/api/my-store.js` | `propose_store_edit`, `propose_store_request` |
+| `/api/omni-lister/analyze` | POST | `pages/api/omni-lister/analyze.js` | MISSING (Step 2) — Omni-lister image analysis into listing fields. |
+| `/api/omni-lister/commercial-sites` | POST | `pages/api/omni-lister/commercial-sites.js` | MISSING (Step 3) — Render per-site local product commercials. |
+| `/api/omni-lister/copywrite` | POST | `pages/api/omni-lister/copywrite.js` | MISSING (Step 2) — Generate marketplace listing copy. |
+| `/api/omni-lister/cut-commercials` | POST | `pages/api/omni-lister/cut-commercials.js` | MISSING (Step 3) — Cut/edit item or roundup commercials. |
+| `/api/omni-lister/ingest-url` | POST | `pages/api/omni-lister/ingest-url.js` | MISSING (Step 2) — Ingest product URL into omni-lister draft. |
+| `/api/omni-lister/remove-bg` | POST | `pages/api/omni-lister/remove-bg.js` | MISSING (Step 4) — Remove photo background (Photo Studio). |
+| `/api/omni-lister/save` | POST | `pages/api/omni-lister/save.js` | MISSING (Step 2) — Save omni-lister draft to inventory. |
+| `/api/omni-lister/styleframe` | GET, POST | `pages/api/omni-lister/styleframe.js` | MISSING (Step 4) — Apply Styleframe background/crop/brighten preset. |
+| `/api/orders/[id]` | GET, PATCH | `pages/api/orders/[id].js` | MISSING (Step 6) — Update order tracking/fulfillment details. |
+| `/api/outpost/checkout` | POST | `pages/api/outpost/checkout.js` | EXEMPT (checkout-public): Public guest buyer Stripe checkout on Jardins Outpost; customer-facing only. |
+| `/api/outpost/webhook` | POST | `pages/api/outpost/webhook.js` | EXEMPT (webhook): External Stripe webhook for Jardins Outpost; machine-to-machine only. |
+| `/api/post-check/retry` | POST | `pages/api/post-check/retry.js` | MISSING (Step 6) — Retry a failed marketplace post from Post Checker. |
+| `/api/post-check/run` | POST | `pages/api/post-check/run.js` | MISSING (Step 6) — Run Post Checker audit across channels. |
+| `/api/post-everything` | POST | `pages/api/post-everything.js` | MISSING (Step 2) — Multi-marketplace photo-to-listing publish flow. |
+| `/api/research/card` | POST | `pages/api/research/card.js` | MISSING (Backlog) — Run trading card research lookup. |
+| `/api/research/draft` | POST | `pages/api/research/draft.js` | MISSING (Backlog) — Turn research result into a draft. |
+| `/api/research/market` | GET, POST | `pages/api/research/market.js` | MISSING (Backlog) — Run market research scan. |
+| `/api/research/run` | GET, POST | `pages/api/research/run.js` | MISSING (Backlog) — Run product research job. |
+| `/api/research/sellability` | POST | `pages/api/research/sellability.js` | MISSING (Backlog) — Score item sellability. |
+| `/api/setup/auto-sync` | POST | `pages/api/setup/auto-sync.js` | MISSING (Step 5) — Toggle automatic inventory sync setting. |
+| `/api/setup/first-sync` | POST | `pages/api/setup/first-sync.js` | MISSING (Step 5) — Run initial onboarding sync. |
+| `/api/setup/help` | POST | `pages/api/setup/help.js` | MISSING (Step 5) — Ask setup guide helper. |
+| `/api/setup/progress` | POST | `pages/api/setup/progress.js` | MISSING (Step 5) — Record setup checklist progress. |
+| `/api/shelfline/drafts` | POST | `pages/api/shelfline/drafts/index.js` | MISSING (Step 3) — Send approved video draft to Shelfline. |
+| `/api/shelfline/settings` | GET, PUT | `pages/api/shelfline/settings.js` | MISSING (Step 5) — Configure Shelfline connection settings. |
+| `/api/signin/browser` | POST | `pages/api/signin/browser.js` | MISSING (Step 5) — Open Buddy browser to a site sign-in page (Buddy never types passwords). |
+| `/api/signin/check` | POST | `pages/api/signin/check.js` | MISSING (Step 5) — Check sign-in status for one site. |
+| `/api/signin/check-all` | POST | `pages/api/signin/check-all.js` | MISSING (Step 5) — Check sign-in status across all sites. |
+| `/api/signin/signout-everywhere` | POST | `pages/api/signin/signout-everywhere.js` | MISSING (Step 5) — Sign out of saved browser sessions everywhere. |
+| `/api/social/disconnect` | POST | `pages/api/social/disconnect.js` | MISSING (Step 5) — Disconnect a social media account. |
+| `/api/social/make-commercial` | GET, POST | `pages/api/social/make-commercial.js` | MISSING (Step 3) — Create an item video/commercial locally. |
+| `/api/social/post-video` | GET, POST | `pages/api/social/post-video.js` | `propose_daily_short` |
+| `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
+| `/api/stock` | GET, POST | `pages/api/stock.js` | MISSING (Step 2) — Partial: propose_price & set_parcel exist; add, edit title/specifics, approve, archive, restore, add photo missing. |
+| `/api/stock-alert-settings` | GET, PUT | `pages/api/stock-alert-settings.js` | MISSING (Step 6) — Update stock alert thresholds and email settings. |
+| `/api/stock-alerts` | GET, POST | `pages/api/stock-alerts.js` | MISSING (Step 6) — Acknowledge/resolve stock alerts. |
+| `/api/stock-commercials` | GET, PUT, DELETE | `pages/api/stock-commercials/index.js` | MISSING (Step 3) — Create/manage stock commercials (category, style, banner). |
+| `/api/store-return/checkout-complete` | POST | `pages/api/store-return/checkout-complete.js` | EXEMPT (s2s-bridge): Server-to-server Outpost storefront thank-you lookup (store API key). |
+| `/api/store-return/drop/[id]` | POST | `pages/api/store-return/drop/[id].js` | MISSING (Backlog) — Approve and send a Drop of the Day email. |
+| `/api/store-return/loyalty` | POST | `pages/api/store-return/loyalty.js` | EXEMPT (s2s-bridge): Server-to-server Outpost storefront loyalty lookup (store API key). |
+| `/api/store-return/order` | POST | `pages/api/store-return/order.js` | EXEMPT (webhook): Server-to-server marketplace order webhook for store-return; machine-to-machine only. |
+| `/api/store-return/owner` | GET, PATCH | `pages/api/store-return/owner.js` | MISSING (Backlog) — Update store-return loyalty discount settings. |
+| `/api/store-return/redeem` | POST | `pages/api/store-return/redeem.js` | EXEMPT (s2s-bridge): Server-to-server Outpost checkout coupon reservation (store API key). |
+| `/api/store-return/release` | POST | `pages/api/store-return/release.js` | EXEMPT (s2s-bridge): Server-to-server Outpost checkout coupon release (store API key). |
+| `/api/store-return/signup` | POST | `pages/api/store-return/signup.js` | EXEMPT (checkout-public): Public buyer loyalty signup form; customer-facing only. |
+| `/api/store-return/site-coupon` | POST | `pages/api/store-return/site-coupon.js` | MISSING (Backlog) — Activate same-site return coupon. |
+| `/api/store-return/unsubscribe` | GET, POST | `pages/api/store-return/unsubscribe.js` | EXEMPT (checkout-public): Public buyer email unsubscribe endpoint; customer-facing only. |
+| `/api/storefronts/action` | POST | `pages/api/storefronts/action.js` | MISSING (Step 2) — Publish or end a specific eBay offer. |
+| `/api/tcgplayer/import` | GET, POST | `pages/api/tcgplayer/import.js` | MISSING (Backlog) — Import a TCGplayer CSV export. |
+| `/api/tcgplayer/upload-file` | GET, POST | `pages/api/tcgplayer/upload-file.js` | MISSING (Backlog) — Build TCGplayer Seller Portal upload CSV. |
+| `/api/uploads/image` | POST | `pages/api/uploads/image.js` | MISSING (Step 2) — Upload an item photo to storage for a draft. |
+| `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | MISSING (Step 3) — Build or update the weekly video calendar. |
+| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | MISSING (Step 3) — Create a video draft (item or roundup). |
+| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | MISSING (Step 3) — Approve, decline, schedule, or edit a video draft. |
+| `/api/video-drafts/[id]/variants` | GET, POST | `pages/api/video-drafts/[id]/variants.js` | MISSING (Step 3) — Generate or publish per-site variants of a video draft. |
+| `/api/whatnot/show-prep` | GET, POST | `pages/api/whatnot/show-prep.js` | MISSING (Backlog) — Save a Whatnot show-prep run list. |
+| `/api/where-to-post/find` | POST | `pages/api/where-to-post/find.js` | MISSING (Backlog) — Search/discover communities in Group Finder. |
+| `/api/where-to-post/recommend` | POST | `pages/api/where-to-post/recommend.js` | MISSING (Backlog) — Rank destination communities for a product. |
+| `/api/where-to-post/registry` | GET, POST | `pages/api/where-to-post/registry.js` | MISSING (Backlog) — Add or update Where-to-Post destination registry. |
+
+---
+
+## 4. Action Routes in `app/api/` (26)
+
+| Action Route | Methods | File | Buddy Tool / Status |
+| --- | --- | --- | --- |
+| `/api/analyze` | GET, POST | `app/api/analyze/route.js` | MISSING (Step 2) — App Router vision product scan analysis. |
+| `/api/billing` | POST | `app/api/billing/route.js` | EXEMPT (checkout-public): Stripe subscription checkout and webhook; Buddy never handles payment credentials. |
+| `/api/card-brain/batches` | GET, POST | `app/api/card-brain/batches/route.js` | MISSING (Backlog) — App Router create Card Brain batch. |
+| `/api/card-brain/decisions` | POST | `app/api/card-brain/decisions/route.js` | MISSING (Backlog) — App Router record Card Brain sell/grade/hold decisions. |
+| `/api/card-brain/offers` | POST | `app/api/card-brain/offers/route.js` | MISSING (Backlog) — App Router create/update Card Brain buy offers. |
+| `/api/card-brain/rules` | GET, PUT | `app/api/card-brain/rules/route.js` | MISSING (Backlog) — App Router update Card Brain pricing/grading rules. |
+| `/api/commercials` | GET, POST | `app/api/commercials/route.js` | MISSING (Step 3) — App Router render/manage product commercials. |
+| `/api/council-monitor` | GET, POST | `app/api/council-monitor/route.ts` | MISSING (Backlog) — App Router run council monitor check. |
+| `/api/extract-from-photo` | POST | `app/api/extract-from-photo/route.ts` | MISSING (Step 2) — App Router extract listing details from photo. |
+| `/api/generate-captions` | POST | `app/api/generate-captions/route.ts` | MISSING (Step 3) — App Router generate social/video captions. |
+| `/api/identify-card` | POST | `app/api/identify-card/route.js` | MISSING (Backlog) — App Router identify a single trading card photo. |
+| `/api/kdp/exports/cover` | POST | `app/api/kdp/exports/cover/route.ts` | MISSING (Backlog) — App Router export KDP book cover. |
+| `/api/kdp/exports/docx` | POST | `app/api/kdp/exports/docx/route.ts` | MISSING (Backlog) — App Router export KDP DOCX manuscript. |
+| `/api/kdp/exports/epub` | POST | `app/api/kdp/exports/epub/route.ts` | MISSING (Backlog) — App Router export KDP EPUB. |
+| `/api/kdp/exports/metadata` | POST | `app/api/kdp/exports/metadata/route.ts` | MISSING (Backlog) — App Router export KDP metadata. |
+| `/api/kdp/exports/pdf` | POST | `app/api/kdp/exports/pdf/route.ts` | MISSING (Backlog) — App Router export KDP print-ready PDF. |
+| `/api/kdp/packages` | POST | `app/api/kdp/packages/route.ts` | MISSING (Backlog) — App Router create KDP book package. |
+| `/api/listings` | GET, POST, PUT, DELETE | `app/api/listings/route.js` | MISSING (Step 2) — App Router CRUD on tenant listings. |
+| `/api/listings/sync` | POST | `app/api/listings/sync/route.ts` | MISSING (Step 6) — App Router cross-channel listing sync. |
+| `/api/listings/webhook` | POST | `app/api/listings/webhook/route.ts` | EXEMPT (webhook): External marketplace listing sync webhook; machine-to-machine only. |
+| `/api/scan` | POST | `app/api/scan/route.js` | MISSING (Step 2) — App Router barcode/item scan. |
+| `/api/specialist-bots` | GET, POST | `app/api/specialist-bots/route.ts` | MISSING (Backlog) — App Router trigger specialist bot monitor. |
+| `/api/store-return/stripe-webhook` | POST | `app/api/store-return/stripe-webhook/route.js` | EXEMPT (webhook): External Stripe webhook for store-return loyalty; machine-to-machine only. |
+| `/api/video-studio/projects` | GET, POST | `app/api/video-studio/projects/route.ts` | MISSING (Step 3) — Create Video Studio project. |
+| `/api/video-studio/projects/[id]` | GET, PUT | `app/api/video-studio/projects/[id]/route.ts` | MISSING (Step 3) — Update Video Studio project. |
+| `/api/video-studio/render` | POST | `app/api/video-studio/render/route.ts` | MISSING (Step 3) — Render Video Studio project to MP4. |
+
+---
+
+## 5. Explicit Exemptions List (`PARITY_EXEMPTIONS` in `lib/buddy/parity.js`)
+
+Only routes that structurally cannot or must not be invoked as Buddy tools belong here: external webhooks, OAuth browser redirect callbacks, cron-secret scheduled triggers, server-to-server Empire OS / Outpost bridges, public buyer / Stripe payment checkout routes, and Buddy's own chat runtime plumbing.
+
+| Route | Category | Reason |
+| --- | --- | --- |
+| `/api/ads-webhook` | `webhook` | Signed external store attribution webhook; machine-to-machine only. |
+| `/api/app-customizer/checkout` | `checkout-public` | Stripe subscription checkout; Buddy never enters payment or card details. |
+| `/api/app-customizer/report-error` | `s2s-bridge` | Machine-to-machine error telemetry from deployed copies (x-copy-report-token). |
+| `/api/app-customizer/webhook` | `webhook` | External Stripe webhook for App Customizer; machine-to-machine only. |
+| `/api/billing` | `checkout-public` | Stripe subscription checkout and webhook; Buddy never handles payment credentials. |
+| `/api/buddy/chat` | `buddy-runtime` | Buddy chat runtime entry point itself (dispatches lib/buddy/tools.ts). |
+| `/api/buddy/confirm` | `buddy-runtime` | Buddy Confirm-card execution runtime itself. |
+| `/api/buddy/history` | `buddy-runtime` | Internal Buddy chat history persistence used by the chat UI. |
+| `/api/buddy/lessons` | `buddy-runtime` | Internal Buddy correction-lesson store written automatically by chat. |
+| `/api/buddy/memory` | `buddy-runtime` | Internal Buddy memory store read and written automatically by chat. |
+| `/api/channels/amazon/callback` | `oauth-callback` | Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/ebay/account-deletion` | `webhook` | eBay Marketplace Account Deletion compliance webhook; external callback only. |
+| `/api/channels/ebay/callback` | `oauth-callback` | Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/etsy/callback` | `oauth-callback` | Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/payhip/webhook` | `webhook` | External Payhip sale webhook; machine-to-machine only. |
+| `/api/channels/shopify/callback` | `oauth-callback` | Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/channels/tiktok-shop/callback` | `oauth-callback` | Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
+| `/api/cron/checker` | `cron` | Scheduled cron trigger (cron-secret gated); user-facing check is /api/checker. |
+| `/api/cron/launch-check` | `cron` | Scheduled cron trigger (cron-secret gated); machine-only health job. |
+| `/api/cron/morning-run` | `cron` | Scheduled daily cron trigger (cron-secret gated); individual tasks have user-facing routes. |
+| `/api/cron/post-check` | `cron` | Scheduled cron trigger (cron-secret gated); user-facing route is /api/post-check/run. |
+| `/api/cron/signin-watcher` | `cron` | Scheduled cron trigger (cron-secret gated); user-facing route is /api/signin/check-all. |
+| `/api/cron/social-connections` | `cron` | Scheduled cron trigger (cron-secret gated); user-facing social status lives under /api/social/*. |
+| `/api/cron/stock-sync` | `cron` | Scheduled cron trigger (cron-secret gated); user-facing sync lives under /api/inventory/sync-*. |
+| `/api/cron/store-return` | `cron` | Scheduled cron trigger (cron-secret gated); machine-only background job. |
+| `/api/cron/weekly-video-calendar` | `cron` | Scheduled Monday cron trigger (cron-secret gated); user-facing route is /api/video-calendar. |
+| `/api/dropship/cron` | `cron` | Scheduled dropship monitor cron trigger (cron-secret gated); user-facing route is /api/dropship/monitor. |
+| `/api/empire/ads/[decision]` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/ads. |
+| `/api/empire/books/draft` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/kdp/book-draft. |
+| `/api/empire/builders` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/builders. |
+| `/api/empire/bundles/[decision]` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers confirmation runs via /api/buddy/confirm. |
+| `/api/empire/event` | `s2s-bridge` | Server-to-server Empire OS event ingest (X-Empire-Key); machine-to-machine only. |
+| `/api/empire/item-edit` | `s2s-bridge` | Server-to-server Shelfline item-edit bridge (X-Empire-Key); BossListers route is /api/stock. |
+| `/api/empire/messages/[decision]` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/assistant/decision. |
+| `/api/empire/repricing/[decision]` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/repricing. |
+| `/api/empire/shipping/[decision]` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers confirmation runs via /api/buddy/confirm. |
+| `/api/empire/stock/add` | `s2s-bridge` | Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/stock. |
+| `/api/inventory/ebay-webhook` | `webhook` | External eBay notification webhook; machine-to-machine only. |
+| `/api/listings/webhook` | `webhook` | External marketplace listing sync webhook; machine-to-machine only. |
+| `/api/outpost/checkout` | `checkout-public` | Public guest buyer Stripe checkout on Jardins Outpost; customer-facing only. |
+| `/api/outpost/webhook` | `webhook` | External Stripe webhook for Jardins Outpost; machine-to-machine only. |
+| `/api/store-return/checkout-complete` | `s2s-bridge` | Server-to-server Outpost storefront thank-you lookup (store API key). |
+| `/api/store-return/loyalty` | `s2s-bridge` | Server-to-server Outpost storefront loyalty lookup (store API key). |
+| `/api/store-return/order` | `webhook` | Server-to-server marketplace order webhook for store-return; machine-to-machine only. |
+| `/api/store-return/redeem` | `s2s-bridge` | Server-to-server Outpost checkout coupon reservation (store API key). |
+| `/api/store-return/release` | `s2s-bridge` | Server-to-server Outpost checkout coupon release (store API key). |
+| `/api/store-return/signup` | `checkout-public` | Public buyer loyalty signup form; customer-facing only. |
+| `/api/store-return/stripe-webhook` | `webhook` | External Stripe webhook for store-return loyalty; machine-to-machine only. |
+| `/api/store-return/unsubscribe` | `checkout-public` | Public buyer email unsubscribe endpoint; customer-facing only. |
+
+---
+
+## 6. Registered Buddy Tools Today (`lib/buddy/tools.ts`)
+
+- `lounge_summary` (read-only / advisory / navigation / confirm-card helper)
+- `lounge_search` (read-only / advisory / navigation / confirm-card helper)
+- `lounge_activity` (read-only / advisory / navigation / confirm-card helper)
+- `send_to_lounge` (read-only / advisory / navigation / confirm-card helper)
+- `propose_lounge_action` -> covers `/api/intake/decide`
+- `inventory_summary` (read-only / advisory / navigation / confirm-card helper)
+- `inventory_search` (read-only / advisory / navigation / confirm-card helper)
+- `broken_listings` (read-only / advisory / navigation / confirm-card helper)
+- `sales_recent` (read-only / advisory / navigation / confirm-card helper)
+- `propose_store_request` -> covers `/api/my-store`
+- `propose_store_edit` -> covers `/api/my-store`
+- `stale_inventory` (read-only / advisory / navigation / confirm-card helper)
+- `price_check` (read-only / advisory / navigation / confirm-card helper)
+- `bundle_suggestions` (read-only / advisory / navigation / confirm-card helper)
+- `shipping_status` (read-only / advisory / navigation / confirm-card helper)
+- `set_parcel` (read-only / advisory / navigation / confirm-card helper)
+- `propose_daily_photo` -> covers `/api/buddy/ads`
+- `propose_daily_short` -> covers `/api/social/post-video`
+- `video_suggestions` (read-only / advisory / navigation / confirm-card helper)
+- `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
+- `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
+- `start_book_draft` -> covers `/api/kdp/book-draft`
+- `make_manual_promo_draft` (read-only / advisory / navigation / confirm-card helper)
+- `watcher_offers` (read-only / advisory / navigation / confirm-card helper)
+- `short_suggestion` (read-only / advisory / navigation / confirm-card helper)
+- `morning_money` (read-only / advisory / navigation / confirm-card helper)
+- `open_page` (read-only / advisory / navigation / confirm-card helper)
+- `propose_price` (read-only / advisory / navigation / confirm-card helper)
+- `crosspost_draft` -> covers `/api/inventory/post-to-platforms`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`
+- `propose_post` -> covers `/api/inventory/post-to-platforms`, `/api/channels/ebay/create-listing`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`, `/api/channels/bonanza/create-listing`
+- `set_label_cap` (read-only / advisory / navigation / confirm-card helper)
