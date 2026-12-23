@@ -1,6 +1,5 @@
 // POST /api/shelfline/drafts — proxy POST /api/drafts to Shelfline.
 // BossListers sends a completed draft for Shelfline review; nothing uploads to YouTube from here.
-import type { NextApiRequest, NextApiResponse } from "next";
 
 const { requireSession } = require("../../../../lib/requireSession");
 const { postDraft, loadStoredSettingsIntoEnv } = require("../../../../lib/shelflineClient");

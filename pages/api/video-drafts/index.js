@@ -1,6 +1,5 @@
 // POST /api/video-drafts — create a video draft from real item data
 // GET /api/video-drafts — list drafts for the tenant
-import type { NextApiRequest, NextApiResponse } from "next";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");

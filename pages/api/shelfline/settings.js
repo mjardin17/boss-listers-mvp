@@ -1,6 +1,5 @@
 // GET /api/shelfline/settings — return whether Shelfline is configured (URL/key never returned)
 // PUT /api/shelfline/settings — save Shelfline URL and key (never shown after saving)
-import type { NextApiRequest, NextApiResponse } from "next";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { readStoredSettings, writeStoredSettings, isConfigured, loadStoredSettingsIntoEnv } = require("../../../lib/shelflineClient");

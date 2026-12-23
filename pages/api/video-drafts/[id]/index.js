@@ -1,6 +1,5 @@
 // GET /api/video-drafts/[id] — get a single draft
 // PUT /api/video-drafts/[id] — update draft status (approve, mark ready_for_review, etc.)
-import type { NextApiRequest, NextApiResponse } from "next";
 
 const { requireSession } = require("../../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../../lib/rateLimit");

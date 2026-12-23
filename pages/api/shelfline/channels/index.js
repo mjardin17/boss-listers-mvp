@@ -1,6 +1,5 @@
 // GET /api/shelfline/channels — proxy Shelfline GET /api/channels/list to the UI.
 // BossListers never stores YouTube tokens; channel connection state comes from Shelfline.
-import type { NextApiRequest, NextApiResponse } from "next";
 
 const { requireSession } = require("../../../../lib/requireSession");
 const { listChannels, loadStoredSettingsIntoEnv } = require("../../../../lib/shelflineClient");
