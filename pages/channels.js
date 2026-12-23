@@ -252,9 +252,14 @@ export default function ChannelsPage() {
       <section style={{ marginTop: 28 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <h2 className="section-heading">Manual listing package</h2>
-          <Link href="/channels/create-listing" className="btn-primary" style={{ fontSize: 14, textDecoration: "none" }}>
-            + Create eBay Listing
-          </Link>
+          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+            <Link href="/tcgplayer-upload" style={{ fontSize: 14, fontWeight: 600 }}>
+              TCGplayer upload file →
+            </Link>
+            <Link href="/channels/create-listing" className="btn-primary" style={{ fontSize: 14, textDecoration: "none" }}>
+              + Create eBay Listing
+            </Link>
+          </div>
         </div>
         <p style={{ fontSize: 14, color: "#4b5563" }}>
           Generate copy-paste-ready listings for all{" "}
