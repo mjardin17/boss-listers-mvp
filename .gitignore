@@ -62,3 +62,6 @@ out/
 
 # Stock commercial renders (generated once, gitignored)
 public/stock-commercials/
+
+# Buy banner settings hold Joshua's contact line: never commit (this repo is public)
+stock-banner-settings.json*

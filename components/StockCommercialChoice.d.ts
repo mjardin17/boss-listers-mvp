@@ -18,6 +18,7 @@ export interface StockCommercialChoiceProps {
     backgroundId: string;
     category: string;
     mode: "single" | "roundup";
+    bannerMode: "off" | "start-end" | "whole";
   }) => Promise<void> | void;
   onClose: () => void;
 }

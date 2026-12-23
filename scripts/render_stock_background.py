@@ -436,6 +436,45 @@ def rounded_photo(photo, size, radius=18):
     return out
 
 
+def draw_banner(frame, banner, t, total_seconds, accent, accent2):
+    """Buy banner ribbon (same layer as BannerView in the Remotion comp)."""
+    window = next((w for w in banner["windows"] if w["start"] <= t < w["end"]), None)
+    if window is None:
+        return
+    shown = min(1.0, (t - window["start"]) / 0.3)
+    if window["end"] < total_seconds:
+        shown = min(shown, (window["end"] - t) / 0.3)
+    shown = 1 - (1 - shown) ** 3
+    box = banner["box"]
+    w, h, ribbon_h = box["width"], box["height"], banner["ribbonHeight"]
+    # accent2 -> white -> accent, then a moving diagonal shine
+    ramp = np.linspace(0, 1, w)[:, None]
+    white = np.array([255, 255, 255])
+    left = np.array(accent2) * (1 - ramp * 2) + white * (ramp * 2)
+    right = white * (2 - ramp * 2) + np.array(accent) * (ramp * 2 - 1)
+    row = np.where(ramp < 0.5, left, right).clip(0, 255).astype(np.uint8)
+    strip = Image.new("RGBA", (w, h), (11, 11, 18, 255))
+    strip.paste(Image.fromarray(np.repeat(row[None], ribbon_h, axis=0), "RGB"), (0, 0))
+    shine = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sx = (t % 1.6) / 1.6 * (w + 400) - 300
+    ImageDraw.Draw(shine).polygon([(sx + 30, 0), (sx + 160, 0), (sx + 130, ribbon_h), (sx, ribbon_h)], fill=(255, 255, 255, 150))
+    strip.alpha_composite(shine)
+    draw = ImageDraw.Draw(strip)
+
+    def line(text, size, center_y, color):
+        path = find_font(True)
+        font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+        while size > 12 and draw.textlength(text, font=font) > w - 60:
+            size -= 2
+            font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+        draw.text((w / 2, center_y), text, font=font, fill=color, anchor="mm")
+
+    line(banner["text"], banner["textSize"], ribbon_h / 2, (20, 16, 10))
+    if banner.get("contactLine"):
+        line(banner["contactLine"], banner["contactSize"], (ribbon_h + h) / 2, (255, 255, 255))
+    frame.paste(strip, (int(box["x"] + (shown - 1) * w), box["y"]))
+
+
 def render_commercial(props, out_path, background_path=None, fps=24):
     """props: {background: spec, segments:[...], introText, outroText, segmentSeconds, totalSeconds}"""
     spec = props["background"]
@@ -541,6 +580,8 @@ def render_commercial(props, out_path, background_path=None, fps=24):
                 draw = ImageDraw.Draw(bg)
                 draw.rounded_rectangle([120, 820, W - 120, 1060], radius=28, outline=accent + (255,), width=4)
                 draw_center_text(draw, str(props["outroText"]), small_font if len(str(props["outroText"])) > 18 else big_font, 905, max_width=820, line_height=66)
+            if props.get("banner"):
+                draw_banner(bg, props["banner"], t, total_seconds, accent, accent2)
             yield bg.convert("RGB")
 
     encode_mp4(gen(), frames, fps, out_path, find_ffmpeg())

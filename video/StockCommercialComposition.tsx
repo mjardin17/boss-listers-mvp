@@ -46,6 +46,18 @@ export interface StockBackgroundProps {
   seedText?: string;
 }
 
+// Built by buildBannerLayer in lib/stockCommercials.js. Absent when off.
+export interface StockBanner {
+  mode: string;
+  text: string;
+  contactLine: string | null;
+  windows: { start: number; end: number }[];
+  box: StockSafeArea;
+  ribbonHeight: number;
+  textSize: number;
+  contactSize: number;
+}
+
 export interface StockCommercialProps {
   pattern: string;
   palette: StockPalette;
@@ -57,6 +69,7 @@ export interface StockCommercialProps {
   segmentSeconds: number;
   totalSeconds: number;
   segments: StockSegment[];
+  banner?: StockBanner | null;
 }
 
 const W = 1080;
@@ -489,6 +502,59 @@ function SegmentView({ segment, palette, visible }: { segment: StockSegment; pal
   );
 }
 
+// Buy banner ribbon: slides in, shines and pulses, and slides back out unless
+// its window runs to the end of the video.
+function BannerView({ banner, palette, totalSeconds }: { banner: StockBanner; palette: StockPalette; totalSeconds: number }) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = frame / fps;
+  const current = banner.windows.find((w) => t >= w.start && t < w.end);
+  if (!current) return null;
+  const slideIn = Math.min(1, (t - current.start) / 0.3);
+  const slideOut = current.end < totalSeconds ? Math.min(1, (current.end - t) / 0.3) : 1;
+  const shown = 1 - (1 - Math.min(slideIn, slideOut)) ** 3;
+  const { x, y, width, height } = banner.box;
+  const shineX = ((t % 1.6) / 1.6) * (width + 400) - 300;
+  return (
+    <div
+      data-layer="buy-banner"
+      style={{
+        position: "absolute",
+        left: x,
+        top: y,
+        width,
+        height,
+        overflow: "hidden",
+        backgroundColor: "#0b0b12",
+        transform: `translateX(${(shown - 1) * width}px)`,
+        boxShadow: "0 12px 34px rgba(0,0,0,0.6)",
+      }}
+    >
+      <div
+        style={{
+          position: "relative",
+          height: banner.ribbonHeight,
+          overflow: "hidden",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: `linear-gradient(90deg, ${palette.accent2} 0%, #ffffff 50%, ${palette.accent} 100%)`,
+        }}
+      >
+        <div style={{ position: "absolute", top: 0, bottom: 0, left: shineX, width: 130, backgroundColor: "rgba(255,255,255,0.6)", transform: "skewX(-24deg)" }} />
+        <span style={{ position: "relative", color: "#14100a", fontWeight: 900, fontSize: banner.textSize, lineHeight: 1, whiteSpace: "nowrap", transform: `scale(${1 + Math.sin(t * 6) * 0.025})` }}>
+          {banner.text}
+        </span>
+      </div>
+      {banner.contactLine ? (
+        <div style={{ height: height - banner.ribbonHeight, display: "flex", alignItems: "center", justifyContent: "center", color: "#ffffff", fontWeight: 800, fontSize: banner.contactSize, lineHeight: 1, whiteSpace: "nowrap" }}>
+          {banner.contactLine}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCommercialProps> }> = ({ commercial = {} }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -599,6 +665,8 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
           </div>
         </div>
       ) : null}
+
+      {commercial.banner ? <BannerView banner={commercial.banner} palette={palette} totalSeconds={Number(commercial.totalSeconds) || 0} /> : null}
     </AbsoluteFill>
   );
 };

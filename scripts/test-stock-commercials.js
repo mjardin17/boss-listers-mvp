@@ -431,3 +431,147 @@ test("calendar entries map stock drafts like other drafts and never invent a slo
   assert.ok(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].includes(single.dayName));
   assert.match(single.scheduleNote, /Slot set by Joshua/);
 });
+
+// ---------------------------------------------------------------------------
+// Step A: the optional buy banner.
+// ---------------------------------------------------------------------------
+const { execFileSync, spawnSync } = require("node:child_process");
+const ROOT = path.resolve(__dirname, "..");
+const CONTACT = "example.com/sell-to-us";
+
+// Renders the real Remotion composition to HTML at one moment of the video.
+function renderCommercialAt(commercial, second) {
+  const Module = require("node:module");
+  const ts = require("typescript");
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const box = (tag) => (props) => React.createElement(tag, { style: props.style, src: props.src }, props.children);
+  const fakeRemotion = {
+    AbsoluteFill: box("div"),
+    Img: box("img"),
+    OffthreadVideo: box("video"),
+    interpolate: () => 1,
+    staticFile: (p) => p,
+    useCurrentFrame: () => Math.round(second * 30),
+    useVideoConfig: () => ({ fps: 30, width: 1080, height: 1920 }),
+  };
+  const file = path.join(ROOT, "video", "StockCommercialComposition.tsx");
+  const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React, esModuleInterop: true },
+    fileName: file,
+  });
+  const mod = new Module(file);
+  const localRequire = Module.createRequire(file);
+  mod.require = (id) => (id === "remotion" ? fakeRemotion : localRequire(id));
+  mod._compile(outputText, file);
+  return renderToStaticMarkup(React.createElement(mod.exports.StockCommercialComposition, { commercial }));
+}
+
+async function withTempData(run) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bl-banner-"));
+  const prev = { DATA_DIR: process.env.DATA_DIR, STOCK_COMMERCIALS_DIR: process.env.STOCK_COMMERCIALS_DIR };
+  process.env.DATA_DIR = path.join(dir, "data");
+  process.env.STOCK_COMMERCIALS_DIR = path.join(dir, "out");
+  try {
+    return await run(dir);
+  } finally {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("buy banner is off by default and then changes nothing", () => {
+  assert.equal(stock.normalizeBannerSettings().mode, "off");
+  assert.equal(stock.normalizeBannerSettings().contactLine, "", "no contact line ships with the app");
+  const before = placement.buildStockCommercialProps({ items: [stockItem()] });
+  assert.equal("banner" in before, false);
+  const off = placement.buildStockCommercialProps({ items: [stockItem()], banner: { mode: "off", contactLine: CONTACT } });
+  assert.deepEqual(off, before);
+  assert.ok(!placement.buildPreviewSvg(before).includes("buy-banner"));
+  for (const second of [0.5, 4, 8.9]) assert.ok(!renderCommercialAt(before, second).includes("buy-banner"));
+});
+
+test("buy banner renders in the video at the picked times", () => {
+  const build = (mode) => placement.buildStockCommercialProps({ items: [stockItem()], banner: { mode, contactLine: CONTACT } });
+  const edges = build("start-end");
+  assert.deepEqual(edges.banner.windows, [{ start: 0, end: 2 }, { start: 7, end: 9 }]);
+  for (const second of [0.5, 1.9, 7.1, 8.9]) {
+    const html = renderCommercialAt(edges, second);
+    assert.ok(html.includes("WE BUY CARDS") && html.includes(CONTACT), `shown at ${second}s`);
+  }
+  for (const second of [2, 4, 6.9]) assert.ok(!renderCommercialAt(edges, second).includes("buy-banner"), `hidden at ${second}s`);
+  const whole = build("whole");
+  for (const second of [0, 2, 4, 6.9, 8.9]) assert.ok(renderCommercialAt(whole, second).includes("WE BUY CARDS"), `whole video at ${second}s`);
+  const svg = placement.buildPreviewSvg(placement.buildStockCommercialProps({ items: [stockItem()], banner: { mode: "whole", contactLine: "a <b> & c" } }));
+  assert.ok(svg.includes("WE BUY CARDS") && svg.includes("a &lt;b&gt; &amp; c"));
+});
+
+test("buy banner words are generic per category, editable, checked, and clear of the photo and title", () => {
+  const words = Object.fromEntries(stock.CATEGORY_IDS.map((id) => [id, stock.buildBannerLayer({ mode: "whole" }, id, 9).text]));
+  assert.deepEqual(words, {
+    cards: "WE BUY CARDS",
+    comics: "WE BUY COMICS",
+    diecast: "WE BUY DIE-CAST",
+    figures: "WE BUY FIGURES",
+    other: "WE BUY COLLECTIBLES",
+  });
+  assertStockClean(words, "banner defaults");
+  assert.equal(stock.buildBannerLayer({ mode: "whole", texts: { cards: "Cash for cards" } }, "cards", 9).text, "CASH FOR CARDS");
+  assert.throws(() => stock.normalizeBannerSettings({ texts: { cards: "We buy Pokemon" } }), /must stay generic/);
+  assert.throws(() => stock.normalizeBannerSettings({ mode: "always" }), /start and end/);
+  assert.throws(() => stock.normalizeBannerSettings({ contactLine: "x".repeat(49) }), /too long/);
+  for (const bg of stock.BACKGROUNDS) {
+    assert.ok(bg.safeArea.y + bg.safeArea.height <= stock.BANNER_BOX.y, `${bg.id} photo clears the banner`);
+  }
+  assert.ok(stock.BANNER_BOX.y + stock.BANNER_BOX.height <= 1530, "banner clears the title");
+});
+
+test("buy banner settings save per tenant and feed only the drafts that turn the banner on", async () => {
+  await withTempData(async () => {
+    const { settingsPath, readBannerSettings, saveBannerSettings } = require("../lib/stockBannerSettings");
+    const { createDraft } = require("../lib/videoDraft");
+    assert.equal(readBannerSettings("t1").mode, "off");
+    saveBannerSettings("t1", { mode: "start-end", texts: { cards: "WE BUY CARD LOTS" }, contactLine: CONTACT });
+    saveBannerSettings("t2", { mode: "whole" });
+    assert.equal(readBannerSettings("t1").contactLine, CONTACT);
+    assert.equal(readBannerSettings("t2").contactLine, "", "another tenant never sees the contact line");
+
+    const make = (stockCommercial) =>
+      createDraft({ items: [stockItem()], channel: { name: "Cards", niche: "cards" }, format: "short", tenantId: "t1", ownerUserId: "o1", stockCommercial });
+    const propsOf = (draft) => JSON.parse(fs.readFileSync(draft.stockCommercial.propsPath, "utf8")).commercial;
+    const off = await make({ backgroundId: "cards-holo-sweep-1" });
+    assert.equal(propsOf(off).banner, undefined);
+    assert.equal(off.stockCommercial.banner, undefined);
+    const on = await make({ backgroundId: "cards-holo-sweep-1", bannerMode: "whole" });
+    assert.deepEqual(on.stockCommercial.banner, { mode: "whole", text: "WE BUY CARD LOTS" });
+    assert.equal(propsOf(on).banner.contactLine, CONTACT);
+    await assert.rejects(() => make({ bannerMode: "sometimes" }), /start and end/);
+
+    fs.writeFileSync(settingsPath(), "{broken");
+    assert.equal(readBannerSettings("t1").mode, "off", "unreadable settings mean off");
+    assert.throws(() => saveBannerSettings("t1", { mode: "off" }), "a broken file is never overwritten");
+  });
+});
+
+test("no contact data in tracked files: settings are gitignored and the feature's files hold none", () => {
+  const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  const ignored = (file) => spawnSync("git", ["check-ignore", "-q", file], { cwd: ROOT }).status === 0;
+  assert.ok(ignored("data/stock-banner-settings.json"));
+  assert.ok(ignored("elsewhere/stock-banner-settings.json"), "ignored by name even outside data/");
+  assert.equal(git("ls-files", "*stock-banner-settings.json*").trim(), "");
+
+  const files = git("grep", "-lIiE", "stock-?_?(commercial|banner|background)", "--", ".", ":!*.lock", ":!package-lock.json").trim().split("\n");
+  assert.ok(files.includes("lib/stockCommercials.js"));
+  const contactPatterns = [
+    /[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/i,
+    /(?<![\w.-])(\+?1[ .-]?)?(\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\w)/,
+    /\b(tel|mailto|sms):/i,
+  ];
+  for (const file of new Set([...files, "lib/stockBannerSettings.js"])) {
+    const text = fs.readFileSync(path.join(ROOT, file), "utf8");
+    for (const pattern of contactPatterns) assert.ok(!pattern.test(text), `${file} looks like it holds contact data (${pattern.source.slice(0, 20)})`);
+  }
+});

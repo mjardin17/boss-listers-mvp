@@ -220,13 +220,13 @@ export default function CardBrainPage() {
     finally { setVideoBusy(false); }
   }
 
-  async function createStockVideoDraft({ items, backgroundId, mode }: { items: any[]; backgroundId: string; mode: string }) {
+  async function createStockVideoDraft({ items, backgroundId, mode, bannerMode }: { items: any[]; backgroundId: string; mode: string; bannerMode: string }) {
     setVideoBusy(true); setVideoError(""); setVideoMessage("");
     try {
       const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
       const data = await request("/api/video-drafts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, channel, format: "short", stockCommercial: { backgroundId, mode } }),
+        body: JSON.stringify({ items, channel, format: "short", stockCommercial: { backgroundId, mode, bannerMode } }),
       });
       setVideoDraft(data.draft);
       setVideoMessage(`Stock commercial draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
@@ -407,7 +407,7 @@ export default function CardBrainPage() {
         <StockCommercialChoice
           items={confirmedVideoItems()}
           onJustItems={async (its) => { await createVideoDraft(its as any[]); }}
-          onStockCommercial={async ({ items: its, backgroundId, mode }) => { await createStockVideoDraft({ items: its as any[], backgroundId, mode }); }}
+          onStockCommercial={async ({ items: its, backgroundId, mode, bannerMode }) => { await createStockVideoDraft({ items: its as any[], backgroundId, mode, bannerMode }); }}
           onClose={() => setShowVideoChoice(false)}
         />
       )}

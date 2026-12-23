@@ -17,7 +17,23 @@ import { useEffect, useMemo, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import stockCommercials from "../lib/stockCommercials";
 
-const { CATEGORIES, CATEGORY_IDS, BACKGROUNDS, detectCategory, defaultBackgroundForCategory } = stockCommercials;
+const {
+  CATEGORIES,
+  CATEGORY_IDS,
+  BACKGROUNDS,
+  BANNER_TEXT_MAX,
+  BANNER_CONTACT_MAX,
+  DEFAULT_BANNER_TEXTS,
+  detectCategory,
+  defaultBackgroundForCategory,
+  normalizeBannerSettings,
+} = stockCommercials;
+
+const BANNER_CHOICES = [
+  { id: "off", label: "Off" },
+  { id: "start-end", label: "Start and end" },
+  { id: "whole", label: "Whole video" },
+];
 
 const overlayStyle = {
   position: "fixed",
@@ -97,7 +113,7 @@ function itemHasPhoto(item) {
  * Props:
  *  items: draft-ready item objects (the same shape POST /api/video-drafts takes)
  *  onJustItems(tickedItems) -> Promise<void>   (current behaviour)
- *  onStockCommercial({ items, backgroundId, category, mode }) -> Promise<void>
+ *  onStockCommercial({ items, backgroundId, category, mode, bannerMode }) -> Promise<void>
  *  onClose()
  */
 export default function StockCommercialChoice({ items = [], onJustItems, onStockCommercial, onClose }) {
@@ -109,6 +125,8 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
   });
   const [backgrounds, setBackgrounds] = useState(null);
   const [ticked, setTicked] = useState(() => new Set(items.map((_, i) => i)));
+  const [banner, setBanner] = useState(() => normalizeBannerSettings());
+  const [bannerState, setBannerState] = useState("loading"); // loading | saved | dirty | failed
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -118,11 +136,17 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
       .then((r) => r.json())
       .then((j) => {
         if (!alive) return;
+        if (j && j.ok && j.banner) {
+          setBanner(j.banner);
+          setBannerState("saved");
+        } else setBannerState("failed");
         if (j && j.ok && Array.isArray(j.backgrounds)) setBackgrounds(j.backgrounds);
         else setBackgrounds(BACKGROUNDS.map((b) => ({ ...b, rendered: false, preview: null })));
       })
       .catch(() => {
-        if (alive) setBackgrounds(BACKGROUNDS.map((b) => ({ ...b, rendered: false, preview: null })));
+        if (!alive) return;
+        setBannerState("failed");
+        setBackgrounds(BACKGROUNDS.map((b) => ({ ...b, rendered: false, preview: null })));
       });
     return () => {
       alive = false;
@@ -178,6 +202,36 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
     }
   }
 
+  function editBanner(change) {
+    setError("");
+    setBanner((prev) => ({ ...prev, ...change }));
+    setBannerState("dirty");
+  }
+
+  async function saveBanner() {
+    const res = await authedFetch("/api/stock-commercials", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ banner }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not save the banner settings.");
+    setBanner(data.banner);
+    setBannerState("saved");
+  }
+
+  async function onSaveBanner() {
+    setError("");
+    setBusy(true);
+    try {
+      await saveBanner();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the banner settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function create() {
     setError("");
     if (mode === "stock" && stockProblem) {
@@ -191,7 +245,9 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
     setBusy(true);
     try {
       if (mode === "stock") {
-        await onStockCommercial({ items: tickedItems, backgroundId, category, mode: stockMode });
+        // The draft reads the words and contact line from the saved settings.
+        if (bannerState === "dirty") await saveBanner();
+        await onStockCommercial({ items: tickedItems, backgroundId, category, mode: stockMode, bannerMode: banner.mode });
       } else {
         await onJustItems(tickedItems);
       }
@@ -204,6 +260,8 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
   }
 
   const showChecklist = items.length > 1;
+  // Wait for the saved banner choice, or a stock commercial could miss it.
+  const createBlocked = busy || tickedItems.length === 0 || (mode === "stock" && bannerState === "loading");
 
   return (
     <div style={overlayStyle} role="dialog" aria-modal="true" aria-label="Make video" onClick={() => !busy && onClose()}>
@@ -278,6 +336,65 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
               ))}
             {backgrounds && categoryBackgrounds.length === 0 && (
               <p style={{ fontSize: 13, color: "#8e9db3" }}>No backgrounds in this category yet.</p>
+            )}
+
+            <p style={{ fontSize: 13, fontWeight: 700, margin: "14px 0 8px" }}>Buy banner</p>
+            {bannerState === "loading" && <p style={{ fontSize: 13, color: "#8e9db3" }}>Loading banner settings…</p>}
+            {bannerState === "failed" && (
+              <p style={{ fontSize: 13, color: "#e0a84a" }}>Banner settings did not load, so the banner is off. Close and reopen to try again.</p>
+            )}
+            {(bannerState === "saved" || bannerState === "dirty") && (
+              <>
+                <div role="radiogroup" aria-label="Buy banner" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {BANNER_CHOICES.map((choice) => (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={banner.mode === choice.id}
+                      disabled={busy}
+                      style={btnStyle(banner.mode === choice.id)}
+                      onClick={() => editBanner({ mode: choice.id })}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+                {banner.mode !== "off" && (
+                  <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                    <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 700 }}>
+                      Banner text for {CATEGORIES[category].label.toLowerCase()}
+                      <input
+                        style={selectStyle}
+                        value={banner.texts[category]}
+                        maxLength={BANNER_TEXT_MAX}
+                        placeholder={DEFAULT_BANNER_TEXTS[category]}
+                        disabled={busy}
+                        onChange={(e) => editBanner({ texts: { ...banner.texts, [category]: e.target.value } })}
+                      />
+                    </label>
+                    <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 700 }}>
+                      Contact line or link (optional)
+                      <input
+                        style={selectStyle}
+                        value={banner.contactLine}
+                        maxLength={BANNER_CONTACT_MAX}
+                        disabled={busy}
+                        onChange={(e) => editBanner({ contactLine: e.target.value })}
+                      />
+                      <span style={{ fontSize: 12, fontWeight: 400, color: "#8e9db3" }}>
+                        Everyone who sees the video sees this line. The Buy Offer page needs your sign-in, so customers cannot open it.
+                      </span>
+                    </label>
+                  </div>
+                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+                  <button type="button" style={{ ...btnStyle(false), opacity: busy || bannerState === "saved" ? 0.5 : 1 }} disabled={busy || bannerState === "saved"} onClick={onSaveBanner}>
+                    {bannerState === "saved" ? "Banner saved" : "Save banner"}
+                  </button>
+                  <span style={{ fontSize: 12, color: "#8e9db3" }}>Your choice stays on for the next stock commercial until you change it.</span>
+                </div>
+              </>
             )}
           </div>
         )}
@@ -357,8 +474,8 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
           </button>
           <button
             type="button"
-            style={{ ...btnStyle(true), opacity: busy || tickedItems.length === 0 ? 0.5 : 1 }}
-            disabled={busy || tickedItems.length === 0}
+            style={{ ...btnStyle(true), opacity: createBlocked ? 0.5 : 1 }}
+            disabled={createBlocked}
             onClick={create}
           >
             {busy ? "Creating…" : mode === "stock" ? "Create stock commercial" : "Create video draft"}

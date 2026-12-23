@@ -430,7 +430,7 @@ export default function StockPage() {
   async function postVideoDraft(items, stockCommercial) {
     setMakeVideoError(""); setMakeVideoMessage("");
     const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
-    const res = await fetch("/api/video-drafts", {
+    const res = await authedFetch("/api/video-drafts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -448,7 +448,7 @@ export default function StockPage() {
   }
 
   const handleJustItems = (items) => postVideoDraft(items, null);
-  const handleStockCommercial = ({ items, backgroundId, mode }) => postVideoDraft(items, { backgroundId, mode });
+  const handleStockCommercial = ({ items, backgroundId, mode, bannerMode }) => postVideoDraft(items, { backgroundId, mode, bannerMode });
 
   function toggleTicked(row) {
     setTickedSkus((cur) => (cur.includes(row.sku) ? cur.filter((s) => s !== row.sku) : [...cur, row.sku]));
