@@ -65,6 +65,13 @@ export default function AddProduct() {
   const [savedProduct, setSavedProduct] = useState(null);
 
   useEffect(() => {
+    const wanted = router.query && router.query.category;
+    if (typeof wanted === "string" && wanted) {
+      setFormData((prev) => (prev.category ? prev : { ...prev, category: wanted }));
+    }
+  }, [router.query]);
+
+  useEffect(() => {
     if (requireSession()) setReady(true);
     return () => {
       if (imagePreview) URL.revokeObjectURL(imagePreview);

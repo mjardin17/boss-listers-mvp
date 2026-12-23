@@ -4,7 +4,7 @@ import { useRouter } from "next/router";
 // A small Back / Home pill for the installed phone app, which has no browser
 // bar and no menu. Shown only when running as an installed app, and never on
 // the main screen itself.
-const HOME_PATH = "/command";
+const HOME_PATH = "/start";
 const HIDDEN_ON = new Set([HOME_PATH, "/login"]);
 
 function isInstalledApp() {
