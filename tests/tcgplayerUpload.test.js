@@ -24,6 +24,7 @@ const {
   parseCsvText,
   readTcgExport,
   compareStock,
+  buildImportMessages,
 } = require("../lib/tcgplayer/format");
 const { deriveFieldsFromTitle } = require("../lib/tcgplayer/catalog");
 
@@ -347,6 +348,57 @@ test("Buddy opens the TCGplayer upload screen by name", () => {
   assert.equal(routeIntent("post my tcgplayer upload file").path, "/tcgplayer-upload");
   assert.equal(routeIntent("give me the tcgplayer file").path, "/tcgplayer-upload");
   assert.equal(routeIntent("post this on tcgplayer"), null, "posting to the marketplace still goes through the guard");
+});
+
+test("buildImportMessages leads with differences and counts the clean rows", () => {
+  const exportRow = (qty, price = "0.25") => readTcgExport(
+    `TCGplayer ID,Product Name,Number,Total Quantity,TCG Marketplace Price\n1,Pikachu,58/165,${qty},${price}\n`,
+  ).rows[0];
+  const stock = [{ sku: "IH-1", title: "Pikachu 58/165", quantity: 1, condition: "Near Mint", price: 0.25 }];
+
+  const clean = buildImportMessages(compareStock([exportRow(1)], stock), null);
+  assert.equal(clean.differences, 0);
+  assert.ok(clean.messages[0].includes("No differences"));
+  assert.ok(clean.messages[0].includes("1 card"));
+
+  const off = buildImportMessages(compareStock([exportRow(4)], stock), null);
+  assert.equal(off.differences, 1);
+  assert.ok(off.messages[0].includes("TCGplayer shows 4, BossListers stock shows 1"));
+  assert.ok(off.messages.some((m) => m.includes("match your BossListers stock exactly")) === false);
+
+  const unavailable = buildImportMessages(null, "Your stock list could not be loaded right now.");
+  assert.ok(unavailable.messages[0].includes("recorded"));
+
+  const many = compareStock(
+    Array.from({ length: 6 }, (_, i) => readTcgExport(
+      `TCGplayer ID,Product Name,Number,Total Quantity\n${i + 1},Card ${i},${i + 1}/100,9\n`,
+    ).rows[0]),
+    [],
+  );
+  const capped = buildImportMessages(many, null, 3);
+  assert.equal(capped.messages.length, 4, "3 differences plus the \"and more\" line");
+  assert.ok(capped.messages[3].includes("more differences"));
+});
+
+test("the JSON store round-trips under DATA_DIR", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const previous = process.env.DATA_DIR;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tcg-store-"));
+  process.env.DATA_DIR = tmp;
+  try {
+    const { readJson, writeJson, updateJson } = require("../lib/tcgplayer/store");
+    await writeJson("x.json", { a: 1 });
+    assert.deepEqual(await readJson("x.json", {}), { a: 1 });
+    await updateJson("x.json", {}, (value) => { value.a += 1; return value; });
+    assert.equal((await readJson("x.json", {})).a, 2);
+    assert.deepEqual(await readJson("missing.json", { fallback: true }), { fallback: true });
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previous;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("stock titles only yield fields that are literally in the title", () => {
