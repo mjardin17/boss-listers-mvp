@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { loadSeed, seedDestinations, sellingScope, tiktokHashtags, PRODUCT_TYPES } = require("../lib/whereToPost/seed");
-const { classifyDestination, classifyRulesText, filterForPosting, rulesSentence } = require("../lib/whereToPost/rules");
+const { classifyDestination, classifyRulesText, filterForPosting } = require("../lib/whereToPost/rules");
 const registry = require("../lib/whereToPost/registry");
 const { joinFirstPlan, warmupSteps, needsMembership, isJoinFirstUser } = require("../lib/whereToPost/warmup");
 const { badgeFor, rankByResults } = require("../lib/whereToPost/results");
@@ -326,6 +326,18 @@ test("terms report stops Reddit without approval and names the search provider i
   const fb = on.sources.find((s) => s.id === "facebook");
   assert.equal(fb.allowed, true);
   assert.match(fb.reason, /never logs in/i);
+});
+
+test("Buddy hands 'where should I post' questions to the Where-to-post tab — never publish commands", () => {
+  const { routeIntent } = require("../lib/buddy/intentRouter");
+  assert.equal(routeIntent("where should I post this pokemon card").path, "/social?tab=where-to-post");
+  assert.equal(routeIntent("where can i post my hot wheels commercial").id, "where_to_post");
+  assert.equal(routeIntent("which groups should i post comics in").id, "where_to_post");
+  // Publish commands stay with the proposal tools, untouched.
+  assert.equal(routeIntent("post this on eBay"), null);
+  assert.equal(routeIntent("publish my draft"), null);
+  // Existing handoffs still work.
+  assert.equal(routeIntent("show me all storefronts").path, "/storefronts");
 });
 
 test("needsMembership: own accounts are not communities; registry communities are", () => {

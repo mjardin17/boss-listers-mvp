@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 import TikTokPostSettings, { EMPTY_TIKTOK_SETTINGS, tiktokBlocker } from "../components/TikTokPostSettings";
 import EbayListingVideoPanel from "../components/EbayListingVideoPanel";
+import WhereToPostTab from "../components/WhereToPostTab";
 
 // Operator console. Deep slate surfaces, warm cream type, amber for the one primary
 // action per row. Green and red appear only as status dots and error text.
@@ -272,6 +273,7 @@ function VideoPanel() {
   const [tiktok, setTiktok] = useState(EMPTY_TIKTOK_SETTINGS);
   const [tiktokCreator, setTiktokCreator] = useState(null);
   const [videoSeconds, setVideoSeconds] = useState(0);
+  const [showWhereToPost, setShowWhereToPost] = useState(false);
 
   const [version, setVersion] = useState(0);
 
@@ -360,6 +362,15 @@ function VideoPanel() {
           <button className="sf-btn primary" disabled={!ready || typed !== info.confirmPhrase} onClick={() => send(info.confirmPhrase)}>Post live</button>
         </span>
       </div>
+
+      {/* Per-commercial "Where to post": recommends destinations for this
+          commercial's item. Recommendations only — nothing here posts. */}
+      <div className="sf-video-actions">
+        <button className="sf-btn quiet" onClick={() => setShowWhereToPost((v) => !v)}>
+          {showWhereToPost ? "Hide Where to post" : "Where to post this commercial"}
+        </button>
+      </div>
+      {showWhereToPost ? <WhereToPostTab commercial={commercial} /> : null}
 
       <div role="status" aria-live="polite">
         {reply && !reply.ok ? <p className="sf-err">{reply.error}</p> : null}

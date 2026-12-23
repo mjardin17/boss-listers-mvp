@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requireSession, authedFetch } from "../lib/clientAuth";
+import WhereToPostTab from "../components/WhereToPostTab";
 
 // Social connections dashboard: honest per-platform status for the 8
 // platforms wired into lib/socialMediaAuth.js (Instagram, TikTok,
@@ -47,6 +48,13 @@ export default function SocialConnectionsPage() {
   const reconnectStarted = useRef(false);
   const router = useRouter();
   const { connected, connect_error: failedPlatform, reason } = router.query;
+
+  // Two tabs: Connections, and the Where-to-post recommender/finder.
+  // Deep linkable (?tab=where-to-post) so Buddy can hand off here.
+  const [tab, setTab] = useState("connections");
+  useEffect(() => {
+    if (router.isReady && router.query.tab === "where-to-post") setTab("where-to-post");
+  }, [router.isReady, router.query.tab]);
 
   const loadStatus = useCallback(async () => {
     setError("");
@@ -109,6 +117,35 @@ export default function SocialConnectionsPage() {
         </nav>
       </header>
 
+      <div style={{ display: "flex", gap: 8, margin: "10px 0 4px" }}>
+        <button
+          type="button"
+          onClick={() => setTab("connections")}
+          style={{
+            padding: "10px 16px", minHeight: 44, borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 700,
+            border: tab === "connections" ? "2px solid #2563EB" : "1px solid #D1D5DB",
+            background: tab === "connections" ? "#EFF6FF" : "#fff",
+          }}
+        >
+          Connections
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("where-to-post")}
+          style={{
+            padding: "10px 16px", minHeight: 44, borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 700,
+            border: tab === "where-to-post" ? "2px solid #2563EB" : "1px solid #D1D5DB",
+            background: tab === "where-to-post" ? "#EFF6FF" : "#fff",
+          }}
+        >
+          Where to post
+        </button>
+      </div>
+
+      {tab === "where-to-post" ? (
+        <WhereToPostTab />
+      ) : (
+      <>
       {error && <p style={{ color: "#dc2626" }}>{error}</p>}
       {typeof connected === "string" && (
         <p role="status" style={{ color: "#16a34a" }}>Connected, thanks — {connected} is ready.</p>
@@ -171,6 +208,8 @@ export default function SocialConnectionsPage() {
           </div>
         )}
       </section>
+      </>
+      )}
     </div>
   );
 }
