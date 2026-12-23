@@ -186,6 +186,7 @@ export default function CommandDesk() {
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
         <h2 style={{ fontSize: 20, margin: 0 }}>AI Command</h2>
         <a href="/buddy-live" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Buddy Live</a>
+        <a href="/mission" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Mission</a>
         <a href="/buddy-memory" style={{ color: C.amber, padding: 12, fontWeight: 700 }}>Memory</a>
         <button type="button" onClick={() => setMuted((v) => !v)} aria-pressed={muted} style={{ ...button, background: C.raised, color: C.ink }}>{muted ? "🔇 Muted" : "🔊 Read aloud"}</button>
       </div>

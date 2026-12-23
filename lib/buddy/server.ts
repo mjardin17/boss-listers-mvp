@@ -10,6 +10,8 @@ const { fetchSoldComps } = require("../compsIntelligence");
 const { listDrafts } = require("../videoDraft");
 const { listVideoLinks } = require("../videoTracking");
 const shelfline = require("../shelflineClient");
+const { generateWeeklyMissionForTenant } = require("../weeklyMission");
+const { getMissionRecord } = require("../weeklyMissionStore");
 
 export function depsForTenant(tenantId: string): BuddyDeps {
   return {
@@ -25,6 +27,11 @@ export function depsForTenant(tenantId: string): BuddyDeps {
       } catch {
         return [];
       }
+    },
+    getWeeklyMission: async () => {
+      const { mission } = await generateWeeklyMissionForTenant({ tenantId });
+      const record = getMissionRecord(tenantId, mission.weekStart);
+      return { mission, record };
     },
     priceCheck: async (title: string) => {
       const sold = await fetchSoldComps({ query: title, source: "buddy_chat_price_check", stage: "title_similarity_lookup" });

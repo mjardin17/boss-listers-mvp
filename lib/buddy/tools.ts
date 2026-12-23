@@ -31,6 +31,7 @@ const { readLoungeActivity } = require("./loungeActivity");
 const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 const { buildVideoScoreboard } = require("../videoScoreboard");
 const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
+const { buildWeeklyMission } = require("../weeklyMission");
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
@@ -40,6 +41,8 @@ export type BuddyDeps = {
   listVideoLinks?: () => Promise<any[]>;
   /** Real per-post video stats from Shelfline (views, likes, comments, watch time). */
   listShelflineStats?: () => Promise<any[]>;
+  /** Current proposed weekly mission + stored approval status. */
+  getWeeklyMission?: () => Promise<{ mission: any; record?: any }>;
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
@@ -125,6 +128,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
+- weekly_mission {} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status. Never approves or posts on its own; returns a button to open /mission.
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
 - start_book_draft {"kind":"ornament_checklist|diecast_checklist|reseller_logbook|inventory_tracker"} : prepare a low-content book from observed inventory and wait for confirmation before saving; never upload to KDP.
 - make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
@@ -778,6 +782,62 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         totals: scoreboard.totals,
       },
       links: [{ label: "Open What sold from video", path: "/video-scoreboard" }],
+    };
+  }
+  if (name === "weekly_mission") {
+    let mission: any;
+    let record: any = null;
+    if (deps.getWeeklyMission) {
+      const loaded = await deps.getWeeklyMission();
+      mission = loaded?.mission || loaded;
+      record = loaded?.record || null;
+    } else {
+      const nowMs = deps.now ? deps.now() : Date.now();
+      const sinceIso = new Date(nowMs - 28 * 86400000).toISOString();
+      const [products, orders, drafts, links, stats] = await Promise.all([
+        deps.listProducts().catch(() => []),
+        deps.listOrders(sinceIso).catch(() => []),
+        deps.listVideoDrafts ? deps.listVideoDrafts().catch(() => []) : Promise.resolve([]),
+        deps.listVideoLinks ? deps.listVideoLinks().catch(() => []) : Promise.resolve([]),
+        deps.listShelflineStats ? deps.listShelflineStats().catch(() => []) : Promise.resolve([]),
+      ]);
+      mission = buildWeeklyMission({
+        sales: orders,
+        products,
+        videoDrafts: drafts,
+        videoLinks: links,
+        shelflineStats: stats,
+        shelflineConfigured: Array.isArray(stats) && stats.length > 0,
+        now: new Date(nowMs),
+      });
+    }
+    const status = record?.status || "pending";
+    const taskLines = (mission?.tasks || []).map(
+      (t: any, i: number) =>
+        `${i + 1}) ${t.title} — ${t.justification} (sample size: ${t.sampleSize})`
+    );
+    const summary = [
+      `This week's mission (${mission?.weekStart || "this week"}): ${mission?.title || "Weekly Mission"}`,
+      `Status: ${status}.`,
+      ...taskLines,
+      "Open /mission to review and tap Approve. Nothing lists or posts without your Approve.",
+    ].join("\n");
+    return {
+      result: {
+        weekStart: mission?.weekStart || null,
+        title: mission?.title || null,
+        summary,
+        status,
+        fallbackUsed: Boolean(mission?.fallbackUsed),
+        tasks: (mission?.tasks || []).map((t: any) => ({
+          title: t.title,
+          justification: t.justification,
+          realNumber: t.realNumber,
+          sampleSize: t.sampleSize,
+          enoughData: t.enoughData,
+        })),
+      },
+      links: [{ label: "Open Weekly Mission", path: "/mission" }],
     };
   }
   if (name === "open_page") {

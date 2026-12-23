@@ -20,7 +20,7 @@ const SITES = [
   ["shopify", "Shopify"], ["woocommerce", "WooCommerce"],
 ];
 const TOOLS = [
-  ["Inventory", "/inventory"], ["Omni-Lister", "/omni-lister"], ["Card Scan", "/card-scan"], ["Card Vault", "/card-vault"],
+  ["Weekly Mission", "/mission"], ["Inventory", "/inventory"], ["Omni-Lister", "/omni-lister"], ["Card Scan", "/card-scan"], ["Card Vault", "/card-vault"],
   ["Post", "/post"], ["Social", "/social"], ["Stock", "/stock"], ["Orders", "/orders"], ["Storefronts", "/storefronts"],
   ["Channels", "/channels"], ["Research", "/research"], ["Outpost Dropship", "/dropship"], ["Inbox", "/inbox"], ["History", "/history"], ["Assistant", "/assistant"], ["Google Visibility", "/google-visibility"],
   ["Google Merchant Center", "https://merchants.google.com/mc/overview?a=5905398680"],

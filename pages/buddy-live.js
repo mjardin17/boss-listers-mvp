@@ -211,7 +211,10 @@ export default function BuddyLive() {
           {syncReport.line}
         </p>
       )}
-      <p><a href="/buddy-memory" style={{ color: "#ffca76" }}>Buddy’s Memory →</a></p>
+      <p style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        <a href="/mission" style={{ color: "#ffca76", fontWeight: 700 }}>This week&apos;s mission →</a>
+        <a href="/buddy-memory" style={{ color: "#ffca76" }}>Buddy’s Memory →</a>
+      </p>
       <button
         onClick={() => {
           if ("Notification" in window) Notification.requestPermission();
