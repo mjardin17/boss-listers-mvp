@@ -1,53 +1,182 @@
 {
   "generatedAt": "2026-12-22",
   "alreadyInApp": [
-    { "id": "ebay", "label": "eBay", "mode": "api" },
-    { "id": "etsy", "label": "Etsy", "mode": "api" },
-    { "id": "facebook", "label": "Facebook Marketplace", "mode": "api" },
-    { "id": "instagram", "label": "Instagram", "mode": "api" },
-    { "id": "bonanza", "label": "Bonanza", "mode": "api" },
-    { "id": "shopify", "label": "Shopify", "mode": "api" },
-    { "id": "woocommerce", "label": "WooCommerce", "mode": "api" },
-    { "id": "amazon", "label": "Amazon Seller Central", "mode": "api" },
-    { "id": "tiktok-shop", "label": "TikTok Shop", "mode": "api" },
-    { "id": "whatnot", "label": "Whatnot", "mode": "api" },
-    { "id": "offerup", "label": "OfferUp", "mode": "manual" },
-    { "id": "craigslist", "label": "Craigslist", "mode": "manual" },
-    { "id": "mercari", "label": "Mercari", "mode": "manual" },
-    { "id": "poshmark", "label": "Poshmark", "mode": "manual" },
-    { "id": "pinterest", "label": "Pinterest", "mode": "manual" },
-    { "id": "abeBooks", "label": "AbeBooks", "mode": "manual" },
-    { "id": "alibris", "label": "Alibris", "mode": "manual" },
-    { "id": "reverb", "label": "Reverb", "mode": "manual" },
-    { "id": "discogs", "label": "Discogs", "mode": "manual" },
-    { "id": "depop", "label": "Depop", "mode": "manual" },
-    { "id": "vinted", "label": "Vinted", "mode": "manual" },
-    { "id": "grailed", "label": "Grailed", "mode": "manual" },
-    { "id": "vestiaire", "label": "Vestiaire Collective", "mode": "manual" },
-    { "id": "realreal", "label": "The RealReal", "mode": "manual" },
-    { "id": "stockx", "label": "StockX", "mode": "manual" },
-    { "id": "goat", "label": "GOAT", "mode": "manual" },
-    { "id": "mercadoLibre", "label": "Mercado Libre", "mode": "manual" },
-    { "id": "fiveM", "label": "5Miles", "mode": "manual" }
+    {
+      "id": "ebay",
+      "label": "eBay",
+      "mode": "api"
+    },
+    {
+      "id": "etsy",
+      "label": "Etsy",
+      "mode": "api"
+    },
+    {
+      "id": "facebook",
+      "label": "Facebook Marketplace",
+      "mode": "api"
+    },
+    {
+      "id": "instagram",
+      "label": "Instagram",
+      "mode": "api"
+    },
+    {
+      "id": "bonanza",
+      "label": "Bonanza",
+      "mode": "api"
+    },
+    {
+      "id": "shopify",
+      "label": "Shopify",
+      "mode": "api"
+    },
+    {
+      "id": "woocommerce",
+      "label": "WooCommerce",
+      "mode": "api"
+    },
+    {
+      "id": "amazon",
+      "label": "Amazon Seller Central",
+      "mode": "api"
+    },
+    {
+      "id": "tiktok-shop",
+      "label": "TikTok Shop",
+      "mode": "api"
+    },
+    {
+      "id": "whatnot",
+      "label": "Whatnot",
+      "mode": "api"
+    },
+    {
+      "id": "offerup",
+      "label": "OfferUp",
+      "mode": "manual"
+    },
+    {
+      "id": "craigslist",
+      "label": "Craigslist",
+      "mode": "manual"
+    },
+    {
+      "id": "mercari",
+      "label": "Mercari",
+      "mode": "manual"
+    },
+    {
+      "id": "poshmark",
+      "label": "Poshmark",
+      "mode": "manual"
+    },
+    {
+      "id": "pinterest",
+      "label": "Pinterest",
+      "mode": "manual"
+    },
+    {
+      "id": "abeBooks",
+      "label": "AbeBooks",
+      "mode": "manual"
+    },
+    {
+      "id": "alibris",
+      "label": "Alibris",
+      "mode": "manual"
+    },
+    {
+      "id": "reverb",
+      "label": "Reverb",
+      "mode": "manual"
+    },
+    {
+      "id": "discogs",
+      "label": "Discogs",
+      "mode": "manual"
+    },
+    {
+      "id": "depop",
+      "label": "Depop",
+      "mode": "manual"
+    },
+    {
+      "id": "vinted",
+      "label": "Vinted",
+      "mode": "manual"
+    },
+    {
+      "id": "grailed",
+      "label": "Grailed",
+      "mode": "manual"
+    },
+    {
+      "id": "vestiaire",
+      "label": "Vestiaire Collective",
+      "mode": "manual"
+    },
+    {
+      "id": "realreal",
+      "label": "The RealReal",
+      "mode": "manual"
+    },
+    {
+      "id": "stockx",
+      "label": "StockX",
+      "mode": "manual"
+    },
+    {
+      "id": "goat",
+      "label": "GOAT",
+      "mode": "manual"
+    },
+    {
+      "id": "mercadoLibre",
+      "label": "Mercado Libre",
+      "mode": "manual"
+    },
+    {
+      "id": "fiveM",
+      "label": "5Miles",
+      "mode": "manual"
+    }
   ],
   "sites": [
     {
       "id": "ebid",
       "name": "eBid",
-      "lanes": ["trading_cards", "comics", "action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "comics",
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "General collectibles, toys, comics, cards, and diecast with low fees",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
       "whoCanSell": "Individual and business sellers (Seller or Seller+ account tiers)",
       "fees": "0% to 5% final value fee depending on membership tier (Seller vs Seller+ / Platinum); optional listing extras extra; payment processor fees separate",
       "payoutSpeed": "Direct to seller payment processor (PayPal/gateway) at checkout",
-      "apiStatus": "api_open",
+      "apiStatus": "unverified",
       "api": {
         "docsUrl": "https://www.ebid.net/us/help_api.php",
-        "capabilities": ["create listing", "edit listing", "read orders/after-sale log", "browse categories", "read bids"],
+        "capabilities": [
+          "create listing",
+          "edit listing",
+          "read orders/after-sale log",
+          "browse categories",
+          "read bids"
+        ],
         "howToGetKey": "Create a Seller account on ebid.net, register for a free developer account on the eBid Developer Portal to get AppId and AppKey, then run GetSessionID -> login -> GetLoginKey.",
         "approvalFormUrl": "https://www.ebid.net/us/help_api.php",
-        "envVars": ["EBID_APP_ID", "EBID_APP_KEY", "EBID_LOGIN_KEY"]
+        "envVars": [
+          "EBID_APP_ID",
+          "EBID_APP_KEY",
+          "EBID_LOGIN_KEY"
+        ],
+        "note": "Docs link returned 404 on 2026-12-22; API existence not confirmed. Ask eBid seller support before building."
       },
       "listingLimits": {
         "titleMax": 80,
@@ -55,12 +184,18 @@
         "descriptionMax": 500000,
         "descriptionMaxVerified": true,
         "photoLimit": "Multiple images supported via gallery/URLs (12+ on gallery tiers)",
-        "requiredFields": ["title", "category", "price", "condition", "shipping"],
+        "requiredFields": [
+          "title",
+          "category",
+          "price",
+          "condition",
+          "shipping"
+        ],
         "shippingRules": "Seller ships directly; domestic and international shipping supported",
         "webPosting": true
       },
-      "addedToDraftGroup": false,
-      "confidence": "verified",
+      "addedToDraftGroup": true,
+      "confidence": "unverified",
       "sourceUrl": "https://www.ebid.net/us/help_selling.php",
       "postUrl": "https://www.ebid.net/us/sell/",
       "checkedAt": "2026-12-22"
@@ -68,7 +203,10 @@
     {
       "id": "hipComic",
       "name": "HipComic",
-      "lanes": ["comics", "general_collectibles"],
+      "lanes": [
+        "comics",
+        "general_collectibles"
+      ],
       "bestFor": "Raw and graded comic books and comic collectibles",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -78,10 +216,17 @@
       "apiStatus": "api_open",
       "api": {
         "docsUrl": "https://hip-ecommerce.readme.io",
-        "capabilities": ["create listing", "manage listings", "manage store", "read sales/orders"],
+        "capabilities": [
+          "create listing",
+          "manage listings",
+          "manage store",
+          "read sales/orders"
+        ],
         "howToGetKey": "Create a HipComic account and register an application through Hip eCommerce developer docs (hip-ecommerce.readme.io) to receive a provisional API key scoped to your account (10,000 req/day, 10 req/sec). Pass via X-ApiKey header.",
         "approvalFormUrl": "https://hip-ecommerce.readme.io",
-        "envVars": ["HIPCOMIC_API_KEY"]
+        "envVars": [
+          "HIPCOMIC_API_KEY"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -89,7 +234,13 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Multiple cover/defect photos supported; mobile scanner captures covers",
-        "requiredFields": ["publisher", "series", "issue_number", "grade", "price"],
+        "requiredFields": [
+          "publisher",
+          "series",
+          "issue_number",
+          "grade",
+          "price"
+        ],
         "shippingRules": "Seller ships directly; supports combined shipping and US/international",
         "webPosting": true
       },
@@ -102,7 +253,9 @@
     {
       "id": "manaPool",
       "name": "Mana Pool",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Magic: The Gathering (MTG) singles and sealed products",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -112,10 +265,17 @@
       "apiStatus": "api_open",
       "api": {
         "docsUrl": "https://manapool.com/api/docs/v1",
-        "capabilities": ["manage inventory", "search product catalog", "read and fulfill orders", "sync pricing"],
+        "capabilities": [
+          "manage inventory",
+          "search product catalog",
+          "read and fulfill orders",
+          "sync pricing"
+        ],
         "howToGetKey": "Open a Mana Pool seller account, link Stripe payouts, then generate a self-serve API token at manapool.com/seller/integrations/manapool-api.",
         "approvalFormUrl": "https://manapool.com/seller/integrations/manapool-api",
-        "envVars": ["MANAPOOL_API_TOKEN"]
+        "envVars": [
+          "MANAPOOL_API_TOKEN"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -123,7 +283,14 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched listings (MTG cards matched by catalog SKU/set/condition)",
-        "requiredFields": ["catalog_card", "condition", "language", "finish", "price", "quantity"],
+        "requiredFields": [
+          "catalog_card",
+          "condition",
+          "language",
+          "finish",
+          "price",
+          "quantity"
+        ],
         "shippingRules": "Seller ships directly; Mana Pool Guarantee backs eligible orders",
         "webPosting": true
       },
@@ -136,7 +303,9 @@
     {
       "id": "brickLink",
       "name": "BrickLink",
-      "lanes": ["action_figures_toys"],
+      "lanes": [
+        "action_figures_toys"
+      ],
       "bestFor": "LEGO sets, minifigures, and collectible building-toy parts",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -146,10 +315,20 @@
       "apiStatus": "api_open",
       "api": {
         "docsUrl": "https://www.bricklink.com/v3/api.page",
-        "capabilities": ["create/update inventory", "read catalog", "read/manage orders", "manage coupons"],
+        "capabilities": [
+          "create/update inventory",
+          "read catalog",
+          "read/manage orders",
+          "manage coupons"
+        ],
         "howToGetKey": "Open a BrickLink seller store, go to My BrickLink -> Settings -> API (bricklink.com/v3/api.page), register as a developer, add an Access Token with your IP address, and copy the 4 OAuth 1.0a keys.",
         "approvalFormUrl": "https://www.bricklink.com/v3/api.page",
-        "envVars": ["BRICKLINK_CONSUMER_KEY", "BRICKLINK_CONSUMER_SECRET", "BRICKLINK_TOKEN", "BRICKLINK_TOKEN_SECRET"]
+        "envVars": [
+          "BRICKLINK_CONSUMER_KEY",
+          "BRICKLINK_CONSUMER_SECRET",
+          "BRICKLINK_TOKEN",
+          "BRICKLINK_TOKEN_SECRET"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -157,7 +336,13 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched items; custom remarks/description allowed",
-        "requiredFields": ["catalog_item_no", "color", "condition", "price", "quantity"],
+        "requiredFields": [
+          "catalog_item_no",
+          "color",
+          "condition",
+          "price",
+          "quantity"
+        ],
         "shippingRules": "Seller sets custom shipping methods and rates",
         "webPosting": true
       },
@@ -170,7 +355,9 @@
     {
       "id": "brickOwl",
       "name": "Brick Owl",
-      "lanes": ["action_figures_toys"],
+      "lanes": [
+        "action_figures_toys"
+      ],
       "bestFor": "LEGO sets, minifigures, and collectible parts",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -180,10 +367,17 @@
       "apiStatus": "api_open",
       "api": {
         "docsUrl": "https://www.brickowl.com/api_docs",
-        "capabilities": ["create/update inventory", "read/update orders", "read catalog", "read store fees"],
+        "capabilities": [
+          "create/update inventory",
+          "read/update orders",
+          "read catalog",
+          "read store fees"
+        ],
         "howToGetKey": "Open a Brick Owl account, go to User Profile -> API Keys, click Add API Key, select Inventory and Orders permissions, and copy the generated 64-character key.",
         "approvalFormUrl": "https://www.brickowl.com/api_docs",
-        "envVars": ["BRICKOWL_API_KEY"]
+        "envVars": [
+          "BRICKOWL_API_KEY"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -191,7 +385,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched items; custom note field per lot",
-        "requiredFields": ["boid_catalog_item", "condition", "price", "quantity"],
+        "requiredFields": [
+          "boid_catalog_item",
+          "condition",
+          "price",
+          "quantity"
+        ],
         "shippingRules": "Seller configures shipping methods in store settings",
         "webPosting": true
       },
@@ -204,7 +403,10 @@
     {
       "id": "tcgplayer",
       "name": "TCGplayer",
-      "lanes": ["trading_cards", "comics"],
+      "lanes": [
+        "trading_cards",
+        "comics"
+      ],
       "bestFor": "Pokemon, Magic: The Gathering, Yu-Gi-Oh, Lorcana, One Piece, and other TCG singles and sealed wax",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -214,10 +416,18 @@
       "apiStatus": "api_partner_only",
       "api": {
         "docsUrl": "https://docs.tcgplayer.com",
-        "capabilities": ["catalog", "pricing/buylist", "inventory management", "orders (legacy/approved partners only)"],
+        "capabilities": [
+          "catalog",
+          "pricing/buylist",
+          "inventory management",
+          "orders (legacy/approved partners only)"
+        ],
         "howToGetKey": "TCGplayer closed new custom developer API key applications to general applicants. Existing partners/approved POS vendors (e.g., BinderPOS) retain access.",
         "approvalFormUrl": "https://help.tcgplayer.com",
-        "envVars": ["TCGPLAYER_PUBLIC_KEY", "TCGPLAYER_PRIVATE_KEY"]
+        "envVars": [
+          "TCGPLAYER_PUBLIC_KEY",
+          "TCGPLAYER_PRIVATE_KEY"
+        ]
       },
       "listingLimits": {
         "titleMax": 255,
@@ -225,7 +435,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Up to 5 photos on Listings with Photos (.jpg, min 750px wide, max 15MB)",
-        "requiredFields": ["catalog_product", "condition", "price", "quantity"],
+        "requiredFields": [
+          "catalog_product",
+          "condition",
+          "price",
+          "quantity"
+        ],
         "shippingRules": "Seller ships within 2 business days; tracked shipping required over threshold",
         "webPosting": true
       },
@@ -238,7 +453,9 @@
     {
       "id": "collx",
       "name": "CollX",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Sports cards and TCG (Pokemon, MTG, Yu-Gi-Oh) sold via fast mobile scanning",
       "howHardToStart": "needs an app",
       "individualSellerAllowed": true,
@@ -253,7 +470,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Front and back card scan photos via mobile app",
-        "requiredFields": ["card_scan_or_match", "condition", "price"],
+        "requiredFields": [
+          "card_scan_or_match",
+          "condition",
+          "price"
+        ],
         "shippingRules": "Integrated CollX shipping labels (including tracked envelope for low-value cards)",
         "webPosting": true
       },
@@ -266,7 +487,10 @@
     {
       "id": "myslabs",
       "name": "MySlabs",
-      "lanes": ["trading_cards", "comics"],
+      "lanes": [
+        "trading_cards",
+        "comics"
+      ],
       "bestFor": "Graded trading cards (PSA/BGS/SGC/CGC), sealed wax, and slabbed or raw comics at low fees",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -276,10 +500,15 @@
       "apiStatus": "api_partner_only",
       "api": {
         "docsUrl": "https://www.myslabs.com/",
-        "capabilities": ["read/import sales history and order tracking for authorized tools; no public self-serve write/listing docs"],
+        "capabilities": [
+          "read/import sales history and order tracking for authorized tools; no public self-serve write/listing docs"
+        ],
         "howToGetKey": "Apply and get approved as a MySlabs seller first, then view Client ID and Client Secret in account settings under MySlabs Developer API (primarily for read/sync tools like Synergy).",
         "approvalFormUrl": "https://www.myslabs.com/sell/",
-        "envVars": ["MYSLABS_CLIENT_ID", "MYSLABS_CLIENT_SECRET"]
+        "envVars": [
+          "MYSLABS_CLIENT_ID",
+          "MYSLABS_CLIENT_SECRET"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -287,7 +516,13 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Flat, vertical, closely cropped cover photo with legible cert number; no stands, fingers, or watermarks",
-        "requiredFields": ["title", "grader_or_raw", "cert_number_if_graded", "price", "clean_cover_photo"],
+        "requiredFields": [
+          "title",
+          "grader_or_raw",
+          "cert_number_if_graded",
+          "price",
+          "clean_cover_photo"
+        ],
         "shippingRules": "Seller ships directly with tracking; must note in title if shipping from a vault",
         "webPosting": true
       },
@@ -300,7 +535,10 @@
     {
       "id": "fanaticsCollect",
       "name": "Fanatics Collect",
-      "lanes": ["trading_cards", "comics"],
+      "lanes": [
+        "trading_cards",
+        "comics"
+      ],
       "bestFor": "Vaulted graded trading cards and comics via Buy Now marketplace or Weekly/Premier auctions (formerly PWCC)",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -315,7 +553,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Fanatics Vault photographs and catalogs submitted items",
-        "requiredFields": ["vault_submission", "asking_price_or_auction_tier"],
+        "requiredFields": [
+          "vault_submission",
+          "asking_price_or_auction_tier"
+        ],
         "shippingRules": "Seller ships items to Fanatics Collect Vault; Fanatics handles buyer fulfillment",
         "webPosting": true
       },
@@ -328,7 +569,9 @@
     {
       "id": "comc",
       "name": "COMC",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Low-to-mid-end sports cards and TCG singles via hands-off mail-in consignment",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -343,7 +586,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "COMC scans front and back of every submitted card",
-        "requiredFields": ["mail_in_submission_batch", "asking_price"],
+        "requiredFields": [
+          "mail_in_submission_batch",
+          "asking_price"
+        ],
         "shippingRules": "Seller mails batch to COMC; COMC stores and ships orders to buyers",
         "webPosting": true
       },
@@ -356,7 +602,9 @@
     {
       "id": "alt",
       "name": "Alt",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Mid-to-high-end graded sports and TCG cards (PSA/BGS/BVG/SGC/CGC) in Vault",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -371,7 +619,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Alt Vault images and catalogs graded slabs",
-        "requiredFields": ["vault_submission", "grading_company", "cert_number", "price_or_auction"],
+        "requiredFields": [
+          "vault_submission",
+          "grading_company",
+          "cert_number",
+          "price_or_auction"
+        ],
         "shippingRules": "Seller ships slabs to Alt Vault; Alt handles fulfillment (retrieval fee 1-3%, capped ~$100)",
         "webPosting": true
       },
@@ -384,7 +637,9 @@
     {
       "id": "beckett",
       "name": "Beckett Marketplace",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Sports cards and gaming card dealers with deep catalog inventory",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -399,7 +654,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched listings via dealer portal or bulk upload files",
-        "requiredFields": ["dealer_approval", "beckett_catalog_match", "condition", "price"],
+        "requiredFields": [
+          "dealer_approval",
+          "beckett_catalog_match",
+          "condition",
+          "price"
+        ],
         "shippingRules": "Dealer fulfills and ships directly to buyers",
         "webPosting": true
       },
@@ -412,7 +672,11 @@
     {
       "id": "goldin",
       "name": "Goldin",
-      "lanes": ["trading_cards", "comics", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "comics",
+        "general_collectibles"
+      ],
       "bestFor": "High-value graded trading cards, comics, and pop-culture collectibles via Weekly and Elite auctions",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -427,7 +691,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Goldin photographs and catalogs accepted consignments",
-        "requiredFields": ["consignment_submission", "item_details", "photos_for_review"],
+        "requiredFields": [
+          "consignment_submission",
+          "item_details",
+          "photos_for_review"
+        ],
         "shippingRules": "Seller ships consigned items to Goldin",
         "webPosting": true
       },
@@ -440,7 +708,9 @@
     {
       "id": "arenaClub",
       "name": "Arena Club",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Graded sports and TCG cards stored in the Arena Club Vault and sold in Showrooms",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -455,7 +725,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Arena Club images and vaults cards upon intake",
-        "requiredFields": ["vault_submission", "price_or_auction_mode"],
+        "requiredFields": [
+          "vault_submission",
+          "price_or_auction_mode"
+        ],
         "shippingRules": "Vaulted cards transfer digitally with zero seller shipping; seller ships once to Oregon vault",
         "webPosting": true
       },
@@ -468,7 +741,9 @@
     {
       "id": "courtyard",
       "name": "Courtyard.io",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Vaulted graded Pokemon and sports cards with flat 6% marketplace fee",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -483,7 +758,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Courtyard images vaulted slabs on intake",
-        "requiredFields": ["vault_submission", "asking_price"],
+        "requiredFields": [
+          "vault_submission",
+          "asking_price"
+        ],
         "shippingRules": "Cards stay in vault during sale; seller only ships to vault",
         "webPosting": true
       },
@@ -496,7 +774,9 @@
     {
       "id": "sportlots",
       "name": "Sportlots",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "High-volume low-to-mid-end sports card singles and set builders ($0.18 minimum)",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -511,7 +791,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched by sport/year/set/card number; optional scans on higher-value cards",
-        "requiredFields": ["set_and_card_match", "condition", "price_min_0_18", "quantity"],
+        "requiredFields": [
+          "set_and_card_match",
+          "condition",
+          "price_min_0_18",
+          "quantity"
+        ],
         "shippingRules": "Must fill paid orders within 5-10 days max; no duplicate identical cards at different prices",
         "webPosting": true
       },
@@ -524,7 +809,9 @@
     {
       "id": "cardsphere",
       "name": "Cardsphere",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Magic: The Gathering singles matched directly to funded buyer want lists",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -539,7 +826,13 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched Haves list (no custom listing title required)",
-        "requiredFields": ["card_name", "set", "condition", "language", "finish"],
+        "requiredFields": [
+          "card_name",
+          "set",
+          "condition",
+          "language",
+          "finish"
+        ],
         "shippingRules": "Seller ships directly to buyer; tracking recommended on higher-value packages",
         "webPosting": true
       },
@@ -552,7 +845,9 @@
     {
       "id": "veriswap",
       "name": "Veriswap",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Escrow-verified trades and cash sales of graded sports and TCG slabs",
       "howHardToStart": "needs an app",
       "individualSellerAllowed": true,
@@ -567,7 +862,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Cert lookup + slab photos",
-        "requiredFields": ["cert_number_or_card_details", "price_or_trade_value"],
+        "requiredFields": [
+          "cert_number_or_card_details",
+          "price_or_trade_value"
+        ],
         "shippingRules": "Routes through Veriswap authentication hub or digital vault",
         "webPosting": true
       },
@@ -580,7 +878,10 @@
     {
       "id": "fanaticsLive",
       "name": "Fanatics Live",
-      "lanes": ["trading_cards", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "general_collectibles"
+      ],
       "bestFor": "Live-streamed sports card & TCG breaks, singles, and collectibles",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -595,7 +896,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Live stream video + show item thumbnails",
-        "requiredFields": ["seller_approval", "show_slot_or_listing", "price"],
+        "requiredFields": [
+          "seller_approval",
+          "show_slot_or_listing",
+          "price"
+        ],
         "shippingRules": "Seller ships directly with tracking",
         "webPosting": false
       },
@@ -608,7 +913,9 @@
     {
       "id": "loupe",
       "name": "Loupe",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Curated live sports card breaks and Loupe Market singles",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -623,7 +930,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Mobile live stream + card photos",
-        "requiredFields": ["seller_approval", "item_title", "price"],
+        "requiredFields": [
+          "seller_approval",
+          "item_title",
+          "price"
+        ],
         "shippingRules": "Seller ships directly with tracking",
         "webPosting": false
       },
@@ -636,7 +947,10 @@
     {
       "id": "drip",
       "name": "Drip",
-      "lanes": ["trading_cards", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "general_collectibles"
+      ],
       "bestFor": "Live-streamed Pokemon, MTG, sports card auctions, instant packs, and collectibles",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -651,7 +965,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Live stream + product thumbnails",
-        "requiredFields": ["seller_approval", "item_title", "price", "quantity"],
+        "requiredFields": [
+          "seller_approval",
+          "item_title",
+          "price",
+          "quantity"
+        ],
         "shippingRules": "Seller ships directly with integrated shipping labels",
         "webPosting": true
       },
@@ -664,7 +983,9 @@
     {
       "id": "cardKingdom",
       "name": "Card Kingdom (Buylist)",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Fast, dependable bulk cash or +30% store-credit buylist for Magic: The Gathering singles",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -679,7 +1000,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "No photos needed; select cards from online buylist cart",
-        "requiredFields": ["card_name", "set", "quantity"],
+        "requiredFields": [
+          "card_name",
+          "set",
+          "quantity"
+        ],
         "shippingRules": "Seller ships cards in order of buylist invoice",
         "webPosting": true
       },
@@ -692,7 +1017,10 @@
     {
       "id": "trollAndToad",
       "name": "Troll and Toad (Buylist)",
-      "lanes": ["trading_cards", "action_figures_toys"],
+      "lanes": [
+        "trading_cards",
+        "action_figures_toys"
+      ],
       "bestFor": "Multi-game buylist for Pokemon, Yu-Gi-Oh, MTG, and hobby miniatures",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -707,7 +1035,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "No photos needed; web buylist cart or CSV upload",
-        "requiredFields": ["card_or_item_match", "condition", "quantity"],
+        "requiredFields": [
+          "card_or_item_match",
+          "condition",
+          "quantity"
+        ],
         "shippingRules": "Seller ships buylist order to Troll and Toad",
         "webPosting": true
       },
@@ -720,7 +1052,9 @@
     {
       "id": "starCityGames",
       "name": "Star City Games (Buylist)",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Buylist for MTG, Pokemon, Lorcana, Flesh and Blood, and Star Wars: Unlimited",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -735,7 +1069,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "No photos needed; web sell cart or CSV import",
-        "requiredFields": ["card_match", "condition", "quantity"],
+        "requiredFields": [
+          "card_match",
+          "condition",
+          "quantity"
+        ],
         "shippingRules": "Must be postmarked within 2 business days to lock submitted buylist prices",
         "webPosting": true
       },
@@ -748,7 +1086,9 @@
     {
       "id": "myComicShop",
       "name": "MyComicShop",
-      "lanes": ["comics"],
+      "lanes": [
+        "comics"
+      ],
       "bestFor": "Consignment (8-10% fee, cross-listed to eBay), weekly auctions, and direct buylist for raw and slabbed comics",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -763,7 +1103,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "MyComicShop scans and catalogs consigned comics",
-        "requiredFields": ["title_and_issue", "grader_or_raw", "consignment_or_buylist_choice"],
+        "requiredFields": [
+          "title_and_issue",
+          "grader_or_raw",
+          "consignment_or_buylist_choice"
+        ],
         "shippingRules": "Seller ships comics to MyComicShop (Texas); partial shipping rebates available",
         "webPosting": true
       },
@@ -776,7 +1120,9 @@
     {
       "id": "comicConnect",
       "name": "ComicConnect",
-      "lanes": ["comics"],
+      "lanes": [
+        "comics"
+      ],
       "bestFor": "High-value vintage and key graded comic books and original comic art",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -791,7 +1137,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "ComicConnect scans and catalogs consigned lots",
-        "requiredFields": ["consignment_inquiry", "issue_and_grade", "estimated_value"],
+        "requiredFields": [
+          "consignment_inquiry",
+          "issue_and_grade",
+          "estimated_value"
+        ],
         "shippingRules": "Seller ships approved consignment lots to ComicConnect",
         "webPosting": true
       },
@@ -804,7 +1154,9 @@
     {
       "id": "comicLink",
       "name": "ComicLink",
-      "lanes": ["comics"],
+      "lanes": [
+        "comics"
+      ],
       "bestFor": "Key graded comic books and original comic art via Focused/Featured Auctions and ComicLink Exchange",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -819,7 +1171,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "ComicLink images and catalogs accepted consignments",
-        "requiredFields": ["consignment_form", "issue_and_grade"],
+        "requiredFields": [
+          "consignment_form",
+          "issue_and_grade"
+        ],
         "shippingRules": "Seller ships approved items to ComicLink",
         "webPosting": true
       },
@@ -832,7 +1187,9 @@
     {
       "id": "shortboxed",
       "name": "Shortboxed",
-      "lanes": ["comics"],
+      "lanes": [
+        "comics"
+      ],
       "bestFor": "Raw and graded (CGC/CBCS/PGX) comic books via fast mobile/web marketplace",
       "howHardToStart": "needs an app",
       "individualSellerAllowed": true,
@@ -847,7 +1204,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Front/back cover and cert/condition photos",
-        "requiredFields": ["comic_title_and_issue", "grader_and_grade_or_raw", "price", "photos"],
+        "requiredFields": [
+          "comic_title_and_issue",
+          "grader_and_grade_or_raw",
+          "price",
+          "photos"
+        ],
         "shippingRules": "Prepaid shipping label provided by Shortboxed upon sale",
         "webPosting": true
       },
@@ -860,7 +1222,9 @@
     {
       "id": "atomicAvenue",
       "name": "Atomic Avenue",
-      "lanes": ["comics"],
+      "lanes": [
+        "comics"
+      ],
       "bestFor": "Back-issue comics, magazines, and graphic novels with zero monthly store fee",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -875,7 +1239,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched comic database + optional item scan photos",
-        "requiredFields": ["series_and_issue", "grade", "price"],
+        "requiredFields": [
+          "series_and_issue",
+          "grade",
+          "price"
+        ],
         "shippingRules": "Must ship and upload tracking within 2 business days",
         "webPosting": true
       },
@@ -888,7 +1256,9 @@
     {
       "id": "comicCollectorLive",
       "name": "Comic Collector Live",
-      "lanes": ["comics"],
+      "lanes": [
+        "comics"
+      ],
       "bestFor": "High-volume comic book back-issue storefronts with flat monthly subscription",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -903,7 +1273,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched database + custom item scans",
-        "requiredFields": ["database_issue_match", "grade", "price"],
+        "requiredFields": [
+          "database_issue_match",
+          "grade",
+          "price"
+        ],
         "shippingRules": "Seller fulfills directly with store shipping settings",
         "webPosting": true
       },
@@ -916,7 +1290,10 @@
     {
       "id": "toyWiz",
       "name": "ToyWiz (Sell / Buylist)",
-      "lanes": ["action_figures_toys", "trading_cards"],
+      "lanes": [
+        "action_figures_toys",
+        "trading_cards"
+      ],
       "bestFor": "Direct bulk/single buy-ins of action figures, Funko Pops, Pokemon/Yu-Gi-Oh/MTG, and toys",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -931,7 +1308,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Quote/buylist submission via web form",
-        "requiredFields": ["item_name", "condition", "quantity"],
+        "requiredFields": [
+          "item_name",
+          "condition",
+          "quantity"
+        ],
         "shippingRules": "Seller ships accepted items to ToyWiz",
         "webPosting": true
       },
@@ -944,7 +1325,9 @@
     {
       "id": "transformerland",
       "name": "Transformerland (Sell / Quote)",
-      "lanes": ["action_figures_toys"],
+      "lanes": [
+        "action_figures_toys"
+      ],
       "bestFor": "Selling vintage and modern Transformers, G.I. Joe, MOTU, TMNT, and action figure collections",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -959,7 +1342,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Collection photos submitted with quote request",
-        "requiredFields": ["toy_line_and_list", "condition_completeness", "photos"],
+        "requiredFields": [
+          "toy_line_and_list",
+          "condition_completeness",
+          "photos"
+        ],
         "shippingRules": "Seller ships accepted collection to Transformerland",
         "webPosting": true
       },
@@ -972,7 +1359,11 @@
     {
       "id": "nobleKnight",
       "name": "Noble Knight Games (Sell / Trade)",
-      "lanes": ["action_figures_toys", "trading_cards", "general_collectibles"],
+      "lanes": [
+        "action_figures_toys",
+        "trading_cards",
+        "general_collectibles"
+      ],
       "bestFor": "Board games, tabletop miniatures, RPGs, MTG, and out-of-print hobby collectibles",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -987,7 +1378,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "List submission via web form (photos optional for rare items)",
-        "requiredFields": ["item_list", "condition"],
+        "requiredFields": [
+          "item_list",
+          "condition"
+        ],
         "shippingRules": "Prepaid FedEx label for accepted submissions valued over $100",
         "webPosting": true
       },
@@ -1000,7 +1394,12 @@
     {
       "id": "hobbyDB",
       "name": "hobbyDB",
-      "lanes": ["hot_wheels_diecast", "action_figures_toys", "trading_cards", "general_collectibles"],
+      "lanes": [
+        "hot_wheels_diecast",
+        "action_figures_toys",
+        "trading_cards",
+        "general_collectibles"
+      ],
       "bestFor": "Hot Wheels, diecast cars, Funko Pops (Pop Price Guide), action figures, and cataloged collectibles",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -1010,10 +1409,17 @@
       "apiStatus": "api_approval",
       "api": {
         "docsUrl": "https://www.hobbydb.com/marketplaces/hobbydb/pages/api",
-        "capabilities": ["read database items", "estimated values", "subjects/brands", "items for sale (custom approval required)"],
+        "capabilities": [
+          "read database items",
+          "estimated values",
+          "subjects/brands",
+          "items for sale (custom approval required)"
+        ],
         "howToGetKey": "Submit a detailed project overview (timeline, traffic, monetization) via the hobbyDB API page. Expect a ~$1,200 setup fee plus monthly usage fees unless granted a strategic partnership.",
         "approvalFormUrl": "https://www.hobbydb.com/marketplaces/hobbydb/pages/api",
-        "envVars": ["HOBBYDB_API_KEY"]
+        "envVars": [
+          "HOBBYDB_API_KEY"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -1021,7 +1427,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog image auto-filled + custom item photos",
-        "requiredFields": ["catalog_match", "condition", "price", "shipping_profile"],
+        "requiredFields": [
+          "catalog_match",
+          "condition",
+          "price",
+          "shipping_profile"
+        ],
         "shippingRules": "Seller configures shipping parameters in Seller Dashboard",
         "webPosting": true
       },
@@ -1034,7 +1445,10 @@
     {
       "id": "toyPeddler",
       "name": "The Toy Peddler",
-      "lanes": ["hot_wheels_diecast", "action_figures_toys"],
+      "lanes": [
+        "hot_wheels_diecast",
+        "action_figures_toys"
+      ],
       "bestFor": "Hot Wheels (Redlines, RLC, Treasure Hunts, mainlines) and diecast vehicles",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -1049,7 +1463,13 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Item photos uploaded via web listing form",
-        "requiredFields": ["category", "title", "price", "description", "payment_method"],
+        "requiredFields": [
+          "category",
+          "title",
+          "price",
+          "description",
+          "payment_method"
+        ],
         "shippingRules": "Seller and buyer arrange shipping directly",
         "webPosting": true
       },
@@ -1062,7 +1482,12 @@
     {
       "id": "heritageAuctions",
       "name": "Heritage Auctions",
-      "lanes": ["comics", "trading_cards", "action_figures_toys", "general_collectibles"],
+      "lanes": [
+        "comics",
+        "trading_cards",
+        "action_figures_toys",
+        "general_collectibles"
+      ],
       "bestFor": "High-value graded comics, rare trading cards, vintage toys, and marquee collectibles ($1,000+ consignment value)",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -1072,10 +1497,14 @@
       "apiStatus": "api_partner_only",
       "api": {
         "docsUrl": "https://www.ha.com/",
-        "capabilities": ["Dealer Direct / enterprise partner inventory feeds and Heritage Images archive API only; no public self-serve API"],
+        "capabilities": [
+          "Dealer Direct / enterprise partner inventory feeds and Heritage Images archive API only; no public self-serve API"
+        ],
         "howToGetKey": "Restricted to approved high-volume commercial partners via Heritage consignment/business development.",
         "approvalFormUrl": "https://www.ha.com/free-appraisals.s",
-        "envVars": ["HERITAGE_PARTNER_API_KEY"]
+        "envVars": [
+          "HERITAGE_PARTNER_API_KEY"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -1083,7 +1512,11 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Heritage catalogs and photographs accepted consignments",
-        "requiredFields": ["consignment_review", "item_description", "preliminary_photos"],
+        "requiredFields": [
+          "consignment_review",
+          "item_description",
+          "preliminary_photos"
+        ],
         "shippingRules": "Seller ships consigned items to Heritage Auctions (Dallas, TX)",
         "webPosting": true
       },
@@ -1096,7 +1529,13 @@
     {
       "id": "district",
       "name": "District",
-      "lanes": ["trading_cards", "comics", "action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "comics",
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "Niche collector community marketplaces and live-selling shows (cards, toys, vintage, diecast)",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -1111,7 +1550,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Multiple item photos via web or mobile app",
-        "requiredFields": ["title", "price", "condition", "shipping_weight"],
+        "requiredFields": [
+          "title",
+          "price",
+          "condition",
+          "shipping_weight"
+        ],
         "shippingRules": "Integrated shipping labels via District seller dashboard",
         "webPosting": true
       },
@@ -1124,7 +1568,11 @@
     {
       "id": "palmstreet",
       "name": "Palmstreet",
-      "lanes": ["trading_cards", "action_figures_toys", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "action_figures_toys",
+        "general_collectibles"
+      ],
       "bestFor": "Live-streaming shows, purges, and shop listings for trading cards, collectibles, and vintage",
       "howHardToStart": "needs an app",
       "individualSellerAllowed": true,
@@ -1139,7 +1587,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Live stream + Seller Hub product images",
-        "requiredFields": ["title", "price", "quantity", "shipping_profile"],
+        "requiredFields": [
+          "title",
+          "price",
+          "quantity",
+          "shipping_profile"
+        ],
         "shippingRules": "Seller ships directly; desktop Seller Hub manages orders",
         "webPosting": true
       },
@@ -1152,7 +1605,10 @@
     {
       "id": "rubyLane",
       "name": "Ruby Lane",
-      "lanes": ["action_figures_toys", "general_collectibles"],
+      "lanes": [
+        "action_figures_toys",
+        "general_collectibles"
+      ],
       "bestFor": "Curated vintage (20+ years old) and antique toys, dolls, and high-end collectibles",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -1167,7 +1623,14 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Up to 25 images (JPG/PNG/GIF/BMP, min 750x750px, recommended 1024x1024px, max 12MB)",
-        "requiredFields": ["title", "detailed_provenance_description", "condition", "era_age", "price", "photos"],
+        "requiredFields": [
+          "title",
+          "detailed_provenance_description",
+          "condition",
+          "era_age",
+          "price",
+          "photos"
+        ],
         "shippingRules": "Seller ships directly; 9.9% service fee applies to buyer-paid shipping",
         "webPosting": true
       },
@@ -1180,7 +1643,13 @@
     {
       "id": "delcampe",
       "name": "Delcampe",
-      "lanes": ["trading_cards", "comics", "action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "comics",
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "International collectibles buyers (trading cards, comics, vintage toys, model cars, postcards, stamps)",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -1190,10 +1659,17 @@
       "apiStatus": "api_approval",
       "api": {
         "docsUrl": "https://developers.delcampe.net/",
-        "capabilities": ["create/update/close items (batches up to 100)", "read sales & bills", "update tracking", "signed webhooks"],
+        "capabilities": [
+          "create/update/close items (batches up to 100)",
+          "read sales & bills",
+          "update tracking",
+          "signed webhooks"
+        ],
         "howToGetKey": "Requires upgrading to a Delcampe Professional account plus subscribing to the paid API Pass (EUR 19.95/mo) under My Store -> API Pass to generate dk_test_ / dk_live_ keys.",
         "approvalFormUrl": "https://developers.delcampe.net/",
-        "envVars": ["DELCAMPE_API_KEY"]
+        "envVars": [
+          "DELCAMPE_API_KEY"
+        ]
       },
       "listingLimits": {
         "titleMax": 120,
@@ -1201,7 +1677,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "1 to 99 images per item (verified via Delcampe /v1/items API rules)",
-        "requiredFields": ["title_plain_text", "category", "price", "at_least_1_photo"],
+        "requiredFields": [
+          "title_plain_text",
+          "category",
+          "price",
+          "at_least_1_photo"
+        ],
         "shippingRules": "Seller sets domestic/international shipping; no external image URLs or raw HTML links in description",
         "webPosting": true
       },
@@ -1214,7 +1695,13 @@
     {
       "id": "catawiki",
       "name": "Catawiki",
-      "lanes": ["comics", "trading_cards", "hot_wheels_diecast", "action_figures_toys", "general_collectibles"],
+      "lanes": [
+        "comics",
+        "trading_cards",
+        "hot_wheels_diecast",
+        "action_figures_toys",
+        "general_collectibles"
+      ],
       "bestFor": "Expert-curated global auctions for rare comics, trading cards, model cars/diecast, vintage toys, and collectibles",
       "howHardToStart": "needs approval",
       "individualSellerAllowed": true,
@@ -1229,7 +1716,12 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Minimum 5 high-quality photos required for most categories (up to 20+)",
-        "requiredFields": ["category_structured_fields", "factual_description", "min_5_photos", "expert_review"],
+        "requiredFields": [
+          "category_structured_fields",
+          "factual_description",
+          "min_5_photos",
+          "expert_review"
+        ],
         "shippingRules": "Seller ships internationally or regionally with tracking; funds held until delivery",
         "webPosting": true
       },
@@ -1242,7 +1734,13 @@
     {
       "id": "facebookGroups",
       "name": "Facebook Groups",
-      "lanes": ["trading_cards", "comics", "action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "comics",
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "Zero-fee collector Buy/Sell/Trade groups for Pokemon, comics, Hot Wheels, and action figures",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -1257,7 +1755,12 @@
         "descriptionMax": 5000,
         "descriptionMaxVerified": false,
         "photoLimit": "Up to 10 photos on Buy/Sell group listing posts (many collector groups require a handwritten timestamp photo)",
-        "requiredFields": ["title", "price", "photos", "group_rules_compliance"],
+        "requiredFields": [
+          "title",
+          "price",
+          "photos",
+          "group_rules_compliance"
+        ],
         "shippingRules": "Seller arranges shipping directly (PayPal Goods & Services standard for shipped deals) or local pickup",
         "webPosting": true
       },
@@ -1270,7 +1773,11 @@
     {
       "id": "nextdoor",
       "name": "Nextdoor For Sale & Free",
-      "lanes": ["action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "Zero-fee local neighborhood sales of bulk toys, Hot Wheels lots, and general collectibles",
       "howHardToStart": "instant",
       "individualSellerAllowed": true,
@@ -1285,7 +1792,12 @@
         "descriptionMax": 4000,
         "descriptionMaxVerified": true,
         "photoLimit": "Up to 8 photos (min 800x600px, max 10MB each, JPG/PNG/GIF/TIFF)",
-        "requiredFields": ["title", "price", "category", "neighborhood"],
+        "requiredFields": [
+          "title",
+          "price",
+          "category",
+          "neighborhood"
+        ],
         "shippingRules": "Local pickup only",
         "webPosting": true
       },
@@ -1298,7 +1810,9 @@
     {
       "id": "cardmarket",
       "name": "Cardmarket",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "European TCG buyers (Pokemon, MTG, Yu-Gi-Oh) — not open to US-based sellers",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1308,10 +1822,15 @@
       "apiStatus": "api_partner_only",
       "api": {
         "docsUrl": "https://www.cardmarket.com/",
-        "capabilities": ["Closed to new individual developers; restricted to vetted European enterprise partners/sync tools"],
+        "capabilities": [
+          "Closed to new individual developers; restricted to vetted European enterprise partners/sync tools"
+        ],
         "howToGetKey": "Not available to US individual sellers or general developers.",
         "approvalFormUrl": "https://www.cardmarket.com/",
-        "envVars": ["CARDMARKET_APP_TOKEN", "CARDMARKET_APP_SECRET"]
+        "envVars": [
+          "CARDMARKET_APP_TOKEN",
+          "CARDMARKET_APP_SECRET"
+        ]
       },
       "listingLimits": {
         "titleMax": null,
@@ -1319,7 +1838,10 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Catalog-matched listings",
-        "requiredFields": ["eu_address", "sepa_bank"],
+        "requiredFields": [
+          "eu_address",
+          "sepa_bank"
+        ],
         "shippingRules": "European domestic/EU shipping",
         "webPosting": true
       },
@@ -1332,7 +1854,9 @@
     {
       "id": "cardLadder",
       "name": "Card Ladder",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Price research & market analytics only (not a selling marketplace)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1360,7 +1884,9 @@
     {
       "id": "ludex",
       "name": "Ludex",
-      "lanes": ["trading_cards"],
+      "lanes": [
+        "trading_cards"
+      ],
       "bestFor": "Mobile card scanning tool that cross-lists onto your own eBay account (not a standalone marketplace)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1388,7 +1914,11 @@
     {
       "id": "collectorsCom",
       "name": "Collectors.com / Collectibles.com",
-      "lanes": ["trading_cards", "comics", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "comics",
+        "general_collectibles"
+      ],
       "bestFor": "Collection cataloging and valuation only (not a direct individual seller marketplace)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1416,7 +1946,12 @@
     {
       "id": "liveAuctioneers",
       "name": "LiveAuctioneers",
-      "lanes": ["comics", "action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "comics",
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "Licensed auction houses and galleries (individuals must consign through an approved auction house)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1426,7 +1961,9 @@
       "apiStatus": "api_partner_only",
       "api": {
         "docsUrl": "https://www.liveauctioneers.com/auctioneers/",
-        "capabilities": ["Enterprise partner integrations only; no public developer API"],
+        "capabilities": [
+          "Enterprise partner integrations only; no public developer API"
+        ],
         "howToGetKey": "Restricted to approved enterprise auction house partners.",
         "approvalFormUrl": "https://www.liveauctioneers.com/auctioneers/",
         "envVars": []
@@ -1437,7 +1974,9 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Auction house catalog upload",
-        "requiredFields": ["auction_house_account"],
+        "requiredFields": [
+          "auction_house_account"
+        ],
         "shippingRules": "Managed by auction house",
         "webPosting": false
       },
@@ -1450,7 +1989,11 @@
     {
       "id": "proxibid",
       "name": "Proxibid",
-      "lanes": ["action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "Licensed auction companies and commercial liquidators (individuals consign via member auctioneers)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1465,7 +2008,9 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Uploaded via Wavebid/ATG auction software",
-        "requiredFields": ["auction_company_credentials"],
+        "requiredFields": [
+          "auction_company_credentials"
+        ],
         "shippingRules": "Managed by auction company",
         "webPosting": false
       },
@@ -1478,7 +2023,11 @@
     {
       "id": "hibid",
       "name": "HiBid",
-      "lanes": ["action_figures_toys", "hot_wheels_diecast", "general_collectibles"],
+      "lanes": [
+        "action_figures_toys",
+        "hot_wheels_diecast",
+        "general_collectibles"
+      ],
       "bestFor": "Regional auction companies running local consignment auctions (individuals consign through local auctioneers)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1493,7 +2042,9 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "Uploaded via Auction Flex",
-        "requiredFields": ["auction_flex_account"],
+        "requiredFields": [
+          "auction_flex_account"
+        ],
         "shippingRules": "Managed by local auctioneer",
         "webPosting": false
       },
@@ -1506,7 +2057,10 @@
     {
       "id": "hobbylinc",
       "name": "Hobbylinc",
-      "lanes": ["hot_wheels_diecast", "action_figures_toys"],
+      "lanes": [
+        "hot_wheels_diecast",
+        "action_figures_toys"
+      ],
       "bestFor": "Retail hobby store only (scale models/trains/supplies — no third-party selling)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1534,7 +2088,11 @@
     {
       "id": "yahooJapanBuyee",
       "name": "Yahoo! Auctions Japan / Buyee",
-      "lanes": ["trading_cards", "action_figures_toys", "general_collectibles"],
+      "lanes": [
+        "trading_cards",
+        "action_figures_toys",
+        "general_collectibles"
+      ],
       "bestFor": "Japanese collectibles market — not directly open to US sellers (Buyee is a buying proxy only)",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1549,7 +2107,9 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "N/A",
-        "requiredFields": ["japanese_residency_and_bank"],
+        "requiredFields": [
+          "japanese_residency_and_bank"
+        ],
         "shippingRules": "Domestic Japan shipping",
         "webPosting": false
       },
@@ -1562,7 +2122,12 @@
     {
       "id": "mandarake",
       "name": "Mandarake",
-      "lanes": ["action_figures_toys", "trading_cards", "comics", "general_collectibles"],
+      "lanes": [
+        "action_figures_toys",
+        "trading_cards",
+        "comics",
+        "general_collectibles"
+      ],
       "bestFor": "Japanese pop-culture/anime/vintage toys — buys in person only at physical Japan stores",
       "howHardToStart": "not available (US individual)",
       "individualSellerAllowed": false,
@@ -1577,7 +2142,9 @@
         "descriptionMax": null,
         "descriptionMaxVerified": false,
         "photoLimit": "N/A",
-        "requiredFields": ["in_person_japan_store"],
+        "requiredFields": [
+          "in_person_japan_store"
+        ],
         "shippingRules": "No mail-in from outside Japan",
         "webPosting": false
       },
