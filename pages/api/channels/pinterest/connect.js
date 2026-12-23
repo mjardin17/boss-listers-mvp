@@ -8,7 +8,7 @@ export default async function handler(req, res) {
   const session = await requireSession(req, res);
   if (!session) return;
   try {
-    if (!process.env.PINTEREST_APP_ID || !process.env.PINTEREST_APP_SECRET) return res.status(503).json({ ok: false, error: "Set PINTEREST_APP_ID and PINTEREST_APP_SECRET in the server environment." });
+    if (!pinterest.pinterestAppId() || !pinterest.pinterestAppSecret()) return res.status(503).json({ ok: false, error: "Set PINTEREST_APP_ID and PINTEREST_APP_SECRET in the server environment." });
     const environment = pinterest.pinterestEnvironment();
     const redirectUri = pinterest.pinterestRedirectUri(req);
     const state = crypto.randomBytes(32).toString("hex");

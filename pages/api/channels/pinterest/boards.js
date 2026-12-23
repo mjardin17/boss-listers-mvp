@@ -30,7 +30,7 @@ export default async function handler(req, res) {
       if (!boardId) return res.status(400).json({ ok: false, error: "Choose a Pinterest board first." });
       const listed = await pinterestRequest(`${base}/boards/${encodeURIComponent(boardId)}`, { headers });
       if (!listed.id || String(listed.id) !== boardId) return res.status(400).json({ ok: false, error: "That board could not be verified for this account." });
-      const updated = { ...credentials, selectedBoardId: boardId };
+      const updated = { ...credentials, selectedBoardId: boardId, selectedBoardName: listed.name || null };
       await pinterest.storePinterestCredentials(session.tenantId, credentials.connectedBy || session.userId, updated);
       return res.status(200).json({ ok: true, selectedBoardId: boardId, boardName: listed.name || null });
     }

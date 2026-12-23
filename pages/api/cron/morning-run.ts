@@ -555,7 +555,17 @@ export function buildMorningSteps({
       const needsYou = health?.whatNeedsMe || [];
       const channels = Array.isArray(health?.channels) ? health.channels : [];
       const okCount = channels.filter((c: any) => c.status === "ok" || c.status === "connected").length;
-      const brokenCount = channels.filter((c: any) => c.status && c.status !== "ok" && c.status !== "connected").length;
+      const brokenCount = channels.filter((c: any) => c.status && !["ok", "connected", "not_used"].includes(c.status)).length;
+      if (!dryRun) {
+        try {
+          const { sendConnectionKeeperPhoneAlerts } = require("../../../lib/connectionKeeperAlerts");
+          const alertCandidates = [
+            ...channels.map((c: any) => ({ id: c.id, label: c.label, status: c.status, detail: c.detail })),
+            ...needsYou.map((n: any) => ({ id: n.checkId || n.id, label: n.label, status: n.status, detail: n.text })),
+          ];
+          await sendConnectionKeeperPhoneAlerts(alertCandidates, { env: process.env });
+        } catch { /* phone alert failure never stops Morning Run */ }
+      }
       return {
         detail: `${auto ? `${auto} ` : ""}${
           needsYou.length

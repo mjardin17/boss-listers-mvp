@@ -30,7 +30,7 @@ export default async function handler(req, res) {
     if (!profile.username) throw new Error("Pinterest did not return a username. Check that user_accounts:read was approved.");
     const credentials = { ...tokenData, accountIdentifier: `@${profile.username}`, pinterestUserId: profile.id, username: profile.username };
     await pinterest.storePinterestCredentials(state.tenant_id, state.user_id, credentials);
-    return returnToApp(redirectUri, res, { pinterest: "connected" });
+    return returnToApp(redirectUri, res, { pinterest: "connected", thanks: "1" });
   } catch (error) {
     console.error("[pinterest/callback]", error.message);
     return returnToApp(redirectUri, res, { pinterest_error: "connection_failed" });

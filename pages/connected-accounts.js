@@ -58,12 +58,27 @@ const LABELS = {
 
 const STATUS_META = {
   connected: { label: "Working", color: "#16a34a" },
+  expiring_soon: { label: "Expiring soon", color: "#d97706" },
   not_used: { label: "Not used", color: "#6b7280" },
-  needs_login: { label: "Needs one tap", color: "#d97706" },
+  needs_login: { label: "Needs one tap", color: "#dc2626" },
   not_available: { label: "Not available", color: "#6b7280" },
   checking: { label: "Checking…", color: "#6b7280" },
   error: { label: "Needs one tap", color: "#dc2626" },
 };
+
+function displayLabel(id) {
+  return LABELS[id] || SOCIAL_LABELS[id] || id;
+}
+
+function formatProofDate(iso) {
+  const ts = Date.parse(iso || "");
+  if (!Number.isFinite(ts)) return null;
+  try {
+    return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  } catch {
+    return String(iso).slice(0, 10);
+  }
+}
 
 function StatusPill({ status }) {
   const meta = STATUS_META[status] || STATUS_META.needs_login;
@@ -121,6 +136,16 @@ function toFacebookRow(data) {
 
 function toPinterestRow(p) {
   if (!p) return { label: "Pinterest", status: "error", detail: "Could not load status.", canConnect: true, canDisconnect: false };
+  if (p.live?.status === "expiring_soon") {
+    return {
+      label: "Pinterest",
+      status: "expiring_soon",
+      detail: p.live.detail,
+      daysLeft: p.daysLeft || null,
+      canConnect: true,
+      canDisconnect: true,
+    };
+  }
   if (p.live?.status === "connected") {
     return { label: "Pinterest", status: "connected", detail: p.live.detail, canConnect: true, canDisconnect: true };
   }
@@ -140,10 +165,13 @@ export default function ConnectedAccountsPage() {
   const router = useRouter();
   const reconnectStarted = useRef(false);
   const [rows, setRows] = useState({});
+  const [lastPosts, setLastPosts] = useState({});
+  const [tokenExpiry, setTokenExpiry] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [thanksSite, setThanksSite] = useState("");
   const [whatnotToken, setWhatnotToken] = useState("");
   const [whatnotCategoryId, setWhatnotCategoryId] = useState("");
   const [whatnotDimensionProfileId, setWhatnotDimensionProfileId] = useState("");
@@ -151,6 +179,7 @@ export default function ConnectedAccountsPage() {
   const [whatnotDraftSku, setWhatnotDraftSku] = useState("");
   const [pinterestBoards, setPinterestBoards] = useState([]);
   const [pinterestBoardId, setPinterestBoardId] = useState("");
+  const [pinterestBoardName, setPinterestBoardName] = useState("");
 
   const checkOne = useCallback(async (id) => {
     if (["amazon", "etsy", "tiktok-shop"].includes(id)) {
@@ -166,9 +195,9 @@ export default function ConnectedAccountsPage() {
         const data = await response.json();
         if (!data.ok) throw new Error(data.error || "Could not check social login.");
         const item = data.platforms.find((platform) => platform.id === platformId);
-        const live = item?.live?.status === "connected";
-        const status = live ? "connected" : item?.connected ? "error" : "needs_login";
-        setRows((prev) => ({ ...prev, [id]: { label: SOCIAL_LABELS[id], status, detail: item?.live?.detail || (item?.connected ? "Login needs attention." : "Not connected yet."), canConnect: Boolean(item?.configured), canDisconnect: false } }));
+        const liveStatus = item?.live?.status;
+        const status = liveStatus === "connected" ? "connected" : liveStatus === "expiring_soon" ? "expiring_soon" : item?.connected ? "error" : "needs_login";
+        setRows((prev) => ({ ...prev, [id]: { label: SOCIAL_LABELS[id], status, daysLeft: item?.daysLeft || item?.live?.daysLeft || null, detail: item?.live?.detail || (item?.connected ? "Login needs attention." : "Not connected yet."), canConnect: Boolean(item?.configured), canDisconnect: false } }));
       } else if (id === "whatnot") {
         const res = await authedFetch("/api/channels/whatnot/status?live=true");
         const data = await res.json();
@@ -190,16 +219,19 @@ export default function ConnectedAccountsPage() {
         if (!data.ok) throw new Error(data.error);
         setRows((prev) => ({ ...prev, pinterest: toPinterestRow(data) }));
         setPinterestBoardId(data.selectedBoardId || "");
-        if (data.connected) {
+        setPinterestBoardName(data.selectedBoardName || "");
+        if (data.connected && data.source !== "env") {
           const boardRes = await authedFetch("/api/channels/pinterest/boards");
           const boardData = await boardRes.json();
           if (boardData.ok) {
             setPinterestBoards(boardData.boards || []);
-            setPinterestBoardId(boardData.selectedBoardId || data.selectedBoardId || "");
+            const pickedId = boardData.selectedBoardId || data.selectedBoardId || "";
+            setPinterestBoardId(pickedId);
+            const picked = (boardData.boards || []).find((b) => b.id === pickedId);
+            if (picked?.name) setPinterestBoardName(picked.name);
           }
         } else {
           setPinterestBoards([]);
-          setPinterestBoardId("");
         }
       } else if (id === "facebook") {
         const res = await authedFetch("/api/channels/facebook/status?live=true");
@@ -213,9 +245,22 @@ export default function ConnectedAccountsPage() {
         setRows((prev) => ({ ...prev, [id]: toMarketplaceRow(id, data) }));
       }
     } catch (err) {
-      setRows((prev) => ({ ...prev, [id]: { label: LABELS[id], status: "error", detail: err.message, canConnect: true, canDisconnect: false } }));
+      setRows((prev) => ({ ...prev, [id]: { label: displayLabel(id), status: "error", detail: err.message, canConnect: true, canDisconnect: false } }));
     } finally {
       setBusy((prev) => ({ ...prev, [id]: null }));
+    }
+  }, []);
+
+  const loadProof = useCallback(async () => {
+    try {
+      const response = await authedFetch("/api/buddy/connection-health?proof=1");
+      const data = await response.json();
+      if (data.ok) {
+        setLastPosts(data.lastPosts || {});
+        setTokenExpiry(data.tokenExpiry || {});
+      }
+    } catch {
+      // Proof data is supplemental; live account checks remain authoritative.
     }
   }, []);
 
@@ -228,8 +273,9 @@ export default function ConnectedAccountsPage() {
       for (const [id, label] of Object.entries(SOCIAL_LABELS)) {
         const platformId = id.slice("social-".length);
         const item = data.platforms.find((platform) => platform.id === platformId);
-        const live = item?.live?.status === "connected";
-        socialRows[id] = { label, status: live ? "connected" : item?.connected ? "error" : "needs_login", detail: item?.live?.detail || (item?.connected ? "Login needs attention." : "Not connected yet."), canConnect: Boolean(item?.configured), canDisconnect: false };
+        const liveStatus = item?.live?.status;
+        const status = liveStatus === "connected" ? "connected" : liveStatus === "expiring_soon" ? "expiring_soon" : item?.connected ? "error" : "needs_login";
+        socialRows[id] = { label, status, daysLeft: item?.daysLeft || item?.live?.daysLeft || null, detail: item?.live?.detail || (item?.connected ? "Login needs attention." : "Not connected yet."), canConnect: Boolean(item?.configured), canDisconnect: false };
       }
       setRows((prev) => ({ ...prev, ...socialRows }));
     } catch (err) {
@@ -240,16 +286,34 @@ export default function ConnectedAccountsPage() {
   const checkAll = useCallback(async () => {
     setLoading(true);
     setError("");
-    await Promise.all([...MARKETPLACE_IDS, "facebook", "bonanza", "pinterest"].map(checkOne));
+    await Promise.all([
+      ...MARKETPLACE_IDS.map(checkOne),
+      checkOne("facebook"),
+      checkOne("bonanza"),
+      checkOne("pinterest"),
+      loadProof(),
+    ]);
     await checkSocialAll();
     setLoading(false);
-  }, [checkOne, checkSocialAll]);
+  }, [checkOne, checkSocialAll, loadProof]);
 
   useEffect(() => {
     if (!requireSession()) return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("pinterest") === "connected") setNotice("Pinterest connected successfully. Pins will use the selected Trial or Standard API environment.");
+    const connectedParam = params.get("connected");
+    if (params.get("pinterest") === "connected") {
+      setThanksSite("Pinterest");
+      setNotice("Pinterest connected successfully. Pick your default board below if you have not chosen one yet.");
+    } else if (connectedParam) {
+      setThanksSite(displayLabel(connectedParam));
+      setNotice(`${displayLabel(connectedParam)} is connected and Boss Listers will keep it logged in automatically.`);
+    } else if (params.get("ebay") === "connected") {
+      setThanksSite("eBay");
+    } else if (params.get("shopify") === "connected") {
+      setThanksSite("Shopify");
+    }
     if (params.get("pinterest_error")) setError("Pinterest connection was not completed. Check the app scopes and redirect URI, then try Connect again.");
+    if (params.get("connect_error")) setError(`Could not finish connecting ${displayLabel(params.get("connect_error"))}. Tap Reconnect to try again.`);
     checkAll();
   }, [checkAll]);
 
@@ -258,7 +322,7 @@ export default function ConnectedAccountsPage() {
       const platform = id.slice("social-".length);
       setBusy((prev) => ({ ...prev, [id]: "connecting" }));
       try {
-        const response = await authedFetch(`/api/oauth/authorize?platform=${encodeURIComponent(platform)}`);
+        const response = await authedFetch(`/api/oauth/authorize?platform=${encodeURIComponent(platform)}&returnTo=connected-accounts`);
         const data = await response.json();
         if (!response.ok || !data.ok || !data.authUrl) throw new Error(data.error || "Could not start sign-in.");
         window.location.href = data.authUrl;
@@ -332,6 +396,7 @@ export default function ConnectedAccountsPage() {
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Pinterest board.");
+      setPinterestBoardName(data.boardName || "");
       setNotice(`Pinterest board saved${data.boardName ? `: ${data.boardName}` : ""}.`);
     } catch (err) {
       setError(err.message || "Could not save Pinterest board.");
@@ -403,6 +468,18 @@ export default function ConnectedAccountsPage() {
   }
 
   const orderedIds = [...MARKETPLACE_IDS, "facebook", "bonanza", "pinterest", ...Object.keys(SOCIAL_LABELS)];
+  const summaryCounts = orderedIds.reduce(
+    (acc, id) => {
+      const row = rows[id];
+      const status = row?.status === "connected" && tokenExpiry[id]?.expiringSoon ? "expiring_soon" : row?.status;
+      if (status === "connected") acc.working += 1;
+      else if (status === "expiring_soon") acc.expiring += 1;
+      else if (status === "not_used") acc.notUsed += 1;
+      else if (status === "error" || status === "needs_login") acc.needsTap += 1;
+      return acc;
+    },
+    { working: 0, expiring: 0, needsTap: 0, notUsed: 0 },
+  );
 
   return (
     <div className="app-shell">
@@ -410,9 +487,10 @@ export default function ConnectedAccountsPage() {
       <header className="topbar">
         <div>
           <p className="eyebrow">Boss Listers</p>
-          <h1>Connected Accounts</h1>
+          <h1>Connections</h1>
         </div>
         <nav>
+          <Link className="nav-link" href="/command">Command</Link>
           <Link className="nav-link" href="/">Stager</Link>
           <Link className="nav-link" href="/setup-guide">Setup guide</Link>
           <Link className="nav-link" href="/channels">Channels (detail)</Link>
@@ -420,43 +498,121 @@ export default function ConnectedAccountsPage() {
         </nav>
       </header>
 
+      {thanksSite && (
+        <div
+          role="status"
+          style={{
+            background: "#ecfdf5",
+            border: "1px solid #86efac",
+            borderRadius: 10,
+            padding: "14px 16px",
+            marginBottom: 16,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <strong style={{ color: "#166534", display: "block", fontSize: 16 }}>
+              Connected, thanks!
+            </strong>
+            <span style={{ color: "#14532d", fontSize: 14 }}>
+              {thanksSite} is linked. Boss Listers will refresh it automatically from now on.
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <Link className="nav-link" href="/command">Back to Command</Link>
+            <button type="button" onClick={() => setThanksSite("")} style={{ fontSize: 12 }}>Dismiss</button>
+          </div>
+        </div>
+      )}
+
       <p className="panel-sub">
-        Log in once per channel here. Tokens are stored encrypted and refreshed
-        automatically before they expire — every feature (Omni-Lister, inventory
-        sync, the phone PWA) reads the same connection from then on. Nothing on
-        this page is ever shown Connected without a real live check against
-        that platform, just now.
+        Connect each site once. Boss Listers keeps logins alive automatically, warns you 3 days before a fixed end date, and emails your phone the moment one needs a tap. Amazon, Etsy, and TikTok Shop are marked Not used.
       </p>
 
-      {error && <p role="alert" style={{ color: "#dc2626" }}>{error}</p>}
-      {notice && <p role="status" style={{ color: "#166534" }}>{notice}</p>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+        <button type="button" onClick={checkAll} disabled={loading}>
+          {loading ? "Checking all…" : "Refresh all"}
+        </button>
+        <span style={{ fontSize: 13, color: "#166534", fontWeight: 600 }}>{summaryCounts.working} working</span>
+        {summaryCounts.needsTap > 0 && (
+          <span style={{ fontSize: 13, color: "#dc2626", fontWeight: 600 }}>{summaryCounts.needsTap} needs one tap</span>
+        )}
+        {summaryCounts.expiring > 0 && (
+          <span style={{ fontSize: 13, color: "#b45309", fontWeight: 600 }}>{summaryCounts.expiring} expiring soon</span>
+        )}
+        <span style={{ fontSize: 13, color: "#6b7280" }}>{summaryCounts.notUsed} not used</span>
+      </div>
 
-      <button type="button" onClick={checkAll} disabled={loading} style={{ marginBottom: 16 }}>
-        {loading ? "Checking all…" : "Refresh all"}
-      </button>
+      {error && <p role="alert" style={{ color: "#dc2626" }}>{error}</p>}
+      {notice && !thanksSite && <p role="status" style={{ color: "#166534" }}>{notice}</p>}
 
       <div className="platform-grid">
         {orderedIds.map((id) => {
-          const row = rows[id] || { label: LABELS[id], status: "checking", detail: "Checking…", canConnect: false, canDisconnect: false };
+          const baseRow = rows[id] || { label: displayLabel(id), status: "checking", detail: "Checking…", canConnect: false, canDisconnect: false };
+          const expiry = tokenExpiry[id];
+          const isExpiring = baseRow.status === "expiring_soon" || (baseRow.status === "connected" && expiry?.expiringSoon);
+          const effectiveStatus = isExpiring ? "expiring_soon" : baseRow.status;
+          const daysLeft = baseRow.daysLeft || expiry?.daysLeft || null;
+          const row = { ...baseRow, status: effectiveStatus };
+          const proof = lastPosts[id] || null;
+          const proofDate = proof ? formatProofDate(proof.postedAt) : null;
+          const isNotUsed = row.status === "not_used";
           const isBusy = Boolean(busy[id]);
           return (
-            <div key={id} className="panel" style={{ padding: 14 }}>
+            <div key={id} className="panel" style={{ padding: 14, opacity: isNotUsed ? 0.72 : 1 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <strong>{row.label}</strong>
                 <StatusPill status={row.status} />
               </div>
-              <p style={{ fontSize: 13, color: "#4b5563", minHeight: 40 }}>{row.detail}</p>
-              {id === "pinterest" && row.status === "connected" && (
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "end", margin: "8px 0 12px" }}>
-                  <label style={{ display: "grid", gap: 4, fontSize: 12 }}>Default Pinterest board
-                    <select value={pinterestBoardId} onChange={(event) => setPinterestBoardId(event.target.value)} style={{ padding: 8 }}>
-                      <option value="">Choose a board</option>
-                      {pinterestBoards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
-                    </select>
-                  </label>
-                  <button type="button" disabled={isBusy || !pinterestBoardId} onClick={handleSavePinterestBoard}>
-                    {busy.pinterest === "savingBoard" ? "Saving…" : "Save board"}
-                  </button>
+              <p style={{ fontSize: 13, color: "#4b5563", minHeight: 36 }}>{row.detail}</p>
+              {isExpiring && (
+                <p style={{ fontSize: 12, color: "#b45309", margin: "0 0 8px", fontWeight: 600 }}>
+                  Expires {daysLeft ? `in ${daysLeft} day${daysLeft === 1 ? "" : "s"}` : "within 3 days"} — tap Reconnect so it does not stop on a posting day.
+                </p>
+              )}
+              {!isNotUsed && (
+                <p style={{ fontSize: 12, color: "#374151", margin: "0 0 10px" }}>
+                  {proof && proofDate ? (
+                    <>
+                      Last real {proof.kind === "post" ? "post" : "listing"}: <strong>{proofDate}</strong>
+                      {proof.url && (
+                        <>
+                          {" — "}
+                          <a href={proof.url} target="_blank" rel="noreferrer" style={{ color: "#2563eb", textDecoration: "underline" }}>
+                            View live
+                          </a>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <span style={{ color: "#6b7280" }}>
+                      Last real {id.startsWith("social-") || id === "pinterest" ? "post" : "listing"}: none recorded yet
+                    </span>
+                  )}
+                </p>
+              )}
+              {id === "pinterest" && (row.status === "connected" || row.status === "expiring_soon") && (
+                <div style={{ display: "grid", gap: 6, margin: "8px 0 12px" }}>
+                  <div style={{ fontSize: 12, color: pinterestBoardId ? "#166534" : "#b45309", fontWeight: 600 }}>
+                    {pinterestBoardId
+                      ? `Saved board: ${pinterestBoardName || pinterestBoardId}`
+                      : "No board picked yet — choose a board below and tap Save board."}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "end" }}>
+                    <label style={{ display: "grid", gap: 4, fontSize: 12 }}>Default Pinterest board
+                      <select value={pinterestBoardId} onChange={(event) => setPinterestBoardId(event.target.value)} style={{ padding: 8 }}>
+                        <option value="">Choose a board</option>
+                        {pinterestBoards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" disabled={isBusy || !pinterestBoardId} onClick={handleSavePinterestBoard}>
+                      {busy.pinterest === "savingBoard" ? "Saving…" : "Save board"}
+                    </button>
+                  </div>
                 </div>
               )}
               {id === "whatnot" && (
@@ -498,7 +654,7 @@ export default function ConnectedAccountsPage() {
                   <button type="button" disabled={isBusy} onClick={() => handleConnect(id)}>
                     {busy[id] === "connecting"
                       ? "Connecting…"
-                      : row.status === "connected" ? "Reconnect" : "Connect"}
+                      : row.status === "connected" || row.status === "expiring_soon" || row.status === "error" ? "Reconnect" : "Connect"}
                   </button>
                 )}
                 {id === "whatnot" && (

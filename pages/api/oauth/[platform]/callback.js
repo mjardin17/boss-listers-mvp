@@ -27,13 +27,20 @@ export function localReturnBase(state) {
   return m ? `http://localhost:${m[1]}` : '';
 }
 
+export function returnPathFromState(state) {
+  const parts = String(state || '').split('.');
+  return parts.includes('ca') ? '/connected-accounts' : '/social';
+}
+
 function finish(req, res, status, body) {
   if (wantsPage(req) && body.platform) {
+    const dest = returnPathFromState(req.query.state);
+    const connectedValue = dest === '/connected-accounts' ? `social-${body.platform}` : body.platform;
     const q = body.ok
-      ? `connected=${encodeURIComponent(body.platform)}`
-      : `connect_error=${encodeURIComponent(body.platform)}&reason=${encodeURIComponent(body.errorType || 'failed')}`;
+      ? `connected=${encodeURIComponent(connectedValue)}${dest === '/connected-accounts' ? '&thanks=1' : ''}`
+      : `connect_error=${encodeURIComponent(connectedValue)}&reason=${encodeURIComponent(body.errorType || 'failed')}`;
     res.setHeader('Cache-Control', 'no-store');
-    return res.redirect(302, `${localReturnBase(req.query.state)}/social?${q}`);
+    return res.redirect(302, `${localReturnBase(req.query.state)}${dest}?${q}`);
   }
   return res.status(status).json(body);
 }

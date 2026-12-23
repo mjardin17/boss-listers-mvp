@@ -6,6 +6,7 @@ const { checkSocialAccount } = require("../../../lib/socialAccountHealth");
 
 function uiLiveStatus(result) {
   if (result.status === "working") return { status: "connected", detail: result.detail };
+  if (result.status === "expiring_soon") return { status: "expiring_soon", detail: result.detail, daysLeft: result.daysLeft || null };
   if (result.status === "not_connected") return { status: "not_connected", detail: result.detail };
   if (result.status === "expired") return { status: "expired", detail: result.detail };
   if (result.status === "missing_permission") return { status: "missing_scope", detail: result.detail };
@@ -28,6 +29,7 @@ export default async function handler(req, res) {
     const cfg = socialMediaAuth.OAUTH_CONFIGS[id];
     const result = await checkSocialAccount(id, {
       env: process.env,
+      tenantId: session.tenantId,
       userId: session.userId,
       allowSharedSettings: Boolean(isOwner),
       live: wantsLive,
@@ -42,6 +44,8 @@ export default async function handler(req, res) {
       connected,
       accountIdentifier: result.identifier || null,
       connectedAt: result.connectedAt || null,
+      expiresAt: result.expiresAt || null,
+      daysLeft: result.daysLeft || null,
       source: result.source,
       live: wantsLive ? uiLiveStatus(result) : null,
     };

@@ -8,6 +8,12 @@ export default async function handler(req, res) {
   }
   const session = await requireSession(req, res);
   if (!session) return;
+  const { loadConnectionProof } = require("../../../lib/connectionProof");
+
+  if (req.query.proof === "1") {
+    const proof = await loadConnectionProof(session.tenantId, session.userId, { env: process.env });
+    return res.status(200).json({ ok: true, checkedAt: new Date().toISOString(), ...proof });
+  }
 
   // Scheduled auto-reconnect: on the owner's hourly check, refresh every
   // platform token before it expires (marketplace connectors and social
@@ -27,6 +33,9 @@ export default async function handler(req, res) {
     }
   }
 
-  const result = await getConnectionHealth(session.tenantId, process.env, session.userId);
-  return res.status(200).json({ ok: true, checkedAt: new Date().toISOString(), autoReconnect, ...result });
+  const [result, proof] = await Promise.all([
+    getConnectionHealth(session.tenantId, process.env, session.userId),
+    loadConnectionProof(session.tenantId, session.userId, { env: process.env }),
+  ]);
+  return res.status(200).json({ ok: true, checkedAt: new Date().toISOString(), autoReconnect, ...proof, ...result });
 }

@@ -16,7 +16,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const { platform, redirect } = req.query;
+  const { platform, redirect, returnTo } = req.query;
 
   // Validate request
   if (!platform || typeof platform !== 'string') {
@@ -45,8 +45,9 @@ export default async function handler(req, res) {
   // When the flow starts on this computer (localhost:PORT), carry the port so the
   // callback can send the browser back there instead of the public address.
   const localPort = String(req.headers.host || '').match(/^(?:localhost|127\.0\.0\.1):(\d{2,5})$/);
+  const destTag = returnTo === 'connected-accounts' ? '.ca' : '';
   const returnTag = localPort ? `.lh${localPort[1]}` : '';
-  const state = `${tokenManager.generateState()}${returnTag}.${session.userId}`;
+  const state = `${tokenManager.generateState()}${destTag}${returnTag}.${session.userId}`;
 
   try {
     // Store state for verification in callback

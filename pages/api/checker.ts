@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createClient } from "@supabase/supabase-js";
 const { requireSession } = require("../../lib/requireSession");
-const { getConnectionHealth } = require("../../lib/connectionKeeper");
+const { getConnectionHealth, UNUSED_MARKETPLACES, isConnectionCheckStale } = require("../../lib/connectionKeeper");
 const { checkSocialAccount, savedSettingsToken } = require("../../lib/socialAccountHealth");
 const { resolveOwnerUserId } = require("../../lib/checker/owner");
 const { refresh } = require("../../lib/buddy/autoReconnect");
@@ -63,9 +63,10 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
     }
     if (entry.channelId && entry.checkType === "live_read" && LIVE_CHECKER_CHANNELS.has(entry.channelId)) {
       probes[entry.id] = async ({retry}: any = {}) => {
+        if (UNUSED_MARKETPLACES.has(entry.channelId)) return { notConnected: true };
         if (retry) await retryConnectionHealth();
         const raw = byConnection.get(entry.channelId) || (entry.channelId === "whatnot" ? byConnection.get("whatnot-account") : null);
-        if (!raw || raw.notConnected || raw.status === "not_connected") return { notConnected:true };
+        if (!raw || raw.notConnected || raw.notUsed || raw.status === "not_connected" || raw.status === "not_used") return { notConnected:true };
         const before = previous[entry.id] || {};
         const connectedBefore = Boolean(before.connectedBefore || before.lastSuccessfulAt || raw.scheduledStatus === "ok");
         if (raw.status === "missing_key" && !connectedBefore) return { notConnected:true };
@@ -74,22 +75,33 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
       };
     } else if (entry.id === "connection:owner") {
       probes[entry.id] = async () => {
-        const rows=(health.checks||[]).filter((x:any)=>["ebay","etsy","amazon","tiktok-shop","whatnot-account"].includes(x.id)||String(x.id).startsWith("social-"));
+        const rows=(health.checks||[]).filter((x:any)=>!UNUSED_MARKETPLACES.has(x.id)&&(["ebay","whatnot-account"].includes(x.id)||String(x.id).startsWith("social-")));
         const socialChecks = Array.from(checkedSocial.values());
-        const historicalConnection = connectionIds.some((id) => previous[`channel:${id}`]?.lastSuccessfulAt || previous[`channel:${id}`]?.connectedBefore || byConnection.get(id)?.scheduledStatus === "ok") || rows.some((row:any) => row.id.startsWith("social-") && byConnection.has(row.id)) || socialChecks.some((check:any) => check.keySaved) || Object.keys(previous).some((id) => id.startsWith("social:") && (previous[id]?.lastSuccessfulAt || previous[id]?.connectedBefore));
+        const deadSocial = socialChecks.filter((check:any) => ["expired", "missing_permission", "expiring_soon"].includes(check.status));
+        if (deadSocial.length) {
+          return { ok: false, detail: `Social login needs attention: ${deadSocial.map((c:any) => c.platform).join(", ")}.`, connectedBefore: true };
+        }
+        const staleRows = rows.filter((row:any) => row.scheduledCheckedAt && isConnectionCheckStale(row.scheduledCheckedAt));
+        if (staleRows.length) {
+          return { ok: false, detail: `Scheduled connection checks are stale for ${staleRows.map((r:any) => r.label || r.id).join(", ")}.`, connectedBefore: true };
+        }
+        const historicalConnection = ["ebay"].some((id) => previous[`channel:${id}`]?.lastSuccessfulAt || previous[`channel:${id}`]?.connectedBefore || byConnection.get(id)?.scheduledStatus === "ok") || rows.some((row:any) => row.id.startsWith("social-") && byConnection.has(row.id)) || socialChecks.some((check:any) => check.keySaved) || Object.keys(previous).some((id) => id.startsWith("social:") && (previous[id]?.lastSuccessfulAt || previous[id]?.connectedBefore));
         if (!historicalConnection && (!rows.length || rows.every((row:any) => row.notConnected || row.status === "missing_key"))) return {notConnected:true};
         return rows.some((x:any)=>x.status === "ok") || socialChecks.some((check:any) => check.status === "working") ? {ok:true,detail:"At least one real account probe passed.",connectedBefore:true} : {ok:false,detail:historicalConnection ? "A previously connected marketplace or social account did not pass its live read-only check." : "No account has a prior confirmed connection; Checker will not label this broken.",connectedBefore:historicalConnection};
       };
     } else if (entry.id.startsWith("social:")) {
       probes[entry.id] = async () => {
-        if (!socialUserId && !savedSettingsToken(entry.platform, process.env)) {
+        if (!socialUserId && !savedSettingsToken(entry.platform, process.env) && entry.platform !== "pinterest") {
           return { cannotCheck: true, detail: ownerResolution.reason || "Checker could not resolve the owner account." };
         }
-        const check = await checkSocialAccount(entry.platform, { env:process.env, userId:socialUserId, allowSharedSettings:true, live:true });
+        const check = await checkSocialAccount(entry.platform, { env:process.env, tenantId, userId:socialUserId, allowSharedSettings:true, live:true });
         checkedSocial.set(entry.platform, check);
         if (check.status === "working") return { ok:true, detail:check.detail, connectedBefore:true };
         if (check.status === "not_connected") return { notConnected:true };
-        if (check.status === "expired" || check.status === "missing_permission") return { ok:false, issue:check.status, detail:check.detail, connectedBefore:check.keySaved };
+        // Dead or expiring logins must show red (never cannot_check).
+        if (check.status === "expired" || check.status === "missing_permission" || check.status === "expiring_soon") {
+          return { ok:false, issue:check.status === "expiring_soon" ? "expired" : check.status, detail:check.detail, connectedBefore:true };
+        }
         if (check.status === "network_problem") return { cannotCheck:true, detail:check.detail };
         return { cannotCheck:true, detail:check.detail };
       };
