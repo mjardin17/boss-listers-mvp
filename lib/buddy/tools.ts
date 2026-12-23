@@ -29,11 +29,15 @@ import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
 const { readLoungeActivity } = require("./loungeActivity");
 const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
+const { buildVideoScoreboard } = require("../videoScoreboard");
+const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
+  listVideoDrafts?: () => Promise<any[]>;
+  listVideoLinks?: () => Promise<any[]>;
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
@@ -118,6 +122,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - set_parcel {"sku":"...","weightLb":1.2,"lengthIn":9,"widthIn":6,"heightIn":4} : save the real package weight and box size for an item so Shippo can price its labels; requires a Confirm card. Ask for these whenever a shipping plan says they are missing.
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
+- video_suggestions {} : read the "What sold from video" scoreboard and plain rules-only suggestions (only speaks when a group has at least 5 real sales).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
 - start_book_draft {"kind":"ornament_checklist|diecast_checklist|reseller_logbook|inventory_tracker"} : prepare a low-content book from observed inventory and wait for confirmation before saving; never upload to KDP.
 - make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
@@ -704,6 +709,28 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         platforms,
         summary: `List "${p.title || p.sku}" live on ${platforms.join(", ")}`,
       },
+    };
+  }
+  if (name === "video_suggestions") {
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const sinceIso = new Date(nowMs - 90 * 86400000).toISOString();
+    const [drafts, links, orders] = await Promise.all([
+      deps.listVideoDrafts ? deps.listVideoDrafts() : Promise.resolve([]),
+      deps.listVideoLinks ? deps.listVideoLinks() : Promise.resolve([]),
+      deps.listOrders(sinceIso).catch(() => []),
+    ]);
+    const scoreboard = buildVideoScoreboard({ drafts, orders, links, now: new Date(nowMs) });
+    const analysis = analyzeVideoScoreboard(scoreboard);
+    return {
+      result: {
+        enoughData: analysis.enoughData,
+        minGroupSales: analysis.minGroupSales,
+        suggestions: analysis.suggestions.map((s: any) => s.text),
+        summary: formatSuggestionsForBuddy(analysis),
+        highlights: scoreboard.highlights,
+        totals: scoreboard.totals,
+      },
+      links: [{ label: "Open What sold from video", path: "/video-scoreboard" }],
     };
   }
   if (name === "open_page") {

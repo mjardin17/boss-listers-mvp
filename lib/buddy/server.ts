@@ -7,11 +7,15 @@ import { listItems } from "../intake/store";
 const { createClient } = require("@supabase/supabase-js");
 const { listStock } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
+const { listDrafts } = require("../videoDraft");
+const { listVideoLinks } = require("../videoTracking");
 
 export function depsForTenant(tenantId: string): BuddyDeps {
   return {
     listProducts: () => listStock(tenantId),
     listLoungeItems: async () => listItems(tenantId),
+    listVideoDrafts: async () => listDrafts(tenantId, 200),
+    listVideoLinks: async () => listVideoLinks({ tenantId }),
     priceCheck: async (title: string) => {
       const sold = await fetchSoldComps({ query: title, source: "buddy_chat_price_check", stage: "title_similarity_lookup" });
       const prices = (sold?.items || []).map((item: any) => Number(item.price)).filter((n: number) => Number.isFinite(n) && n > 0).sort((a: number,b: number) => a-b);
