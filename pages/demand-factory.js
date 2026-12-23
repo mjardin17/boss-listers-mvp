@@ -105,7 +105,7 @@ export default function DemandFactoryPage() {
             <div className="df-card"><b>${Number(money.moneyIn).toFixed(2)}</b><span>Money in</span></div>
           </div>
         )}
-        {money.statsNote && <p className="df-small" role="status">{money.statsNote}</p>}
+        {money?.statsNote && <p className="df-small" role="status">{money.statsNote}</p>}
         <div style={{ maxWidth: 1100, marginTop: 18 }}>
           <button className="df-btn" disabled={!!busy} onClick={() => act("scan")}>1. Find ideas from real demand</button>
           <button className="df-btn" disabled={!!busy} onClick={() => act("make-printables", { count: 10 })}>2. Make 10 printable products</button>
