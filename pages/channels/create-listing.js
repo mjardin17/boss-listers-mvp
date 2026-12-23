@@ -1598,7 +1598,7 @@ export default function CreateListingPage() {
                     </div>
                   )}
                   <div style={{ fontSize: 13, color: "#1e40af", marginBottom: 10 }}>{groupPreview.note}</div>
-                  {listingKind === "variation" && <MarketplaceCapabilityTable buying={buying} />}
+                  {(listingKind === "group" || listingKind === "variation") && <MarketplaceCapabilityTable buying={buying} />}
                   <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                     <button
                       type="button" onClick={postGroup} disabled={groupPosting}

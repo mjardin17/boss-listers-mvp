@@ -363,7 +363,7 @@ export function MarketplaceCapabilityTable({ buying }) {
           ))}
         </tbody>
       </table>
-      {(buying.multiPick || (buying.bundles || []).length > 0) && (
+      {buying && (buying.multiPick || (buying.bundles || []).length > 0) && (
         <p style={{ fontSize: 12, color: "#92400e", marginTop: 6 }}>
           Your buying options are saved with the listing. eBay carries “pick one option + quantity”; preset bundles and
           multi-pick carts are not eBay listing-API features, so the preview posts the options themselves — switch to the

@@ -88,6 +88,7 @@ export default function ChannelsPage() {
   const [testing, setTesting] = useState("");
   const [testResults, setTestResults] = useState({});
   const [sku, setSku] = useState("");
+  const [selectedPlatform, setSelectedPlatform] = useState("all");
   const [packages, setPackages] = useState([]);
   const [busy, setBusy] = useState(false);
   // Keyed by marketplace id: { ebay: {connected, account_identifier}, etsy: {...} }
@@ -157,10 +158,14 @@ export default function ChannelsPage() {
     setError("");
     setPackages([]);
     try {
+      const payload = {
+        sku: sku.trim(),
+        ...(selectedPlatform !== "all" ? { platforms: [selectedPlatform] } : {}),
+      };
       const res = await authedFetch("/api/channels/manual-package", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sku: sku.trim() }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error);
@@ -252,11 +257,12 @@ export default function ChannelsPage() {
           </Link>
         </div>
         <p style={{ fontSize: 14, color: "#4b5563" }}>
-          Generate copy-paste-ready listings for Facebook Marketplace, OfferUp, Craigslist,
-          Mercari, and Poshmark from any SKU in your shared inventory. You post them yourself —
+          Generate copy-paste-ready listings for all{" "}
+          {channels.filter((c) => c.mode === "manual").length || "available"} manual marketplaces
+          from any SKU in your shared inventory. You post them yourself —
           nothing is ever auto-submitted to a marketplace.
         </p>
-        <form onSubmit={generatePackages} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <form onSubmit={generatePackages} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input
             value={sku}
             onChange={(e) => setSku(e.target.value)}
@@ -264,6 +270,23 @@ export default function ChannelsPage() {
             style={{ padding: 8, minWidth: 260 }}
             required
           />
+          <select
+            aria-label="Manual platform filter"
+            value={selectedPlatform}
+            onChange={(e) => setSelectedPlatform(e.target.value)}
+            style={{ padding: 8 }}
+          >
+            <option value="all">
+              All manual platforms ({channels.filter((c) => c.mode === "manual").length || "all"})
+            </option>
+            {channels
+              .filter((c) => c.mode === "manual")
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+          </select>
           <button type="submit" disabled={busy}>{busy ? "Generating…" : "Generate package"}</button>
           {packages.length > 0 && (
             <a
@@ -274,7 +297,10 @@ export default function ChannelsPage() {
                 authedFetch("/api/channels/manual-package?format=csv", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ sku: sku.trim() }),
+                  body: JSON.stringify({
+                    sku: sku.trim(),
+                    ...(selectedPlatform !== "all" ? { platforms: [selectedPlatform] } : {}),
+                  }),
                 }).then(async (res) => {
                   const blob = await res.blob();
                   const url = URL.createObjectURL(blob);
