@@ -48,6 +48,8 @@ export default function BatchIntake() {
   const [perItem, setPerItem] = useState(6);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [picked, setPicked] = useState([]);
   const fileRef = useRef(null);
 
   async function load() {
@@ -98,6 +100,16 @@ export default function BatchIntake() {
     if (action !== "reject") await run();
   }
 
+  const toggle = (id) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+
+  async function combine() {
+    setError(""); setNotice("");
+    const res = await authedFetch("/api/intake/combine", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: picked }) }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (data.ok) { setNotice(`${data.draft.itemCount} drafts are now one variation listing. Review it on the Stock page.`); setPicked([]); }
+    else setError(data.error || "Could not combine those.");
+  }
+
   const waiting = items.filter((i) => i.status === "queued").length;
 
   return (
@@ -118,6 +130,8 @@ export default function BatchIntake() {
           {waiting > 0 && !busy && <button type="button" onClick={run} style={{ background: RAISED, color: INK, border: 0, borderRadius: 8, padding: "9px 14px", cursor: "pointer" }}>Run {waiting} waiting</button>}
         </div>
       </div>
+      {notice && <p style={{ color: GREEN, fontSize: 13, margin: "10px 0 0" }}>{notice}</p>}
+      {picked.length > 1 && <button type="button" onClick={combine} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 8, padding: "10px 14px", fontWeight: 700, cursor: "pointer", marginTop: 12 }}>Make {picked.length} drafts one listing</button>}
       {busy && <p style={{ color: AMBER, fontSize: 13, margin: "10px 0 0" }}>{busy}</p>}
       {error && <p style={{ color: RED, fontSize: 13, margin: "10px 0 0" }}>{error}</p>}
       {items.length > 0 && (
@@ -128,6 +142,7 @@ export default function BatchIntake() {
             const last = item.log[item.log.length - 1];
             return (
               <article key={item.id} style={{ background: RAISED, borderRadius: 12, padding: 12 }}>
+                <label style={{ display: "flex", alignItems: "center", justifyContent: "flex-start", textAlign: "left", gap: 6, fontSize: 12, color: MUTED, marginBottom: 6 }}><input type="checkbox" checked={picked.includes(item.id)} onChange={() => toggle(item.id)} /> Same listing as others</label>
                 <div style={{ display: "flex", gap: 10 }}>
                   <img src={item.photos[0]} alt="" width={64} height={64} style={{ objectFit: "cover", borderRadius: 8, flex: "none" }} />
                   <div style={{ minWidth: 0 }}>
