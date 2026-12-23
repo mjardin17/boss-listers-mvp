@@ -29,6 +29,25 @@ const CSS = `
 .df-small{font-size:12px;color:#8e9db3}
 `;
 
+// Per-product pin + video stats, joined by tracked link in the API.
+function statsLineFor(money, productId) {
+  if (!money || !Array.isArray(money.productStats)) return null;
+  const s = money.productStats.find((x) => String(x.productId) === String(productId));
+  if (!s) return null;
+  const parts = [];
+  parts.push(`Pins: ${s.pins.posted}/${s.pins.total} posted${s.pins.clicks ? ` · ${s.pins.clicks} clicks` : ""}`);
+  if (s.videos.statsCount > 0 && s.videos.views !== null) {
+    parts.push(`Videos: ${Number(s.videos.views).toLocaleString()} views · ${s.videos.likes ?? 0} likes · ${s.videos.comments ?? 0} comments`);
+  } else {
+    parts.push("Videos: no stats yet");
+  }
+  parts.push(`Sales: ${s.sales}`);
+  if (s.clickToSaleRate !== null && s.clickToSaleRate !== undefined) {
+    parts.push(`${(Number(s.clickToSaleRate) * 100).toFixed(1)}% view-to-sale`);
+  }
+  return parts.join(" · ");
+}
+
 export default function DemandFactoryPage() {
   const [money, setMoney] = useState(null);
   const [ideas, setIdeas] = useState([]);
@@ -86,6 +105,7 @@ export default function DemandFactoryPage() {
             <div className="df-card"><b>${Number(money.moneyIn).toFixed(2)}</b><span>Money in</span></div>
           </div>
         )}
+        {money.statsNote && <p className="df-small" role="status">{money.statsNote}</p>}
         <div style={{ maxWidth: 1100, marginTop: 18 }}>
           <button className="df-btn" disabled={!!busy} onClick={() => act("scan")}>1. Find ideas from real demand</button>
           <button className="df-btn" disabled={!!busy} onClick={() => act("make-printables", { count: 10 })}>2. Make 10 printable products</button>
@@ -128,6 +148,7 @@ export default function DemandFactoryPage() {
               <h3>{p.title} — {p.status}</h3>
               <p>{p.description}</p>
               <p className="df-small">{p.pageCount ? `${p.pageCount} pages · ` : ""}{(p.tags || []).join(", ")}</p>
+              {(() => { const line = statsLineFor(money, p.id); return line ? <p className="df-small">{line}</p> : null; })()}
               <button className="df-btn quiet" disabled={!!busy} onClick={() => act("approve", { kind: "products", id: p.id })}>Approve product</button>
               <button className="df-btn quiet" disabled={!!busy} onClick={() => act("make-listings", { productId: p.id })}>Make listing drafts</button>
               <button className="df-btn quiet" disabled={!!busy} onClick={() => act("make-pins", { productId: p.id })}>Make pin drafts</button>
