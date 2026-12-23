@@ -19,6 +19,11 @@ export interface StockCommercialChoiceProps {
     category: string;
     mode: "single" | "roundup";
     bannerMode: "off" | "start-end" | "whole";
+    bannerText: string;
+    introText: string;
+    outroText: string;
+    fontSize: "small" | "medium" | "big";
+    speed: "calm" | "normal" | "fast";
   }) => Promise<void> | void;
   onClose: () => void;
 }

@@ -1,19 +1,23 @@
 // GET /api/stock-commercials — the stock background catalogue + render status
-// for the Make-video picker, plus the saved buy banner. Rendering happens via
-// scripts/generate-stock-backgrounds.mjs, never from a web request.
-// PUT /api/stock-commercials { banner } — save the buy banner settings.
+// for the Make-video picker, plus the saved buy banner and my styles. Rendering
+// happens via scripts/generate-stock-backgrounds.mjs, never from a web request.
+// PUT /api/stock-commercials { banner?, style? } — save the banner settings
+// and/or one named style.
+// DELETE /api/stock-commercials?style=<id> — delete one saved style.
+// Styles only fill in the Make video screen: nothing here posts or schedules.
 
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
-const { CATEGORIES, CATEGORY_IDS, normalizeBannerSettings } = require("../../../lib/stockCommercials");
+const { CATEGORIES, CATEGORY_IDS, normalizeBannerSettings, normalizeStyle } = require("../../../lib/stockCommercials");
 const { probeBackgrounds } = require("../../../lib/stockCommercialRegistry");
 const { readBannerSettings, saveBannerSettings } = require("../../../lib/stockBannerSettings");
+const { listStyles, saveStyle, deleteStyle } = require("../../../lib/stockStyleSettings");
 
 export const config = { maxDuration: 60 };
 
 export default async function handler(req, res) {
-  if (req.method !== "GET" && req.method !== "PUT") {
-    res.setHeader("Allow", "GET, PUT");
+  if (!["GET", "PUT", "DELETE"].includes(req.method)) {
+    res.setHeader("Allow", "GET, PUT, DELETE");
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
   const session = await requireSession(req, res);
@@ -22,17 +26,36 @@ export default async function handler(req, res) {
 
   res.setHeader("Cache-Control", "private, no-store, max-age=0");
   if (req.method === "PUT") {
-    let banner;
+    const { banner, style } = req.body || {};
+    if (!banner && !style) return res.status(400).json({ ok: false, error: "Nothing to save." });
+    // Check both before writing either, so one Save is all or nothing.
     try {
-      banner = normalizeBannerSettings(req.body?.banner);
+      if (banner) normalizeBannerSettings(banner);
+      if (style) normalizeStyle(style);
     } catch (error) {
       return res.status(400).json({ ok: false, error: error.message });
     }
     try {
-      return res.status(200).json({ ok: true, banner: saveBannerSettings(session.tenantId, banner) });
+      const saved = { ok: true };
+      if (style) {
+        saved.style = saveStyle(session.tenantId, style);
+        saved.styles = listStyles(session.tenantId);
+      }
+      if (banner) saved.banner = saveBannerSettings(session.tenantId, banner);
+      return res.status(200).json(saved);
     } catch (error) {
-      console.error("[stock-commercials] banner save failed:", error.code || error.name);
-      return res.status(500).json({ ok: false, error: "Could not save the banner settings." });
+      if (error.statusCode === 400) return res.status(400).json({ ok: false, error: error.message });
+      console.error("[stock-commercials] save failed:", error.code || error.name);
+      return res.status(500).json({ ok: false, error: `Could not save the ${style ? "style" : "banner settings"}.` });
+    }
+  }
+  if (req.method === "DELETE") {
+    try {
+      deleteStyle(session.tenantId, String(req.query.style || ""));
+      return res.status(200).json({ ok: true, styles: listStyles(session.tenantId) });
+    } catch (error) {
+      console.error("[stock-commercials] style delete failed:", error.code || error.name);
+      return res.status(500).json({ ok: false, error: "Could not delete the style." });
     }
   }
   try {
@@ -53,6 +76,7 @@ export default async function handler(req, res) {
       backgrounds,
       byCategory,
       banner: readBannerSettings(session.tenantId),
+      styles: listStyles(session.tenantId),
       renderedCount: backgrounds.filter((b) => b.rendered).length,
       totalCount: backgrounds.length,
     });

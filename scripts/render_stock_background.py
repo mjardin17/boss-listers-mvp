@@ -436,6 +436,16 @@ def rounded_photo(photo, size, radius=18):
     return out
 
 
+def fit_font(draw, text, size, max_width):
+    """The bold font at this size, or smaller when the words would not fit."""
+    path = find_font(True)
+    while True:
+        font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+        if size <= 12 or draw.textlength(text, font=font) <= max_width:
+            return font
+        size -= 2
+
+
 def draw_banner(frame, banner, t, total_seconds, accent, accent2):
     """Buy banner ribbon (same layer as BannerView in the Remotion comp)."""
     window = next((w for w in banner["windows"] if w["start"] <= t < w["end"]), None)
@@ -462,12 +472,7 @@ def draw_banner(frame, banner, t, total_seconds, accent, accent2):
     draw = ImageDraw.Draw(strip)
 
     def line(text, size, center_y, color):
-        path = find_font(True)
-        font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
-        while size > 12 and draw.textlength(text, font=font) > w - 60:
-            size -= 2
-            font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
-        draw.text((w / 2, center_y), text, font=font, fill=color, anchor="mm")
+        draw.text((w / 2, center_y), text, font=fit_font(draw, text, size, w - 60), fill=color, anchor="mm")
 
     line(banner["text"], banner["textSize"], ribbon_h / 2, (20, 16, 10))
     if banner.get("contactLine"):
@@ -476,7 +481,8 @@ def draw_banner(frame, banner, t, total_seconds, accent, accent2):
 
 
 def render_commercial(props, out_path, background_path=None, fps=24):
-    """props: {background: spec, segments:[...], introText, outroText, segmentSeconds, totalSeconds}"""
+    """props: {background: spec, segments:[...], introText, outroText, segmentSeconds, totalSeconds,
+    and optionally fontScale and motion (font size and speed picked on the Make video screen)}"""
     spec = props["background"]
     segments = props["segments"]
     if not segments:
@@ -487,10 +493,18 @@ def render_commercial(props, out_path, background_path=None, fps=24):
         photo = load_photo(seg.get("photoUrl") or seg.get("imageUrl") or "")
         loaded.append(photo)
 
-    title_font = ImageFont.truetype(find_font(True), 56) if find_font(True) else ImageFont.load_default()
-    big_font = ImageFont.truetype(find_font(True), 64) if find_font(True) else ImageFont.load_default()
-    pill_font = ImageFont.truetype(find_font(True), 38) if find_font(True) else ImageFont.load_default()
-    small_font = ImageFont.truetype(find_font(True), 32) if find_font(True) else ImageFont.load_default()
+    motion = float(props.get("motion") or 1)
+    font_scale = float(props.get("fontScale") or 1)
+
+    def sized(value):
+        return int(round(value * font_scale))
+
+    def bold(size):
+        return ImageFont.truetype(find_font(True), sized(size)) if find_font(True) else ImageFont.load_default(sized(size))
+
+    # Sizes match the Remotion comp and the preview, so a draft looks as previewed.
+    title_font, outro_font, pill_font = bold(56), bold(52), bold(38)
+    intro_size = int(props.get("introSize") or sized(64))
     accent = hex_rgb(spec["palette"]["accent"])
     accent2 = hex_rgb(spec["palette"]["accent2"])
 
@@ -508,9 +522,9 @@ def render_commercial(props, out_path, background_path=None, fps=24):
         for i in range(frames):
             t = i / fps
             if bg_video_frames:
-                bg = bg_video_frames[i % len(bg_video_frames)].convert("RGBA")
+                bg = bg_video_frames[int(i * motion) % len(bg_video_frames)].convert("RGBA")
             else:
-                bg = renderer.frame(t).convert("RGBA")
+                bg = renderer.frame(t * motion).convert("RGBA")
             draw = ImageDraw.Draw(bg)
 
             seg_index = 0
@@ -521,7 +535,7 @@ def render_commercial(props, out_path, background_path=None, fps=24):
             safe = seg.get("safeArea") or spec.get("safeArea")
             x, y, w, h = fit_rect(photo.width, photo.height, safe)
             # gentle sway, same in spirit as the Remotion comp
-            tilt = math.radians(float(seg.get("tiltDegrees") or 0) + math.sin(t * 2.1) * 1.1)
+            tilt = math.radians(float(seg.get("tiltDegrees") or 0) + math.sin(t * 2.1 * motion) * 1.1)
             framed = rounded_photo(photo, (w, h))
             if abs(tilt) > 0.0001:
                 framed = framed.rotate(math.degrees(tilt), expand=True, resample=Image.BICUBIC)
@@ -549,12 +563,12 @@ def render_commercial(props, out_path, background_path=None, fps=24):
                 text = str(seg["badgeText"])
                 tw = draw.textlength(text, font=pill_font) + 48
                 bx, by = x + w - tw + 30, y - 34
-                draw.rounded_rectangle([bx, by, bx + tw, by + 62], radius=31, fill=accent2 + (255,))
+                draw.rounded_rectangle([bx, by, bx + tw, by + 24 + sized(38)], radius=31, fill=accent2 + (255,))
                 draw.text((bx + 24, by + 12), text, font=pill_font, fill=(20, 16, 10))
 
             # title / price / shipping band (below the safe area)
             y_text = 1530
-            y_text = draw_center_text(draw, seg.get("title") or "", title_font, y_text, max_width=960, line_height=66)
+            y_text = draw_center_text(draw, seg.get("title") or "", title_font, y_text, max_width=960, line_height=sized(66))
             pill_parts = []
             if seg.get("priceText"):
                 pill_parts.append(str(seg["priceText"]))
@@ -563,23 +577,28 @@ def render_commercial(props, out_path, background_path=None, fps=24):
             if pill_parts:
                 joined = "   ·   ".join(pill_parts)
                 tw = draw.textlength(joined, font=pill_font)
-                draw.rounded_rectangle([(W - tw) / 2 - 28, y_text + 6, (W + tw) / 2 + 28, y_text + 72], radius=16, fill=accent2 + (255,) if seg.get("priceText") else (0, 0, 0, 0))
+                draw.rounded_rectangle([(W - tw) / 2 - 28, y_text + 6, (W + tw) / 2 + 28, y_text + 28 + sized(44)], radius=16, fill=accent2 + (255,) if seg.get("priceText") else (0, 0, 0, 0))
                 color = (20, 16, 10) if seg.get("priceText") else accent
                 draw.text(((W - tw) / 2, y_text + 16), joined, font=pill_font, fill=color)
 
             # intro / outro generic stock text
             if i < intro_frames and props.get("introText"):
                 text = str(props["introText"]).upper()
-                tw = draw.textlength(text, font=big_font)
-                draw.rounded_rectangle([(W - tw) / 2 - 42, 140, (W + tw) / 2 + 42, 246], radius=53, fill=accent + (255,))
-                draw.text(((W - tw) / 2, 162), text, font=big_font, fill=(20, 16, 10))
+                font = fit_font(draw, text, intro_size, W - 124)
+                tw = draw.textlength(text, font=font)
+                half = int(intro_size * 0.58) + 16
+                draw.rounded_rectangle([(W - tw) / 2 - 42, 193 - half, (W + tw) / 2 + 42, 193 + half], radius=half, fill=accent + (255,))
+                draw.text((W / 2, 193), text, font=font, fill=(20, 16, 10), anchor="mm")
             outro_start = frames - intro_frames
             if i >= outro_start and props.get("outroText"):
                 overlay = Image.new("RGBA", (W, H), (0, 0, 0, 128))
                 bg.alpha_composite(overlay)
                 draw = ImageDraw.Draw(bg)
-                draw.rounded_rectangle([120, 820, W - 120, 1060], radius=28, outline=accent + (255,), width=4)
-                draw_center_text(draw, str(props["outroText"]), small_font if len(str(props["outroText"])) > 18 else big_font, 905, max_width=820, line_height=66)
+                text = str(props["outroText"])
+                lines_high = len(wrap_lines(draw, text, outro_font, 840)) * sized(62)
+                half = lines_high / 2 + 40
+                draw.rounded_rectangle([60, 960 - half, W - 60, 960 + half], radius=28, outline=accent + (255,), width=4)
+                draw_center_text(draw, text, outro_font, 960 - lines_high / 2, max_width=840, line_height=sized(62))
             if props.get("banner"):
                 draw_banner(bg, props["banner"], t, total_seconds, accent, accent2)
             yield bg.convert("RGB")

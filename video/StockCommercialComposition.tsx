@@ -2,6 +2,7 @@ import React from "react";
 import {
   AbsoluteFill,
   Img,
+  Loop,
   OffthreadVideo,
   interpolate,
   staticFile,
@@ -66,6 +67,11 @@ export interface StockCommercialProps {
   backgroundStaticPath?: string | null;
   introText: string;
   outroText: string;
+  // Font size and speed picked on the Make video screen. Older drafts have
+  // none of these and keep the medium size and normal speed.
+  fontScale?: number;
+  introSize?: number;
+  motion?: number;
   segmentSeconds: number;
   totalSeconds: number;
   segments: StockSegment[];
@@ -452,11 +458,11 @@ export const StockBackgroundComposition: React.FC<{ background?: Partial<StockBa
   );
 };
 
-function SegmentView({ segment, palette, visible }: { segment: StockSegment; palette: StockPalette; visible: boolean }) {
+function SegmentView({ segment, palette, visible, fontScale, motion }: { segment: StockSegment; palette: StockPalette; visible: boolean; fontScale: number; motion: number }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   if (!visible || !segment?.photoUrl) return null;
-  const sway = Math.sin((frame / fps) * 2.1) * 1.1;
+  const sway = Math.sin((frame / fps) * 2.1 * motion) * 1.1;
   const tilt = (Number(segment.tiltDegrees) || 0) + sway;
   const { x, y, width, height } = segment.safeArea;
   return (
@@ -486,7 +492,7 @@ function SegmentView({ segment, palette, visible }: { segment: StockSegment; pal
             backgroundColor: palette.accent2,
             color: "#14100a",
             fontWeight: 900,
-            fontSize: 30,
+            fontSize: Math.round(30 * fontScale),
             padding: "10px 22px",
             borderRadius: 999,
             boxShadow: "0 10px 26px rgba(0,0,0,0.55)",
@@ -562,6 +568,8 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
   const pattern = commercial.pattern || "holo-sweep";
   const seconds = commercial.seconds || 10;
   const seedText = commercial.seedText || "cards-holo-sweep-1";
+  const fontScale = Number(commercial.fontScale) || 1;
+  const motion = Number(commercial.motion) || 1;
   const segments = Array.isArray(commercial.segments) ? commercial.segments : [];
   const segmentSeconds = Math.max(1, Number(commercial.segmentSeconds) || 3);
   const introFrames = Math.round(1.5 * fps);
@@ -587,15 +595,17 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
     <AbsoluteFill style={{ backgroundColor: palette.deep, fontFamily: "Arial, sans-serif", overflow: "hidden" }}>
       {commercial.backgroundStaticPath ? (
         <AbsoluteFill>
-          <OffthreadVideo src={staticFile(commercial.backgroundStaticPath)} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          <Loop durationInFrames={Math.max(1, Math.floor((seconds * fps) / motion))}>
+            <OffthreadVideo src={staticFile(commercial.backgroundStaticPath)} playbackRate={motion} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          </Loop>
         </AbsoluteFill>
       ) : (
         <AbsoluteFill>
-          <StockPatternLayer pattern={pattern} palette={palette} seconds={seconds} seedText={seedText} safeArea={segment?.safeArea} />
+          <StockPatternLayer pattern={pattern} palette={palette} seconds={seconds / motion} seedText={seedText} safeArea={segment?.safeArea} />
         </AbsoluteFill>
       )}
 
-      {segment ? <SegmentView segment={segment} palette={palette} visible /> : null}
+      {segment ? <SegmentView segment={segment} palette={palette} visible fontScale={fontScale} motion={motion} /> : null}
 
       {commercial.introText ? (
         <div
@@ -615,8 +625,9 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
               backgroundColor: palette.accent,
               color: "#14100a",
               fontWeight: 900,
-              fontSize: 46,
+              fontSize: commercial.introSize || 46,
               letterSpacing: 2,
+              whiteSpace: "nowrap",
               padding: "16px 42px",
               borderRadius: 999,
               boxShadow: "0 14px 36px rgba(0,0,0,0.55)",
@@ -630,17 +641,17 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
 
       {segment ? (
         <div style={{ position: "absolute", left: 60, right: 60, top: 1530, textAlign: "center" }}>
-          <div style={{ color: "#ffffff", fontWeight: 900, fontSize: 54, lineHeight: 1.12, textShadow: "0 4px 22px rgba(0,0,0,0.85)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+          <div style={{ color: "#ffffff", fontWeight: 900, fontSize: Math.round(54 * fontScale), lineHeight: 1.12, textShadow: "0 4px 22px rgba(0,0,0,0.85)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
             {segment.title}
           </div>
           <div style={{ marginTop: 18, display: "flex", justifyContent: "center", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
             {segment.priceText ? (
-              <span style={{ backgroundColor: palette.accent2, color: "#14100a", fontWeight: 900, fontSize: 38, padding: "10px 30px", borderRadius: 14 }}>
+              <span style={{ backgroundColor: palette.accent2, color: "#14100a", fontWeight: 900, fontSize: Math.round(38 * fontScale), padding: "10px 30px", borderRadius: 14 }}>
                 {segment.priceText}
               </span>
             ) : null}
             {segment.shippingLine ? (
-              <span style={{ color: palette.accent, fontWeight: 800, fontSize: 32, textShadow: "0 2px 12px rgba(0,0,0,0.8)" }}>{segment.shippingLine}</span>
+              <span style={{ color: palette.accent, fontWeight: 800, fontSize: Math.round(32 * fontScale), textShadow: "0 2px 12px rgba(0,0,0,0.8)" }}>{segment.shippingLine}</span>
             ) : null}
           </div>
         </div>
@@ -656,7 +667,8 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
               padding: "34px 54px",
               color: "#ffffff",
               fontWeight: 900,
-              fontSize: 52,
+              fontSize: Math.round(52 * fontScale),
+              maxWidth: 960,
               textAlign: "center",
               boxShadow: "0 24px 60px rgba(0,0,0,0.7)",
             }}

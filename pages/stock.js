@@ -448,7 +448,7 @@ export default function StockPage() {
   }
 
   const handleJustItems = (items) => postVideoDraft(items, null);
-  const handleStockCommercial = ({ items, backgroundId, mode, bannerMode }) => postVideoDraft(items, { backgroundId, mode, bannerMode });
+  const handleStockCommercial = ({ items, ...stockCommercial }) => postVideoDraft(items, stockCommercial);
 
   function toggleTicked(row) {
     setTickedSkus((cur) => (cur.includes(row.sku) ? cur.filter((s) => s !== row.sku) : [...cur, row.sku]));

@@ -449,6 +449,7 @@ function renderCommercialAt(commercial, second) {
   const fakeRemotion = {
     AbsoluteFill: box("div"),
     Img: box("img"),
+    Loop: box("div"),
     OffthreadVideo: box("video"),
     interpolate: () => 1,
     staticFile: (p) => p,
@@ -562,16 +563,206 @@ test("no contact data in tracked files: settings are gitignored and the feature'
   assert.ok(ignored("data/stock-banner-settings.json"));
   assert.ok(ignored("elsewhere/stock-banner-settings.json"), "ignored by name even outside data/");
   assert.equal(git("ls-files", "*stock-banner-settings.json*").trim(), "");
+  assert.ok(ignored("data/stock-style-settings.json"));
+  assert.ok(ignored("elsewhere/stock-style-settings.json"), "ignored by name even outside data/");
+  assert.equal(git("ls-files", "*stock-style-settings.json*").trim(), "");
 
-  const files = git("grep", "-lIiE", "stock-?_?(commercial|banner|background)", "--", ".", ":!*.lock", ":!package-lock.json").trim().split("\n");
+  const files = git("grep", "-lIiE", "stock-?_?(commercial|banner|background|style|settings)", "--", ".", ":!*.lock", ":!package-lock.json").trim().split("\n");
   assert.ok(files.includes("lib/stockCommercials.js"));
   const contactPatterns = [
     /[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/i,
     /(?<![\w.-])(\+?1[ .-]?)?(\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\w)/,
     /\b(tel|mailto|sms):/i,
   ];
-  for (const file of new Set([...files, "lib/stockBannerSettings.js"])) {
+  for (const file of new Set([...files, "lib/stockBannerSettings.js", "lib/stockStyleSettings.js", "lib/stockSettingsFile.js"])) {
     const text = fs.readFileSync(path.join(ROOT, file), "utf8");
     for (const pattern of contactPatterns) assert.ok(!pattern.test(text), `${file} looks like it holds contact data (${pattern.source.slice(0, 20)})`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Step B: my styles.
+// ---------------------------------------------------------------------------
+const FRIDAY = {
+  name: "Friday card drop",
+  backgroundId: "cards-sparkle-burst-1",
+  introText: "Friday card drop",
+  outroText: "See you next Friday",
+  fontSize: "big",
+  speed: "fast",
+  bannerMode: "whole",
+  bannerText: "WE BUY CARD LOTS",
+};
+
+test("ready-made styles: one per category, generic words, so the list is never empty", async () => {
+  assert.deepEqual(stock.READY_STYLES.map((s) => s.category), stock.CATEGORY_IDS);
+  for (const style of stock.READY_STYLES) {
+    assert.equal(style.ready, true);
+    assert.equal(stock.getBackground(style.backgroundId).category, style.category);
+    assert.equal(style.bannerMode, "off", "the banner is only ever on when Joshua turns it on");
+    assertStockClean({ name: style.name, introText: style.introText, outroText: style.outroText, bannerText: style.bannerText }, style.id);
+    const { id, ready, ...setup } = style;
+    assert.deepEqual(stock.normalizeStyle(setup), setup, `${id} is a complete setup`);
+  }
+  await withTempData(async () => {
+    const { listStyles, deleteStyle } = require("../lib/stockStyleSettings");
+    assert.deepEqual(listStyles("new-tenant"), [...stock.READY_STYLES]);
+    assert.equal(deleteStyle("new-tenant", "ready-cards"), false);
+    assert.deepEqual(listStyles("new-tenant"), [...stock.READY_STYLES], "ready-made styles stay");
+  });
+});
+
+test("styles save, list first, replace by name, and delete, per tenant", async () => {
+  await withTempData(async () => {
+    const { stylesPath, listStyles, saveStyle, deleteStyle } = require("../lib/stockStyleSettings");
+    const mine = (tenant) => listStyles(tenant).filter((s) => !s.ready);
+
+    const saved = saveStyle("t1", FRIDAY);
+    assert.deepEqual(saved, { id: saved.id, category: "cards", ...FRIDAY }, "the whole setup is stored");
+    const comics = saveStyle("t1", { name: "Comic night", backgroundId: "comics-halftone-burst-1" });
+    assert.equal(comics.introText, "Comic finds", "empty boxes keep the usual words");
+    assert.deepEqual(listStyles("t1").map((s) => s.name), ["Comic night", "Friday card drop", ...stock.READY_STYLES.map((s) => s.name)]);
+    assert.deepEqual(mine("t2"), [], "another tenant never sees them");
+
+    const again = saveStyle("t1", { ...FRIDAY, name: "friday CARD drop", speed: "calm" });
+    assert.equal(again.id, saved.id, "same name in the same category replaces");
+    assert.deepEqual(mine("t1").map((s) => [s.name, s.speed]), [["friday CARD drop", "calm"], ["Comic night", "normal"]]);
+    saveStyle("t1", { ...FRIDAY, backgroundId: "comics-pop-panels-1" });
+    assert.equal(mine("t1").length, 3, "the same name in another category is its own style");
+
+    assert.equal(deleteStyle("t2", saved.id), false, "another tenant cannot delete it");
+    assert.equal(deleteStyle("t1", saved.id), true);
+    assert.ok(!mine("t1").some((s) => s.id === saved.id));
+
+    fs.writeFileSync(stylesPath(), "{broken");
+    assert.deepEqual(listStyles("t1"), [...stock.READY_STYLES], "an unreadable file still leaves the ready-made styles");
+    assert.throws(() => saveStyle("t1", FRIDAY), "a broken file is never overwritten");
+    assert.equal(fs.readFileSync(stylesPath(), "utf8"), "{broken");
+  });
+});
+
+test("styles are checked before they are saved", () => {
+  const bad = (change) => () => stock.normalizeStyle({ ...FRIDAY, ...change });
+  assert.throws(bad({ name: "  " }), /name first/);
+  assert.throws(bad({ backgroundId: "nope" }), /Pick a background/);
+  assert.throws(bad({ fontSize: "huge" }), /small, medium or big/);
+  assert.throws(bad({ speed: "toString" }), /calm, normal or fast/);
+  assert.throws(bad({ bannerMode: "always" }), /start and end/);
+  assert.throws(bad({ introText: "x".repeat(33) }), /Intro line is too long/);
+  for (const field of ["name", "introText", "outroText", "bannerText"]) {
+    assert.throws(bad({ [field]: "Pokemon drop" }), /must stay generic.*pokemon/, field);
+  }
+});
+
+test("one tap reuse: a style's words, banner, font size and speed reach the draft, and nothing is posted or scheduled", async () => {
+  await withTempData(async (dir) => {
+    const { saveBannerSettings } = require("../lib/stockBannerSettings");
+    const { saveStyle, listStyles } = require("../lib/stockStyleSettings");
+    const { createDraft } = require("../lib/videoDraft");
+    saveStyle("t1", FRIDAY);
+    assert.deepEqual(fs.readdirSync(path.join(dir, "data")), ["stock-style-settings.json"], "saving a style makes no draft and no calendar entry");
+    saveBannerSettings("t1", { mode: "off", contactLine: CONTACT });
+
+    const [style] = listStyles("t1");
+    const draft = await createDraft({
+      items: [stockItem()],
+      channel: { name: "Cards", niche: "cards" },
+      format: "short",
+      tenantId: "t1",
+      ownerUserId: "o1",
+      stockCommercial: { mode: "single", ...style, contactLine: "from the request" },
+    });
+    const { commercial } = JSON.parse(fs.readFileSync(draft.stockCommercial.propsPath, "utf8"));
+    assert.equal(commercial.backgroundId, "cards-sparkle-burst-1");
+    assert.equal(commercial.introText, "Friday card drop");
+    assert.equal(commercial.outroText, "See you next Friday");
+    assert.equal(commercial.fontScale, 1.25);
+    assert.equal(commercial.segmentSeconds, 4);
+    assert.equal(commercial.totalSeconds, 7);
+    assert.equal(commercial.banner.text, "WE BUY CARD LOTS");
+    assert.equal(commercial.banner.contactLine, CONTACT, "the contact line only ever comes from the saved settings");
+    assert.equal(draft.status, "drafting");
+    assert.equal(draft.scheduledFor, null);
+    assert.equal(draft.publishedAt, null);
+  });
+});
+
+test("font size and speed change the video and the preview; medium and normal leave it as it was", () => {
+  const build = (look, extra) => placement.buildStockCommercialProps({ items: [stockItem()], look, ...extra });
+  assert.deepEqual(build({ fontSize: "medium", speed: "normal" }), build(undefined));
+  const sizes = (html) => [...html.matchAll(/font-size:(\d+)px/g)].map((m) => Number(m[1]));
+  const { fontScale, introSize, motion, ...olderDraft } = build(undefined);
+  assert.equal(renderCommercialAt(olderDraft, 1), renderCommercialAt(build(undefined), 1), "drafts made before styles look the same");
+  const at = (fontSize) => sizes(renderCommercialAt(build({ fontSize }), 1));
+  assert.deepEqual(at("medium").slice(0, 3), [46, 54, 38]);
+  at("small").forEach((size, i) => assert.ok(size < at("medium")[i]));
+  at("big").forEach((size, i) => assert.ok(size > at("medium")[i]));
+
+  assert.deepEqual(["calm", "normal", "fast"].map((speed) => build({ speed }).totalSeconds), [11, 9, 7]);
+  const three = [1, 2, 3].map((n) => stockItem({ id: `s${n}` }));
+  assert.deepEqual(["calm", "normal", "fast"].map((speed) => build({ speed }, { items: three }).totalSeconds), [15, 12, 9]);
+  assert.equal(build({ introText: "My three picks" }, { items: three }).introText, "My three picks");
+  assert.equal(build({ introText: "" }, { items: three }).introText, "This week's drop");
+
+  // The longest allowed line still fits beside the photo at every size.
+  for (const scale of [0.8, 1, 1.25]) assert.ok(stock.introFontSize("W".repeat(32), scale) * 32 * 0.76 <= 956);
+
+  const props = build({ introText: "Hello <there>", outroText: "Bye for now", fontSize: "big" });
+  const start = placement.buildPreviewSvg(props);
+  const end = placement.buildPreviewSvg(props, { moment: "end" });
+  assert.ok(start.includes("HELLO &lt;THERE&gt;") && !start.includes("Bye for now"));
+  assert.ok(end.includes("Bye for now") && !end.includes("HELLO"));
+  assert.ok(start.includes('font-size="68"'), "the preview uses the picked size");
+  const stills = stock.BACKGROUNDS.map((bg) =>
+    placement.buildPreviewSvg(placement.buildStockCommercialProps({ items: [stockItem({ stockCategory: bg.category })], backgroundId: bg.id })).replaceAll(bg.id, "")
+  );
+  assert.equal(new Set(stills).size, stock.BACKGROUNDS.length, "every background looks different in the preview");
+});
+
+test("styles API: signed in only, saves banner and style together, lists, deletes", async () => {
+  const Module = require("node:module");
+  const ts = require("typescript");
+  const file = path.join(ROOT, "pages", "api", "stock-commercials", "index.js");
+  const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } });
+  const mod = new Module(file);
+  const localRequire = Module.createRequire(file);
+  let session = null;
+  const fakeAuth = {
+    requireSession: async (req, res) => {
+      if (!session) res.status(401).json({ ok: false, error: "Unauthorized" });
+      return session;
+    },
+  };
+  mod.require = (id) => (id.endsWith("/requireSession") ? fakeAuth : localRequire(id));
+  mod._compile(outputText, file);
+  const call = async (method, { body = null, query = {} } = {}) => {
+    const out = { status: 200 };
+    const res = { setHeader() {}, status(code) { out.status = code; return res; }, json(value) { out.body = value; return res; } };
+    await mod.exports.default({ method, body, query, headers: {} }, res);
+    return out;
+  };
+
+  await withTempData(async () => {
+    assert.equal((await call("PUT", { body: { style: FRIDAY } })).status, 401);
+    session = { tenantId: "t1", userId: "u1" };
+    assert.equal((await call("POST")).status, 405);
+    assert.equal((await call("PUT")).status, 400, "an empty save changes nothing");
+
+    const saved = await call("PUT", { body: { style: FRIDAY, banner: { mode: "whole", contactLine: CONTACT } } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.styles[0].name, "Friday card drop");
+    assert.equal(saved.body.banner.contactLine, CONTACT);
+    const styleOnly = await call("PUT", { body: { style: { ...FRIDAY, name: "Second" } } });
+    assert.equal("banner" in styleOnly.body, false);
+
+    const refused = await call("PUT", { body: { style: { ...FRIDAY, name: "" }, banner: { mode: "off" } } });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /name first/);
+    const listed = await call("GET");
+    assert.equal(listed.body.banner.mode, "whole", "a refused save leaves the banner alone");
+    assert.deepEqual(listed.body.styles.slice(0, 2).map((s) => s.name), ["Second", "Friday card drop"]);
+
+    const deleted = await call("DELETE", { query: { style: saved.body.style.id } });
+    assert.deepEqual(deleted.body.styles.filter((s) => !s.ready).map((s) => s.name), ["Second"]);
+  });
 });
