@@ -373,6 +373,7 @@ function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo }) {
 }
 
 export default function StockPage() {
+  const [viewer, setViewer] = useState(null); // open variation: all its photos
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -754,9 +755,9 @@ export default function StockPage() {
                 {gd.variations.map((v) => (
                   <div className="st-gdvar" key={v.itemId}>
                     <div className="st-gdthumb" title={v.name || ""}>
-                      {v.photoUrl ? <img src={v.photoUrl} alt="" /> : "no photo"}
+                      {v.photoUrl ? <img src={v.photoUrl} alt="" style={{ cursor: "pointer" }} onClick={() => setViewer(v)} /> : "no photo"}
                     </div>
-                    <div className="st-gdname" title={v.name || ""}>{v.name || "(unnamed)"}</div>
+                    <div className="st-gdname" title={v.name || ""} style={{ cursor: "pointer" }} onClick={() => setViewer(v)}>{v.name || "(unnamed)"}</div>
                     {v.splitToSolo && <div className="st-gdsolo">SPLIT TO SOLO</div>}
                     <div className="st-gdprice">
                       {v.priceSuggested != null ? `$${v.priceSuggested.toFixed(2)}` : "—"}
@@ -783,7 +784,23 @@ export default function StockPage() {
     );
   }
 
-  const shell = (children) => <main className="st-root"><style dangerouslySetInnerHTML={{ __html: CSS }} />{children}</main>;
+  const viewerPanel = viewer ? (
+    <div role="dialog" aria-modal="true" aria-label={viewer.name || "Photos"} onClick={() => setViewer(null)} style={{ position: "fixed", top: 0, right: 0, bottom: 0, left: 0, background: "rgba(0,0,0,0.85)", zIndex: 1000, overflowY: "auto", padding: 16 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720, margin: "0 auto", background: "#12171f", color: "#f3f1ea", borderRadius: 14, padding: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 18 }}>{viewer.name || "Option"}</h3>
+          <button type="button" onClick={() => setViewer(null)} style={{ padding: "8px 14px", fontWeight: 700, cursor: "pointer" }}>Close</button>
+        </div>
+        <p style={{ margin: "6px 0 12px", fontSize: 13 }}>{viewer.priceSuggested != null ? `Suggested $${viewer.priceSuggested}` : "No price yet"}</p>
+        <div style={{ display: "grid", gap: 10 }}>
+          {(viewer.photos && viewer.photos.length ? viewer.photos : [viewer.photoUrl]).filter(Boolean).map((src, n) => (
+            <img key={src + n} src={src} alt={`${viewer.name || "Option"} photo ${n + 1}`} style={{ width: "100%", borderRadius: 10 }} />
+          ))}
+        </div>
+      </div>
+    </div>
+  ) : null;
+  const shell = (children) => <main className="st-root"><style dangerouslySetInnerHTML={{ __html: CSS }} />{children}{viewerPanel}</main>;
   if (!data && error) return shell(<div className="st-body"><p className="st-err">{error}</p></div>);
   if (!data) return shell(<div className="st-body"><p className="st-note">Loading your stock…</p></div>);
 

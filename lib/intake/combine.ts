@@ -34,6 +34,7 @@ export function combineItems(tenantId: string, ids: string[]): { ok: boolean; er
     last = addVariation(tenantId, item!.id, key, lane, {
       name: (item!.draft?.title || "Item").slice(0, 60),
       photoUrl: item!.photos[0] || null,
+      photos: item!.photos,
       quantity: 1,
       priceSuggested: item!.manualPrice ?? item!.price?.suggested ?? null,
       priceBasis: item!.price?.suggested == null ? "none" : "real-data",

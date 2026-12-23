@@ -19,6 +19,8 @@ export type GroupVariation = {
   name: string;
   /** Variation photo URL (https, from the Lounge upload). */
   photoUrl: string | null;
+  /** Every photo of this option, shown when Joshua opens it. */
+  photos?: string[];
   /** Quantity of this physical item. */
   quantity: number;
   /** Price suggestion from eBay median (null = Joshua sets it). */
@@ -103,7 +105,7 @@ export function createGroupDraft(tenantId: string, groupKey: string, lane: strin
 
 /** Add an intake item as a variation to a group draft. Creates the draft if needed. */
 export function addVariation(tenantId: string, itemId: string, groupKey: string, lane: string,
-  variation: { name: string; photoUrl: string | null; quantity: number; priceSuggested: number | null; priceBasis: "real-data" | "none"; attributes: Record<string, string | null>; location: string | null }): GroupDraft | null {
+  variation: { name: string; photoUrl: string | null; photos?: string[]; quantity: number; priceSuggested: number | null; priceBasis: "real-data" | "none"; attributes: Record<string, string | null>; location: string | null }): GroupDraft | null {
   let draft = getGroupDraftByKey(tenantId, groupKey);
   if (!draft) {
     draft = createGroupDraft(tenantId, groupKey, lane, variation.name);

@@ -50,6 +50,7 @@ export default function BatchIntake() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [picked, setPicked] = useState([]);
+  const [open, setOpen] = useState(null);
   const fileRef = useRef(null);
 
   async function load() {
@@ -144,9 +145,9 @@ export default function BatchIntake() {
               <article key={item.id} style={{ background: RAISED, borderRadius: 12, padding: 12 }}>
                 <label style={{ display: "flex", alignItems: "center", justifyContent: "flex-start", textAlign: "left", gap: 6, fontSize: 12, color: MUTED, marginBottom: 6 }}><input type="checkbox" checked={picked.includes(item.id)} onChange={() => toggle(item.id)} /> Same listing as others</label>
                 <div style={{ display: "flex", gap: 10 }}>
-                  <img src={item.photos[0]} alt="" width={64} height={64} style={{ objectFit: "cover", borderRadius: 8, flex: "none" }} />
+                  <img src={item.photos[0]} alt="" width={64} height={64} onClick={() => setOpen(item)} style={{ objectFit: "cover", borderRadius: 8, flex: "none", cursor: "pointer" }} />
                   <div style={{ minWidth: 0 }}>
-                    <strong style={{ fontSize: 14, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.draft.title || "Looking at the photos..."}</strong>
+                    <strong onClick={() => setOpen(item)} style={{ fontSize: 14, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: "pointer" }}>{item.draft.title || "Looking at the photos..."}</strong>
                     <span style={{ color, fontSize: 12 }}>● {label}</span>
                     <span style={{ color: MUTED, fontSize: 12 }}> · {item.photos.length} photos · step {Math.min(step + 1, 5)} of 5</span>
                   </div>
@@ -177,6 +178,22 @@ export default function BatchIntake() {
               </article>
             );
           })}
+        </div>
+      )}
+      {open && (
+        <div role="dialog" aria-modal="true" aria-label={open.draft.title || "Draft"} onClick={() => setOpen(null)} style={{ position: "fixed", top: 0, right: 0, bottom: 0, left: 0, background: "rgba(0,0,0,0.8)", zIndex: 1000, overflowY: "auto", padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 720, margin: "0 auto", background: PANEL, borderRadius: 14, padding: 16, color: INK }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+              <h3 style={{ margin: 0, fontSize: 18 }}>{open.draft.title || "Draft"}</h3>
+              <button type="button" onClick={() => setOpen(null)} style={{ background: RAISED, color: INK, border: 0, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontWeight: 700 }}>Close</button>
+            </div>
+            <p style={{ color: MUTED, fontSize: 13, margin: "6px 0 12px" }}>{(STATUS[open.status] || [""])[0]} · {open.photos.length} photos{open.price?.suggested ? ` · Suggested $${open.price.suggested}` : ""}</p>
+            <div style={{ display: "grid", gap: 10 }}>
+              {open.photos.map((src, n) => <img key={src + n} src={src} alt={`${open.draft.title || "Item"} photo ${n + 1}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />)}
+            </div>
+            {open.draft.description && <p style={{ fontSize: 14, lineHeight: 1.5, margin: "14px 0 0", whiteSpace: "pre-wrap" }}>{open.draft.description}</p>}
+            {open.draft.condition && <p style={{ fontSize: 13, color: MUTED, margin: "8px 0 0" }}>Condition: {open.draft.condition}</p>}
+          </div>
         </div>
       )}
     </section>
