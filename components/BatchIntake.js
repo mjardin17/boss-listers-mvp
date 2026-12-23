@@ -209,6 +209,14 @@ export default function BatchIntake() {
             {open.draft.description && <p style={{ fontSize: 14, lineHeight: 1.5, margin: "14px 0 0", whiteSpace: "pre-wrap" }}>{open.draft.description}</p>}
             {open.draft.condition && <p style={{ fontSize: 13, color: MUTED, margin: "8px 0 0" }}>Condition: {open.draft.condition}</p>}
             <h4 style={{ margin: "18px 0 8px", fontSize: 15 }}>Who sells this on eBay now</h4>
+            <a
+              href={`https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent((open.draft.title || "").slice(0, 80))}&LH_Sold=1&LH_Complete=1`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ display: "inline-block", margin: "0 0 10px", padding: "9px 14px", borderRadius: 10, background: RAISED, color: "inherit", fontSize: 14, fontWeight: 600, textDecoration: "none" }}
+            >
+              See sold on eBay
+            </a>
             {matches === null && <p style={{ color: MUTED, fontSize: 13 }}>Looking it up...</p>}
             {matches && !matches.length && <p style={{ color: MUTED, fontSize: 13 }}>No live eBay listings found for this one.</p>}
             <div style={{ display: "grid", gap: 8 }}>
