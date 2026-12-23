@@ -59,3 +59,6 @@ public/commercials/
 
 # rendered videos and other build output
 out/
+
+# Stock commercial renders (generated once, gitignored)
+public/stock-commercials/

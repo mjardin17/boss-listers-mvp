@@ -15,6 +15,14 @@ import {
 } from "./CardShowcaseComposition";
 
 import {
+  StockBackgroundComposition,
+  StockCommercialComposition,
+  defaultStockBackgroundProps,
+  defaultStockCommercialProps,
+  type StockCommercialProps
+} from "./StockCommercialComposition";
+
+import {
   CARD_SHOWCASE_FORMAT
 } from "../lib/video-studio/cardShowcase";
 
@@ -239,6 +247,115 @@ export const RemotionRoot:
           defaultProps={{
             card:
               defaultCardShowcaseProps
+          }}
+        />
+
+        <Composition
+          id="StockBackground"
+
+          component={
+            StockBackgroundComposition
+          }
+
+          durationInFrames={
+            300
+          }
+
+          fps={
+            30
+          }
+
+          width={
+            1080
+          }
+
+          height={
+            1920
+          }
+
+          defaultProps={{
+            background:
+              defaultStockBackgroundProps
+          }}
+
+          calculateMetadata={({
+            props
+          }: {
+            props: {
+              background?: {
+                seconds?: number;
+              };
+            };
+          }) => {
+            const fps = 30;
+            const seconds =
+              props.background?.seconds;
+
+            return {
+              durationInFrames:
+                typeof seconds === "number" &&
+                seconds > 0
+                  ? Math.round(seconds * fps)
+                  : 300,
+              fps,
+              width: 1080,
+              height: 1920
+            };
+          }}
+        />
+
+        <Composition
+          id="StockCommercial"
+
+          component={
+            StockCommercialComposition
+          }
+
+          durationInFrames={
+            270
+          }
+
+          fps={
+            30
+          }
+
+          width={
+            1080
+          }
+
+          height={
+            1920
+          }
+
+          defaultProps={{
+            commercial:
+              defaultStockCommercialProps
+          }}
+
+          calculateMetadata={({
+            props
+          }: {
+            props: {
+              commercial?: Partial<StockCommercialProps>;
+            };
+          }) => {
+            const fps = 30;
+            const commercial =
+              props.commercial ||
+              defaultStockCommercialProps;
+            const totalSeconds =
+              commercial.totalSeconds;
+
+            return {
+              durationInFrames:
+                typeof totalSeconds === "number" &&
+                totalSeconds > 0
+                  ? Math.round(totalSeconds * fps)
+                  : 270,
+              fps,
+              width: 1080,
+              height: 1920
+            };
           }}
         />
       </>
