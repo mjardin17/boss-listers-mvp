@@ -16,20 +16,20 @@
 
 "use strict";
 
-const { requireSession } = require("../../lib/requireSession");
-const { enforceTenantRateLimit } = require("../../lib/rateLimit");
-const { listStock } = require("../../lib/supabaseInventory");
-const { getBatch, listBatches } = require("../../lib/cardBrainBatch");
-const { stockStage } = require("../../lib/stockList");
-const { categoryForCard } = require("../../lib/cardValue/source");
-const { deriveFieldsFromTitle, matchCard, getGroups, GAMES } = require("../../lib/tcgplayer/catalog");
-const { rawConsensus } = require("../../lib/tcgplayer/consensus");
+const { requireSession } = require("../../../lib/requireSession");
+const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
+const { listStock } = require("../../../lib/supabaseInventory");
+const { getBatch, listBatches } = require("../../../lib/cardBrainBatch");
+const { stockStage } = require("../../../lib/stockList");
+const { categoryForCard } = require("../../../lib/cardValue/source");
+const { deriveFieldsFromTitle, matchCard, getGroups, GAMES } = require("../../../lib/tcgplayer/catalog");
+const { rawConsensus } = require("../../../lib/tcgplayer/consensus");
 const {
   buildUploadRows, UPLOAD_COLUMNS, CONDITIONS, makeFieldsKey,
-} = require("../../lib/tcgplayer/format");
-const { readJson, updateJson } = require("../../lib/tcgplayer/store");
-const { readSettings, runBatch } = require("../../lib/gradedFinder");
-const { usageStatus, creditStatus } = require("../../lib/intake/soldComps");
+} = require("../../../lib/tcgplayer/format");
+const { readJson, updateJson } = require("../../../lib/tcgplayer/store");
+const { readSettings, runBatch } = require("../../../lib/gradedFinder");
+const { usageStatus, creditStatus } = require("../../../lib/intake/soldComps");
 
 export const config = { maxDuration: 60 };
 

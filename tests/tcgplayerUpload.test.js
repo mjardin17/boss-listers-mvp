@@ -336,6 +336,19 @@ test("keys are normalized the same way everywhere", () => {
   assert.equal(money(null), "");
 });
 
+test("Buddy opens the TCGplayer upload screen by name", () => {
+  const { resolvePage } = require("../lib/buddy/navigation");
+  assert.equal(resolvePage("tcgplayer file").path, "/tcgplayer-upload");
+  assert.equal(resolvePage("tcgplayer upload").path, "/tcgplayer-upload");
+  assert.equal(resolvePage("tcgplayer csv").path, "/tcgplayer-upload");
+
+  const { routeIntent } = require("../lib/buddy/intentRouter");
+  assert.equal(routeIntent("tcgplayer upload file").path, "/tcgplayer-upload");
+  assert.equal(routeIntent("post my tcgplayer upload file").path, "/tcgplayer-upload");
+  assert.equal(routeIntent("give me the tcgplayer file").path, "/tcgplayer-upload");
+  assert.equal(routeIntent("post this on tcgplayer"), null, "posting to the marketplace still goes through the guard");
+});
+
 test("stock titles only yield fields that are literally in the title", () => {
   const groups = [{ id: 2873, name: "SV03: Obsidian Flames" }, { id: 2404, name: "SV01: Scarlet & Violet" }];
   const derived = deriveFieldsFromTitle("Charizard ex 125/197 Obsidian Flames Near Mint", groups);
