@@ -177,8 +177,8 @@ class BackgroundRenderer:
         self.blobs = static_blobs(spec) if self.pattern == "soft-shine" else None
         rand = seeded(f"{spec.get('id', 'stock')}-lines")
         self.streaks = [
-            {"speed": 0.6 + rand.random() * 1.5, "y": rand.random() * H, "len": 120 + rand.random() * 420, "x0": rand.random() * (W + 600), "a": 40 + int(rand.random() * 100), "h": 3 + rand.random() * 7, "c": rand.random()}
-            for _ in range(34)
+            {"speed": 0.6 + rand.random() * 1.5, "y": rand.random() * H, "len": 120 + rand.random() * 420, "x0": rand.random() * (W + 600), "a": 80 + int(rand.random() * 130), "h": 5 + rand.random() * 9, "c": rand.random()}
+            for _ in range(46)
         ]
         rand2 = seeded(f"{spec.get('id', 'stock')}-confetti")
         self.confetti = [
@@ -385,11 +385,11 @@ def load_photo(source):
         with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - seller's own listing photo
             return Image.open(io.BytesIO(resp.read())).convert("RGBA")
     path = source
-    if not os.path.isabs(path):
-        for candidate in (path, os.path.join("public", path.lstrip("/"))):
-            if os.path.exists(candidate):
-                path = candidate
-                break
+    candidates = [path, path.lstrip("/"), os.path.join("public", path.lstrip("/"))]
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            path = candidate
+            break
     return Image.open(path).convert("RGBA")
 
 
@@ -540,7 +540,7 @@ def render_commercial(props, out_path, background_path=None, fps=24):
                 bg.alpha_composite(overlay)
                 draw = ImageDraw.Draw(bg)
                 draw.rounded_rectangle([120, 820, W - 120, 1060], radius=28, outline=accent + (255,), width=4)
-                draw_center_text(draw, str(props["outroText"]), big_font, 900, max_width=820, line_height=76)
+                draw_center_text(draw, str(props["outroText"]), small_font if len(str(props["outroText"])) > 18 else big_font, 905, max_width=820, line_height=66)
             yield bg.convert("RGB")
 
     encode_mp4(gen(), frames, fps, out_path, find_ffmpeg())

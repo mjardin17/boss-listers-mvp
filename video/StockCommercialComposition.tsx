@@ -252,7 +252,7 @@ const PatternDefs: React.FC<{ pattern: string; palette: StockPalette; phase: num
     case "track-lights":
     case "night-drive": {
       const rand = seededRandom(`${seedText}-lines`);
-      const streaks = Array.from({ length: 34 }, (_, i) => {
+      const streaks = Array.from({ length: 46 }, (_, i) => {
         const speed = 0.6 + rand() * 1.5;
         const y = rand() * H;
         const len = 120 + rand() * 420;
@@ -263,10 +263,10 @@ const PatternDefs: React.FC<{ pattern: string; palette: StockPalette; phase: num
             x={x}
             y={y}
             width={len}
-            height={3 + rand() * 7}
+            height={5 + rand() * 9}
             rx={5}
             fill={i % 3 ? palette.accent : i % 3 ? palette.accent2 : "#ffffff"}
-            opacity={0.16 + rand() * 0.4}
+            opacity={0.34 + rand() * 0.45}
           />
         );
       });

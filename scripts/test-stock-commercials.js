@@ -162,3 +162,232 @@ test("theme spec handed to the renderers carries palette, pattern and safe area"
   assert.deepEqual(Object.keys(spec.safeArea).sort(), ["height", "width", "x", "y"]);
   assertStockClean({ introText: spec.introText, outroText: spec.outroText, label: spec.label }, spec.id);
 });
+
+// ---------------------------------------------------------------------------
+// Step 2: item placement, preview still, and draft integration.
+// ---------------------------------------------------------------------------
+const placement = require("../lib/stockCommercialPlacement");
+
+function stockItem(overrides = {}) {
+  return {
+    id: "s1",
+    title: "Rookie trading card lot",
+    lane: "trading_cards",
+    category: "trading_cards",
+    priceMedian: 25,
+    imageUrl: "https://example.com/photo1.jpg",
+    storeUrl: "https://example.com/item/1",
+    ...overrides,
+  };
+}
+
+test("placement builds a single-item commercial from listing data only", () => {
+  const props = placement.buildStockCommercialProps({
+    items: [stockItem({ fastShipping: true, graded: true, grade: "9", gradingCompany: "PSA" })],
+  });
+  assert.equal(props.mode, "single");
+  assert.equal(props.category, "cards");
+  assert.equal(props.backgroundId, "cards-holo-sweep-1");
+  assert.equal(props.totalSeconds, 1.5 + 6 + 1.5);
+  assert.equal(props.introText, "Trading card drop");
+  const seg = props.segments[0];
+  assert.equal(seg.title, "Rookie trading card lot");
+  assert.equal(seg.priceText, "$25.00");
+  assert.equal(seg.shippingLine, "Ships fast");
+  assert.equal(seg.badgeText, "PSA 9");
+  assert.equal(seg.photoUrl, "https://example.com/photo1.jpg");
+  assert.deepEqual(seg.safeArea, props.backgroundSpec.safeArea);
+  assert.ok(seg.captionHook && seg.captionHook.includes("Rookie trading card lot"));
+});
+
+test("placement never invents price, shipping line or badge", () => {
+  const props = placement.buildStockCommercialProps({
+    items: [stockItem({ priceMedian: null, price: null, fastShipping: undefined })],
+  });
+  const seg = props.segments[0];
+  assert.equal(seg.priceText, null);
+  assert.equal(seg.shippingLine, null);
+  assert.equal(seg.badgeText, null);
+  // Explicit listing shipping note wins verbatim.
+  const withNote = placement.buildStockCommercialProps({
+    items: [stockItem({ shippingNote: "Ships within 1 business day" })],
+  });
+  assert.equal(withNote.segments[0].shippingLine, "Ships within 1 business day");
+  // Grade badge is cards-only.
+  const diecast = placement.buildStockCommercialProps({
+    items: [stockItem({ title: "Die-cast car 1:64", lane: "diecast", category: "diecast", graded: true, grade: "10", gradingCompany: "PSA" })],
+  });
+  assert.equal(diecast.segments[0].badgeText, null);
+  assert.equal(diecast.category, "diecast");
+});
+
+test("placement requires a real photo and title, and the blocked-item guard applies", () => {
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [stockItem({ imageUrl: "" })] }),
+    /no real photo/
+  );
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [stockItem({ title: "  " })] }),
+    /no title/
+  );
+  assert.throws(
+    () =>
+      placement.buildStockCommercialProps({
+        items: [stockItem({ title: "Charizard Base Set 2 4/130", set: "Base Set 2", cardNumber: "4/130" })],
+      }),
+    /can.t be listed/
+  );
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [stockItem()], backgroundId: "does-not-exist" }),
+    /Unknown stock background/
+  );
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [stockItem()], backgroundId: "comics-halftone-burst-1" }),
+    /background, but this item is cards/
+  );
+});
+
+test("roundup placement: 3-6 items, one category, per-item segments and timing", () => {
+  const comic = (n) =>
+    stockItem({ id: `c${n}`, title: `Comic book issue ${n}`, lane: "comics", category: "comics", imageUrl: `https://example.com/c${n}.jpg`, storeUrl: `https://example.com/comic/${n}` });
+  const props = placement.buildStockCommercialProps({ items: [comic(1), comic(2), comic(3)], backgroundId: "comics-pop-panels-1" });
+  assert.equal(props.mode, "roundup");
+  assert.equal(props.introText, "This week's drop");
+  assert.equal(props.segments.length, 3);
+  assert.equal(props.totalSeconds, 1.5 + 3 * 3 + 1.5);
+  assert.equal(props.segments[1].startSecond, 1.5 + 3);
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [comic(1), comic(2)] }),
+    /shows 3 to 6 items/
+  );
+  const seven = Array.from({ length: 7 }, (_, i) => comic(i + 1));
+  assert.throws(() => placement.buildStockCommercialProps({ items: seven }), /shows 3 to 6 items/);
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [comic(1), stockItem(), comic(3)] }),
+    /mixes categories/
+  );
+  assert.throws(
+    () => placement.buildStockCommercialProps({ items: [comic(1), comic(2), comic(3)], mode: "single" }),
+    /exactly one item/
+  );
+});
+
+test("preview still (SVG) shows the item in the safe area with title, price and badge, escaped", () => {
+  const props = placement.buildStockCommercialProps({
+    items: [stockItem({ title: 'Rookie <b>card</b> & "quote"', graded: true, grade: "9", gradingCompany: "PSA", fastShipping: true })],
+  });
+  const svg = placement.buildPreviewSvg(props);
+  assert.ok(svg.startsWith("<svg"));
+  assert.ok(svg.includes('width="1080" height="1920"'));
+  assert.ok(svg.includes("&lt;b&gt;card&lt;/b&gt;"), "title is escaped");
+  assert.ok(!svg.includes("<b>card</b>"));
+  assert.ok(svg.includes("$25.00"));
+  assert.ok(svg.includes("Ships fast"));
+  assert.ok(svg.includes("PSA 9"));
+  assert.ok(svg.includes("TRADING CARD DROP"));
+  assert.ok(svg.includes(`x="${props.safeArea.x}"`), "safe area x from the background");
+  assert.ok(svg.includes("https://example.com/photo1.jpg"), "real photo referenced, not redrawn");
+});
+
+test("stock commercial draft: kind, tracked link like normal drafts, preview still, nothing scheduled", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "bl-stock-draft-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "bl-stock-out-"));
+  const prevData = process.env.DATA_DIR;
+  const prevOut = process.env.STOCK_COMMERCIALS_DIR;
+  process.env.DATA_DIR = dataDir;
+  process.env.STOCK_COMMERCIALS_DIR = outDir;
+  try {
+    const { createDraft, getDraft } = require("../lib/videoDraft");
+    const draft = await createDraft({
+      items: [stockItem({ fastShipping: true })],
+      channel: { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+      format: "short",
+      tenantId: "tenant-stock",
+      ownerUserId: "owner-1",
+      stockCommercial: { backgroundId: "cards-holo-sweep-1" },
+    });
+    assert.equal(draft.kind, "stock-commercial");
+    assert.equal(draft.status, "drafting");
+    assert.equal(draft.scheduledFor, null);
+    assert.equal(draft.stockCommercial.mode, "single");
+    assert.equal(draft.stockCommercial.backgroundId, "cards-holo-sweep-1");
+    assert.equal(draft.stockCommercial.segments.length, 1);
+    assert.equal(draft.stockCommercial.segments[0].shippingLine, "Ships fast");
+    assert.ok(draft.trackedLink && draft.trackedLink.shortUrl, "tracked link present");
+    assert.ok(draft.pinnedComment.includes(draft.trackedLink.shortUrl), "pinned comment carries the tracked link");
+    assert.ok(draft.description.includes("See the items: " + draft.trackedLink.shortUrl));
+    assert.ok(draft.stockCommercial.previewFrame.endsWith(`draft-${draft.id}.svg`));
+    assert.ok(fs.existsSync(path.join(outDir, "previews", `draft-${draft.id}.svg`)), "preview still written");
+    assert.ok(fs.existsSync(draft.stockCommercial.propsPath), "render props written");
+    const reread = await getDraft(draft.id);
+    assert.equal(reread.kind, "stock-commercial");
+
+    // Normal drafts are unchanged: no kind, no stockCommercial block.
+    const normal = await createDraft({
+      items: [stockItem({ id: "n1" })],
+      channel: { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+      format: "short",
+      tenantId: "tenant-stock",
+      ownerUserId: "owner-1",
+    });
+    assert.equal(normal.kind, undefined);
+    assert.equal(normal.stockCommercial, undefined);
+  } finally {
+    if (prevData === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prevData;
+    if (prevOut === undefined) delete process.env.STOCK_COMMERCIALS_DIR; else process.env.STOCK_COMMERCIALS_DIR = prevOut;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("roundup draft: one tracked link per item in the description, one draft waiting for Approve", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "bl-stock-roundup-"));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "bl-stock-roundup-out-"));
+  const prevData = process.env.DATA_DIR;
+  const prevOut = process.env.STOCK_COMMERCIALS_DIR;
+  process.env.DATA_DIR = dataDir;
+  process.env.STOCK_COMMERCIALS_DIR = outDir;
+  try {
+    const { createDraft } = require("../lib/videoDraft");
+    const comic = (n) =>
+      stockItem({ id: `c${n}`, title: `Comic book issue ${n}`, lane: "comics", category: "comics", imageUrl: `https://example.com/c${n}.jpg`, storeUrl: `https://example.com/comic/${n}` });
+    const draft = await createDraft({
+      items: [comic(1), comic(2), comic(3)],
+      channel: { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+      format: "short",
+      tenantId: "tenant-roundup",
+      ownerUserId: "owner-1",
+      stockCommercial: { backgroundId: "comics-halftone-burst-1", mode: "roundup" },
+    });
+    assert.equal(draft.kind, "stock-commercial");
+    assert.equal(draft.stockCommercial.mode, "roundup");
+    assert.ok(draft.title.startsWith("This week's drop"), draft.title);
+    assert.equal(draft.stockCommercial.itemLinks.length, 3);
+    const shorts = draft.stockCommercial.itemLinks.map((l) => l.shortUrl);
+    assert.ok(shorts.every(Boolean), "every item has a tracked short link");
+    assert.equal(new Set(shorts).size, 3, "per-item links are distinct");
+    for (const short of shorts) assert.ok(draft.description.includes(short), `description lists ${short}`);
+    assert.equal(draft.trackedLink.utm.campaign, draft.id, "campaign still resolves to the draft for attribution");
+    assert.equal(draft.status, "drafting");
+    assert.equal(draft.scheduledFor, null);
+
+    // Blocked item rejected before any draft is saved.
+    await assert.rejects(
+      () =>
+        createDraft({
+          items: [stockItem({ title: "Charizard Base Set 2 4/130", set: "Base Set 2", cardNumber: "4/130" })],
+          channel: { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+          format: "short",
+          tenantId: "tenant-roundup",
+          ownerUserId: "owner-1",
+          stockCommercial: {},
+        }),
+      /can.t be listed/
+    );
+  } finally {
+    if (prevData === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prevData;
+    if (prevOut === undefined) delete process.env.STOCK_COMMERCIALS_DIR; else process.env.STOCK_COMMERCIALS_DIR = prevOut;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
