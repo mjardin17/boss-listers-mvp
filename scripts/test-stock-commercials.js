@@ -391,3 +391,43 @@ test("roundup draft: one tracked link per item in the description, one draft wai
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+test("calendar entries map stock drafts like other drafts and never invent a slot", () => {
+  const { stockCommercialDraftEntries } = require("../lib/weeklyVideoCalendar");
+  const entries = stockCommercialDraftEntries([
+    { id: "plain-1", title: "Normal draft", status: "drafting", items: [] },
+    {
+      id: "stock-1",
+      kind: "stock-commercial",
+      title: "This week's drop — Trading cards (3 items)",
+      status: "drafting",
+      format: "short",
+      channel: { name: "Cards" },
+      createdAt: "2026-12-20T00:00:00.000Z",
+      scheduledFor: null,
+      trackedLink: { shortUrl: "https://example.com/api/v/v_x" },
+      items: [{ id: "a", title: "Card A" }, { id: "b", title: "Card B" }],
+      stockCommercial: { mode: "roundup", backgroundId: "cards-holo-sweep-1", backgroundLabel: "Holo sweep", previewFrame: "/stock-commercials/previews/draft-stock-1.svg" },
+    },
+    {
+      id: "stock-2",
+      kind: "stock-commercial",
+      title: "Single card",
+      status: "ready_for_review",
+      scheduledFor: "2026-12-24T15:00:00.000Z",
+      items: [{ id: "c", title: "Card C" }],
+      stockCommercial: { mode: "single", backgroundId: "cards-prism-shine-1", backgroundLabel: "Prism shine" },
+    },
+  ]);
+  assert.equal(entries.length, 2);
+  const [roundup, single] = entries;
+  assert.equal(roundup.bucketLabel, "Stock roundup");
+  assert.equal(roundup.backgroundLabel, "Holo sweep");
+  assert.equal(roundup.scheduledFor, null);
+  assert.equal(roundup.scheduledDate, null);
+  assert.match(roundup.scheduleNote, /No slot set/);
+  assert.equal(roundup.trackedUrl, "https://example.com/api/v/v_x");
+  assert.equal(single.scheduledDate, "2026-12-24");
+  assert.ok(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].includes(single.dayName));
+  assert.match(single.scheduleNote, /Slot set by Joshua/);
+});

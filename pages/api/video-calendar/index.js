@@ -15,6 +15,7 @@ const {
   getMondayWeekStart,
   buildWeeklyCalendarDrafts,
   getSavedWeeklyCalendar,
+  stockCommercialDraftEntries,
 } = require("../../../lib/weeklyVideoCalendar");
 
 async function readStockSafe(tenantId) {
@@ -76,11 +77,21 @@ export default async function handler(req, res) {
     const learnLoop = analyzeVideoScoreboard(scoreboard);
 
     if (req.method === "GET") {
-      const calendar = await getSavedWeeklyCalendar(tenantId, weekStart);
+      let calendar = await getSavedWeeklyCalendar(tenantId, weekStart);
+      // Stock commercial drafts appear like other drafts. Slots Joshua set
+      // (scheduledFor on the draft) join the week; unscheduled ones are
+      // listed separately and never scheduled by this read.
+      const stockCommercials = stockCommercialDraftEntries(drafts);
+      if (calendar) {
+        const existingDraftIds = new Set((calendar.slots || []).map((s) => s.draftId).filter(Boolean));
+        const scheduledStock = stockCommercials.filter((s) => s.scheduledFor && !existingDraftIds.has(s.draftId));
+        if (scheduledStock.length) calendar = { ...calendar, slots: [...(calendar.slots || []), ...scheduledStock] };
+      }
       return res.status(200).json({
         ok: true,
         weekStart,
         calendar,
+        stockCommercials,
         channels,
         learnLoop: {
           enoughData: learnLoop.enoughData,
