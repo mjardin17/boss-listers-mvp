@@ -14,6 +14,7 @@
  * drawn inline by the renderer. Nothing is posted or uploaded.
  */
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
@@ -58,11 +59,11 @@ console.log(
   `Stock commercial: ${draft.title}\n  background: ${stock.backgroundId}${backgroundAbs ? " (reusing rendered loop)" : " (theme drawn inline)"}\n  segments: ${stock.segments.length} · total ${stock.totalSeconds}s`
 );
 
-function renderWithPython() {
+function renderWithPython(propsPath) {
   const py = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
   const pyArgs = [
     path.join(ROOT, "scripts", "render_stock_background.py"),
-    "--commercial", stock.propsPath,
+    "--commercial", propsPath,
     "--out", outputFile,
   ];
   if (backgroundAbs) pyArgs.push("--background", backgroundAbs);
@@ -74,10 +75,21 @@ function renderWithPython() {
 
 const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
-function resolvePhotoForRemotion(photoUrl) {
+// Resolve every segment photo to something both renderers can load:
+// http(s)/data URLs pass through; Card Brain batch image routes are read
+// from the batch store (same tenant) and inlined; local public paths are
+// inlined as data URLs as well.
+async function resolveSegmentPhoto(photoUrl) {
   const value = String(photoUrl || "").trim();
   if (!value) return "";
   if (/^https?:\/\//i.test(value) || /^data:/i.test(value)) return value;
+  const cardBrain = value.match(/^\/api\/card-brain\/batches\/([^/]+)\/images\/([^/?]+)/);
+  if (cardBrain) {
+    const { getBatchImage } = require("../lib/cardBrainBatch.js");
+    const image = await getBatchImage(draft.tenantId, decodeURIComponent(cardBrain[1]), decodeURIComponent(cardBrain[2]), "front");
+    if (!image || !image.bytes) throw new Error(`Card Brain batch photo not found for segment (${value})`);
+    return `data:${image.mime || "image/jpeg"};base64,${image.bytes.toString("base64")}`;
+  }
   const rel = value.replace(/^\//, "");
   const candidates = [path.join(ROOT, "public", rel), path.resolve(ROOT, rel)];
   const found = candidates.find((c) => fs.existsSync(c));
@@ -87,10 +99,20 @@ function resolvePhotoForRemotion(photoUrl) {
   return `data:${mime};base64,${fs.readFileSync(found).toString("base64")}`;
 }
 
+const resolvedSegments = [];
+for (const seg of commercial.segments) {
+  resolvedSegments.push({ ...seg, photoUrl: await resolveSegmentPhoto(seg.photoUrl) });
+}
+const resolvedCommercial = { ...commercial, segments: resolvedSegments };
+let resolvedPropsPath = stock.propsPath;
+if (resolvedSegments.some((s, i) => s.photoUrl !== commercial.segments[i].photoUrl)) {
+  resolvedPropsPath = path.join(os.tmpdir(), `bl-stock-props-${draftId}.json`);
+  fs.writeFileSync(resolvedPropsPath, JSON.stringify({ commercial: resolvedCommercial }, null, 2), "utf8");
+}
+
 async function renderWithRemotion() {
   const { bundle } = await import("@remotion/bundler");
   const { getCompositions, renderMedia } = await import("@remotion/renderer");
-  const segments = commercial.segments.map((s) => ({ ...s, photoUrl: resolvePhotoForRemotion(s.photoUrl) }));
   const inputProps = {
     commercial: {
       pattern: commercial.pattern,
@@ -102,7 +124,7 @@ async function renderWithRemotion() {
       outroText: commercial.outroText,
       segmentSeconds: commercial.segmentSeconds,
       totalSeconds: commercial.totalSeconds,
-      segments,
+      segments: resolvedCommercial.segments,
     },
   };
   const serveUrl = await bundle({ entryPoint: path.join(ROOT, "video", "index.ts"), webpackOverride: (c) => c });
@@ -122,7 +144,7 @@ async function renderWithRemotion() {
 
 try {
   if (forcePython) {
-    renderWithPython();
+    renderWithPython(resolvedPropsPath);
   } else if (forceRemotion) {
     await renderWithRemotion();
   } else {
@@ -130,7 +152,7 @@ try {
       await renderWithRemotion();
     } catch (err) {
       console.error(`\nRemotion render unavailable (${err && err.message ? err.message : err}); falling back to the Python renderer.`);
-      renderWithPython();
+      renderWithPython(resolvedPropsPath);
     }
   }
 } catch (err) {
