@@ -8,7 +8,7 @@ const DRAFT_KEY = "boss_capture_draft_v1";
 // iPhones reload this page while the camera is open, so a draft this fresh is put
 // straight back. Anything older is offered, never shown as if it were today's item.
 const FRESH_DRAFT_MS = 30 * 60 * 1000;
-const MAX_PHOTOS = 8;
+const MAX_PHOTOS = 24;
 const MAX_EDGE = 1280;
 const JPEG_QUALITY = 0.78;
 const GENERATE_TIMEOUT_MS = 45000;
@@ -313,7 +313,7 @@ export default function Capture() {
     if (!incoming.length) return;
     const remaining = MAX_PHOTOS - photosRef.current.length;
     if (remaining <= 0) {
-      setError("You can add up to 8 photos.");
+      setError("You can add up to 24 photos.");
       return;
     }
     setCompressing(true);
@@ -323,6 +323,7 @@ export default function Capture() {
       for (const file of incoming.slice(0, remaining)) {
         added.push(await compressPhoto(file));
       }
+      if (incoming.length > remaining) setError(`Added ${remaining} of ${incoming.length}. The limit is ${MAX_PHOTOS} photos per item.`);
       const next = [...photosRef.current, ...added].slice(0, MAX_PHOTOS);
       setPhotos(next);
       persistPhotos(next, { result: null, pendingGenerate: false });
