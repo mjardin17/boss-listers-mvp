@@ -328,16 +328,16 @@ const STAGE_HELP = {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo }) {
+function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen }) {
   const fileRef = useRef(null);
   const mainRef = useRef(null);
   const photoCount = Array.isArray(item.image_urls) && item.image_urls.length ? item.image_urls.length : item.image_url ? 1 : 0;
   const inHouse = item.stage === "intake" || item.stage === "needs_review" || item.stage === "ready";
   return (
     <div className="st-row">
-      {item.image_url ? <img className="st-thumb" src={item.image_url} alt="" loading="lazy" width="64" height="64" /> : <div className="st-thumb">No photo</div>}
+      {item.image_url ? <img className="st-thumb" src={item.image_url} alt="" loading="lazy" width="64" height="64" style={{ cursor: "pointer" }} onClick={() => onOpen && onOpen(item)} /> : <div className="st-thumb">No photo</div>}
       <div style={{ minWidth: 0 }}>
-        <div className="st-name">{item.title}</div>
+        <div className="st-name" style={{ cursor: "pointer" }} onClick={() => onOpen && onOpen(item)}>{item.title}</div>
         <div className="st-sub">
           {item.sku} · {item.digital ? "digital, never runs out" : `qty ${item.quantity}`}{item.condition ? ` · ${item.condition}` : ""}{item.location ? ` · ${item.location}` : ""}{photoCount > 1 ? ` · ${photoCount} photos` : ""}
         </div>
@@ -836,7 +836,7 @@ export default function StockPage() {
 
         <section aria-label={`${stage} items`}>
           {shown.length
-            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} onMakeVideo={(row) => setMakeVideoItem({ id: row.sku, title: row.title, set: null, cardNumber: null, variant: null, condition: row.condition, priceMedian: row.price, priceSource: "listing price", lane: "trading_cards", category: "trading_cards", imageUrl: row.image_url, storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "", description: "" })} />)
+            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} onOpen={(row) => setViewer({ name: row.title, photos: Array.isArray(row.image_urls) && row.image_urls.length ? row.image_urls : [row.image_url], priceSuggested: Number(row.price) > 0 ? row.price : null })} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} onMakeVideo={(row) => setMakeVideoItem({ id: row.sku, title: row.title, set: null, cardNumber: null, variant: null, condition: row.condition, priceMedian: row.price, priceSource: "listing price", lane: "trading_cards", category: "trading_cards", imageUrl: row.image_url, storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "", description: "" })} />)
             : <p className="st-empty">Nothing here.</p>}
         </section>
       </div>
