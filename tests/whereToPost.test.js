@@ -23,8 +23,15 @@ test("seed carries only verified research entries; Facebook starts empty", () =>
   assert.ok(ids.includes("reddit_actionfigures"));
   assert.ok(ids.includes("reddit_pkmntcgtrades"));
   assert.equal(seed.facebook.destinations.length, 0, "Facebook must start empty — Joshua adds groups he joined");
-  // The unconfirmed diecast sales sub must NOT be seeded.
-  assert.ok(!ids.some((id) => /diecast.*sale|sale.*diecast/.test(id)), "unconfirmed subreddit must not be seeded");
+  // The diecast sales sub was research-unconfirmed; it was confirmed live on
+  // 2026-12-23 in r/HotWheels' monthly thread and seeded with unknown rules.
+  const dx = seedDestinations().find((d) => d.id === "reddit_diecastexchange");
+  assert.ok(dx, "confirmed sub must be seeded");
+  assert.equal(dx.allows_selling, "unknown", "its own rules stay unknown until read");
+  assert.match(dx.source, /live/i);
+  assert.equal(dx.joined, false);
+  // Anything else still unconfirmed stays out of the seed.
+  assert.ok(!ids.some((id) => /diecast.*sale|sale.*diecast/.test(id)), "no other unconfirmed sales sub may be seeded");
   // No invented sizes anywhere in the seed text.
   assert.ok(!JSON.stringify(seed).match(/"subscribers"\s*:\s*\d/), "seed must not invent subscriber counts");
 });

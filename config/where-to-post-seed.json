@@ -184,6 +184,26 @@
       "source": "RESEARCH-WHERE-TO-POST VERIFIED 2026-12-22"
     },
     {
+      "id": "reddit_diecastexchange",
+      "platform": "reddit",
+      "name": "r/DiecastExchange",
+      "url": "https://www.reddit.com/r/DiecastExchange/",
+      "product_types": ["hot_wheels"],
+      "audience_note": "Dedicated diecast sale sub — named in r/HotWheels' own monthly Trade & Sale thread (read live 2026-12-23).",
+      "rules_note": "Access by messaging the mods (stated in the r/HotWheels trade thread). Its own rules are unverified — check the group rules first.",
+      "allows_selling": "unknown",
+      "selling_scope": "unknown",
+      "allows_video": "unknown",
+      "best_post_type": "unknown — read the rules first",
+      "cadence_limit": "unknown",
+      "cadence_days": null,
+      "joined": false,
+      "needsJoin": true,
+      "last_posted_at": null,
+      "results": [],
+      "source": "Confirmed live 2026-12-23 from the r/HotWheels monthly Trade & Sale thread (research had the name unconfirmed)"
+    },
+    {
       "id": "own_tiktok",
       "platform": "tiktok",
       "name": "TikTok (your own account)",
