@@ -34,6 +34,23 @@ type Draft = {
   shelflineDraftId: string | null;
   shelflineStatus: string | null;
   shelflineError: string | null;
+  siteVariants?: Array<{
+    id: string;
+    site: "youtube" | "tiktok" | "instagram";
+    siteLabel: string;
+    status: string;
+    approved: boolean;
+    title?: string;
+    description?: string;
+    caption?: string;
+    trackedLink?: string | null;
+    tags?: string[];
+    hashtags?: string[];
+    promotionalContent?: { label: string; discloseContent: boolean; yourBrand: boolean };
+    connected: boolean;
+    connectionLabel: string;
+    signinHubUrl: string | null;
+  }>;
 };
 
 export default function VideoDraftsPage() {
@@ -121,6 +138,36 @@ export default function VideoDraftsPage() {
       setMessage(`Draft sent to Shelfline for ${channelName} review.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send draft to Shelfline.");
+    } finally { setBusy(false); }
+  }
+
+  async function generateVariants(draft: Draft) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const data = await request(`/api/video-drafts/${draft.id}/variants`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "generate" }),
+      });
+      await load();
+      setMessage(data.message || "Site variants created as drafts.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not make site variants.");
+    } finally { setBusy(false); }
+  }
+
+  async function approveVariant(draft: Draft, site: "youtube" | "tiktok" | "instagram") {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const data = await request(`/api/video-drafts/${draft.id}/variants`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve_variant", site }),
+      });
+      await load();
+      setMessage(data.message || "Variant approved.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not approve variant.");
     } finally { setBusy(false); }
   }
 
@@ -222,7 +269,74 @@ export default function VideoDraftsPage() {
                       {draft.status === "published" && draft.videoFilePath && (
                         <a href={draft.videoFilePath} className="rounded-lg border border-zinc-600 px-3 py-2 text-xs font-bold hover:bg-zinc-800">View video</a>
                       )}
+                      {["ready_for_review", "approved", "published"].includes(draft.status) && (
+                        <button
+                          disabled={busy}
+                          onClick={() => void generateVariants(draft)}
+                          className="rounded-lg border border-sky-500/50 bg-sky-500/10 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/20 disabled:opacity-40"
+                        >
+                          {draft.siteVariants?.length ? "Refresh YouTube / TikTok / IG drafts" : "Make YouTube / TikTok / IG drafts"}
+                        </button>
+                      )}
                     </div>
+
+                    {Array.isArray(draft.siteVariants) && draft.siteVariants.length > 0 && (
+                      <div className="mt-4 grid gap-3 border-t border-zinc-800 pt-4 sm:grid-cols-3">
+                        {draft.siteVariants.map((variant) => (
+                          <div key={variant.id} className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-zinc-100">{variant.siteLabel}</span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  variant.connected
+                                    ? "bg-emerald-500/15 text-emerald-200 border border-emerald-500/40"
+                                    : "bg-amber-500/15 text-amber-200 border border-amber-500/40"
+                                }`}
+                              >
+                                {variant.connectionLabel}
+                              </span>
+                            </div>
+
+                            {!variant.connected && (
+                              <p className="text-[11px] text-amber-200">
+                                Site is not connected.{" "}
+                                <Link href={variant.signinHubUrl || "/signin"} className="underline font-bold">
+                                  Open Sign-in Hub
+                                </Link>
+                              </p>
+                            )}
+
+                            {variant.title && <p className="font-semibold text-zinc-200">{variant.title}</p>}
+                            <p className="whitespace-pre-line text-zinc-300 line-clamp-5">
+                              {variant.description || variant.caption}
+                            </p>
+
+                            {variant.promotionalContent && (
+                              <p className="rounded bg-zinc-950 px-2 py-1 text-[10px] font-semibold text-amber-300 border border-amber-500/30">
+                                Label: {variant.promotionalContent.label}
+                              </p>
+                            )}
+
+                            {variant.hashtags && variant.hashtags.length > 0 && (
+                              <p className="text-[11px] text-zinc-400">{variant.hashtags.join(" ")}</p>
+                            )}
+
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="uppercase text-[10px] font-bold text-zinc-400">{variant.status}</span>
+                              {!variant.approved && (
+                                <button
+                                  disabled={busy}
+                                  onClick={() => void approveVariant(draft, variant.site)}
+                                  className="rounded-md bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-zinc-950 disabled:opacity-40"
+                                >
+                                  Approve draft
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </article>
                 );
               })}
