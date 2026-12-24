@@ -137,7 +137,7 @@ test("a broken connection lands as a reconnect item with the keeper's plain word
     db: fakeDb({
       tables: {
         ...COMPLETE_TABLES,
-        connection_keeper_status: [{ id: "etsy", status: "expired", checked_at: "2026-12-13T00:00:00Z" }],
+        connection_keeper_status: [{ id: "ebay", status: "expired", checked_at: "2026-12-13T00:00:00Z" }],
       },
     }),
     env: EMPTY_ENV,
@@ -145,14 +145,34 @@ test("a broken connection lands as a reconnect item with the keeper's plain word
   assert.equal(out.counts.connection, 1);
   const item = out.items[0];
   assert.equal(item.kind, "connection");
-  assert.match(item.title, /Reconnect Etsy/);
+  assert.match(item.title, /Reconnect eBay/);
   assert.match(item.why, /Reconnect this account to renew its authorization/);
-  assert.equal(item.actionUrl, "/connected-accounts?connect=etsy");
+  assert.equal(item.actionUrl, "/connected-accounts?connect=ebay");
   assert.equal(
     out.items.findIndex((i) => i.kind === "connection"),
     0,
     "reconnects sort first",
   );
+});
+
+test("Amazon, Etsy and TikTok Shop are never flagged, even from an old broken snapshot row", async () => {
+  const out = await collectNeedsJosh({
+    db: fakeDb({
+      tables: {
+        ...COMPLETE_TABLES,
+        connection_keeper_status: [
+          { id: "etsy", status: "expired", checked_at: "2026-12-13T00:00:00Z" },
+          { id: "amazon", status: "broken", checked_at: "2026-12-13T00:00:00Z" },
+          { id: "tiktok-shop", status: "broken", checked_at: "2026-12-13T00:00:00Z" },
+        ],
+      },
+    }),
+    env: EMPTY_ENV,
+  });
+  assert.equal(out.counts.connection, 0);
+  const text = JSON.stringify(out);
+  assert.equal(/Reconnect Etsy|Reconnect Amazon|Reconnect TikTok Shop/.test(text), false);
+  assert.equal(/Add Etsy app keys|Add Amazon Seller Central app keys|Add TikTok Shop keys/.test(text), false);
 });
 
 test("missing keys are named, never valued, and sorted between connections and settings", async () => {

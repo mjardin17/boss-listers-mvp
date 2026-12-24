@@ -315,7 +315,8 @@ test("social platforms stay untouched while their token has over a day left", as
     env: ENV,
   });
   assert.equal(refreshed, 0);
-  assert.match(out.skipped[0].reason, /over a day of token left/);
+  const fresh = out.skipped.find((entry) => /over a day of token left/.test(entry.reason));
+  assert.ok(fresh, "a token with plenty of time left is left alone");
   assert.deepEqual(db.state.status, []);
 });
 
@@ -333,7 +334,8 @@ test("social refresh without a refresh token is an honest skip, not an alert", a
     env: ENV,
   });
   assert.deepEqual(out.consent, []);
-  assert.match(out.skipped[0].reason, /no refresh token saved for YouTube/);
+  const noToken = out.skipped.find((entry) => /no refresh token saved for YouTube/.test(entry.reason));
+  assert.ok(noToken, "a login without a refresh token is an honest skip");
 });
 
 test("a refused social refresh points at the social reconnect screen", async () => {
