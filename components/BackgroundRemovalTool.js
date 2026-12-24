@@ -1,6 +1,20 @@
 import { useEffect, useState } from "react";
 import { authedFetch } from "../lib/clientAuth";
 
+// Step 2 background picker. Ids must match lib/photoBackgrounds.js
+// (asserted in scripts/test-photo-backgrounds.js). All are generated in
+// code on the server — generic textures, no brand art.
+const BACKGROUND_OPTIONS = [
+  { id: "white", label: "White" },
+  { id: "light-grey", label: "Light grey" },
+  { id: "soft-gradient", label: "Soft gradient" },
+  { id: "wood", label: "Wood" },
+  { id: "marble", label: "Marble" },
+  { id: "felt", label: "Felt" },
+  { id: "black-display", label: "Black display" },
+  { id: "original", label: "Keep original" },
+];
+
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -47,6 +61,8 @@ export default function BackgroundRemovalTool({
   const [output, setOutput] = useState(null);
   const [applied, setApplied] = useState(false);
   const [error, setError] = useState("");
+  const [backgroundId, setBackgroundId] = useState("white");
+  const [beforeUrl, setBeforeUrl] = useState("");
   const sourceIdentity = file ? `${file.name}:${file.size}:${file.lastModified}` : imageUrl;
 
   useEffect(() => {
@@ -54,6 +70,17 @@ export default function BackgroundRemovalTool({
     setApplied(false);
     setError("");
   }, [sourceIdentity]);
+
+  // Before-preview of the untouched original photo (file or URL).
+  useEffect(() => {
+    if (file instanceof File) {
+      const url = URL.createObjectURL(file);
+      setBeforeUrl(url);
+      return () => URL.revokeObjectURL(url);
+    }
+    setBeforeUrl(imageUrl || "");
+    return undefined;
+  }, [file, imageUrl]);
 
   async function handleRemove() {
     setProcessing(true);
@@ -64,6 +91,7 @@ export default function BackgroundRemovalTool({
       const body = {
         imageBase64: await fileToBase64(source),
         imageMediaType: source.type || "image/jpeg",
+        backgroundId,
       };
       const response = await authedFetch("/api/omni-lister/remove-bg", {
         method: "POST",
@@ -77,8 +105,13 @@ export default function BackgroundRemovalTool({
       const result = {
         cutoutDataUrl: data.cutoutDataUrl,
         whiteSquareDataUrl: data.whiteSquareDataUrl,
-        provider: data.provider || "Hosted background-removal engine",
+        backgroundDataUrl: data.backgroundDataUrl || null,
+        backgroundId: data.backgroundId || backgroundId,
+        provider: data.provider || "Local background-removal engine",
         coveragePct: data.coverage_pct,
+        ...(data.backgroundDataUrl
+          ? { backgroundFile: dataUrlToFile(data.backgroundDataUrl, `product-${data.backgroundId || backgroundId}.png`) }
+          : {}),
         cutoutFile: dataUrlToFile(data.cutoutDataUrl, `${source.name.replace(/\.[^.]+$/, "") || "product"}-cutout.png`),
         whiteSquareFile: dataUrlToFile(data.whiteSquareDataUrl, `${source.name.replace(/\.[^.]+$/, "") || "product"}-white-square.png`),
       };
@@ -131,6 +164,31 @@ export default function BackgroundRemovalTool({
 
   return (
     <section style={{ marginTop: 12, padding: compact ? 10 : 14, border: "1px solid #d1d5db", borderRadius: 10, background: "rgba(255,255,255,0.04)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, marginRight: 4 }}>Background:</span>
+        {BACKGROUND_OPTIONS.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={backgroundId === option.id}
+            onClick={() => setBackgroundId(option.id)}
+            disabled={disabled || processing}
+            style={{
+              border: backgroundId === option.id ? "2px solid #122c4c" : "1px solid #9ca3af",
+              background: backgroundId === option.id ? "#122c4c" : "transparent",
+              color: backgroundId === option.id ? "#fff" : "inherit",
+              borderRadius: 999,
+              padding: "4px 10px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: disabled || processing ? "not-allowed" : "pointer",
+            }}
+          >
+            {option.label}
+          </button>
+        ))}
+        <span style={{ fontSize: 11, opacity: 0.75 }}>Soft contact shadow included. Your original photo is always kept.</span>
+      </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <button type="button" onClick={handleRemove} disabled={processing || disabled || (!file && !imageUrl)} style={buttonStyle}>
           {processing ? "Removing background…" : "Remove background"}
@@ -145,6 +203,12 @@ export default function BackgroundRemovalTool({
       {output && (
         <div style={{ marginTop: 14 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
+            {beforeUrl && (
+              <div>
+                <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 6px" }}>Before (original)</p>
+                <img src={beforeUrl} alt="Original product photo" style={previewStyle} />
+              </div>
+            )}
             <div>
               <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 6px" }}>White square</p>
               <img src={output.whiteSquareDataUrl} alt="Centered item on a white square" style={previewStyle} />
@@ -153,6 +217,14 @@ export default function BackgroundRemovalTool({
               <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 6px" }}>Transparent cutout</p>
               <img src={output.cutoutDataUrl} alt="Transparent background cutout" style={checkerboard} />
             </div>
+            {output.backgroundDataUrl && (
+              <div>
+                <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 6px" }}>
+                  After — {BACKGROUND_OPTIONS.find((o) => o.id === output.backgroundId)?.label || output.backgroundId}
+                </p>
+                <img src={output.backgroundDataUrl} alt={`Item on ${output.backgroundId} background with soft contact shadow`} style={previewStyle} />
+              </div>
+            )}
           </div>
           <p style={{ fontSize: 11, opacity: 0.76, margin: "8px 0" }}>
             Engine: {output.provider}{output.coveragePct != null ? ` · visible area ${output.coveragePct}%` : ""}

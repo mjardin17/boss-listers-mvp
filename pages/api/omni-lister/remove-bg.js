@@ -15,6 +15,11 @@ const {
   removeBackground,
   MAX_INPUT_BYTES,
 } = require("../../../lib/backgroundRemoval");
+const {
+  PHOTO_BACKGROUNDS,
+  isPhotoBackgroundId,
+  applyPhotoBackground,
+} = require("../../../lib/photoBackgrounds");
 const sharp = require("sharp");
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -50,7 +55,10 @@ export default async function handler(req, res) {
   if (!session) return;
   if (!await enforceCustomerRateLimit(session, res, "remove-bg", { max: 10, windowSeconds: 3600 })) return;
 
-  const { imagePath, imageBase64, imageMediaType } = req.body || {};
+  const { imagePath, imageBase64, imageMediaType, backgroundId } = req.body || {};
+  if (backgroundId != null && !isPhotoBackgroundId(backgroundId)) {
+    return sendError(res, 400, `Unknown background "${backgroundId}". Choose one of: ${PHOTO_BACKGROUNDS.map((b) => b.id).join(", ")}.`);
+  }
   let input;
   let declaredMediaType = imageMediaType;
 
@@ -111,10 +119,22 @@ export default async function handler(req, res) {
 
     const cutoutDataUrl = `data:image/png;base64,${output.transparent.toString("base64")}`;
     const whiteSquareDataUrl = `data:image/png;base64,${output.whiteSquare.toString("base64")}`;
+    // Step 2: optional code-generated background under the untouched cutout,
+    // with a soft contact shadow. "original" (or omitted) applies nothing.
+    let backgroundDataUrl = null;
+    let appliedBackgroundId = backgroundId || "original";
+    if (backgroundId && backgroundId !== "original") {
+      const applied = await applyPhotoBackground(output.transparent, backgroundId);
+      backgroundDataUrl = `data:image/png;base64,${applied.buffer.toString("base64")}`;
+      appliedBackgroundId = applied.backgroundId;
+    }
     return res.status(200).json({
       ok: true,
       provider: output.provider,
       model: output.model || null,
+      backgroundId: appliedBackgroundId,
+      backgroundDataUrl,
+      backgrounds: PHOTO_BACKGROUNDS,
       elapsed_sec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
       coverage_pct: output.coveragePct,
       foreground_pixels: output.foregroundPixels,
