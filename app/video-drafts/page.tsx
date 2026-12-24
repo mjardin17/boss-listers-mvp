@@ -37,6 +37,11 @@ type Draft = {
   thumbnailFrame: string | null;
   videoFilePath: string | null;
   items: Array<{ id: string; title: string; set?: string | null; cardNumber?: string | null; condition?: string | null; priceMedian?: number | null }>;
+  voiceoverEnabled?: boolean;
+  captionsEnabled?: boolean;
+  voice?: string | null;
+  voiceover?: { voiceLabel?: string; durationSeconds?: number; engine?: string } | null;
+  captions?: { cueCount?: number; style?: { size?: string; color?: string; position?: string } } | null;
   scheduledFor?: string | null;
   calendarReason?: string | null;
   createdAt: string;
@@ -342,6 +347,17 @@ export default function VideoDraftsPage() {
                         )}
                         {draft.pinnedComment && (
                           <p className="mt-1 text-xs text-zinc-400">Pinned comment: {draft.pinnedComment}</p>
+                        )}
+                        {(draft.voiceoverEnabled !== undefined || draft.captionsEnabled !== undefined) && (
+                          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className={`rounded-full border px-2 py-0.5 font-semibold ${draft.voiceoverEnabled !== false ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-zinc-700 bg-zinc-900 text-zinc-400"}`}>
+                              Voiceover: {draft.voiceoverEnabled !== false ? (draft.voiceover?.voiceLabel || draft.voice || "on") : "off"}
+                              {draft.voiceover?.durationSeconds ? ` (${draft.voiceover.durationSeconds}s)` : ""}
+                            </span>
+                            <span className={`rounded-full border px-2 py-0.5 font-semibold ${draft.captionsEnabled !== false ? "border-sky-500/40 bg-sky-500/10 text-sky-200" : "border-zinc-700 bg-zinc-900 text-zinc-400"}`}>
+                              Captions: {draft.captionsEnabled !== false ? `${draft.captions?.cueCount ? `${draft.captions.cueCount} lines` : "on"}` : "off"}
+                            </span>
+                          </p>
                         )}
                         {draft.kind === "stock-commercial" && draft.stockCommercial && (
                           <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">

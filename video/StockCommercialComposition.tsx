@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Audio,
   Img,
   Loop,
   OffthreadVideo,
@@ -101,6 +102,8 @@ export interface StockCommercialProps {
   segments: StockSegment[];
   banner?: StockBanner | null;
   captions?: StockCaptionsLayer | null;
+  audioStaticPath?: string | null;
+  audioSrc?: string | null;
 }
 
 const W = 1080;
@@ -770,6 +773,11 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
       {commercial.banner ? <BannerView banner={commercial.banner} palette={palette} totalSeconds={Number(commercial.totalSeconds) || 0} /> : null}
       {commercial.captions && Array.isArray(commercial.captions.cues) && commercial.captions.cues.length ? (
         <CaptionsOverlay captions={commercial.captions} />
+      ) : null}
+      {commercial.audioStaticPath ? (
+        <Audio src={staticFile(commercial.audioStaticPath)} />
+      ) : commercial.audioSrc ? (
+        <Audio src={commercial.audioSrc} />
       ) : null}
     </AbsoluteFill>
   );

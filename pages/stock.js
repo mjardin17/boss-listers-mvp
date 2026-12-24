@@ -427,7 +427,7 @@ export default function StockPage() {
     };
   }
 
-  async function postVideoDraft(items, stockCommercial) {
+  async function postVideoDraft(items, stockCommercial, mediaOptions = {}) {
     setMakeVideoError(""); setMakeVideoMessage("");
     const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
     const res = await authedFetch("/api/video-drafts", {
@@ -437,6 +437,10 @@ export default function StockPage() {
         items,
         channel,
         format: "short",
+        ...(mediaOptions.voiceoverEnabled !== undefined ? { voiceoverEnabled: mediaOptions.voiceoverEnabled } : {}),
+        ...(mediaOptions.captionsEnabled !== undefined ? { captionsEnabled: mediaOptions.captionsEnabled } : {}),
+        ...(mediaOptions.voice ? { voice: mediaOptions.voice } : {}),
+        ...(mediaOptions.captionStyle ? { captionStyle: mediaOptions.captionStyle } : {}),
         ...(stockCommercial ? { stockCommercial } : {}),
       }),
     });
@@ -447,8 +451,9 @@ export default function StockPage() {
     return data.draft;
   }
 
-  const handleJustItems = (items) => postVideoDraft(items, null);
-  const handleStockCommercial = ({ items, ...stockCommercial }) => postVideoDraft(items, stockCommercial);
+  const handleJustItems = (items, mediaOptions) => postVideoDraft(items, null, mediaOptions);
+  const handleStockCommercial = ({ items, voiceoverEnabled, captionsEnabled, ...stockCommercial }) =>
+    postVideoDraft(items, { ...stockCommercial, voiceoverEnabled, captionsEnabled }, { voiceoverEnabled, captionsEnabled, voice: stockCommercial.voice, captionStyle: stockCommercial.captionStyle });
 
   function toggleTicked(row) {
     setTickedSkus((cur) => (cur.includes(row.sku) ? cur.filter((s) => s !== row.sku) : [...cur, row.sku]));

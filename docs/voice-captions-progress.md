@@ -59,7 +59,25 @@ Branch: `feat/card-showcase-mode`
 - Added `tests/captions.test.js` (covering chunking, monotonic audio-length timings, STT segment timings, SRT export, My Styles persistence, Base Set 2 Charizard block, SVG preview, Python frame pixel burn-in verification, and Buddy tools).
 - Verified with `npm run typecheck` (0 errors) and `npm test` (2199/2199 Node + 13/13 Python passing).
 
+### Step 4 — Mux & Preview + Make Video Controls & Buddy Tools
+- Added `lib/videoMux.js`:
+  - Muxes local voiceover WAV/MP3 into rendered MP4s (`muxAudioIntoMp4`) via local `ffmpeg` (`-c:v copy -c:a aac -b:a 128k`).
+  - Inspects rendered MP4s (`inspectRenderedMp4`) via `ffprobe` (with automatic `ffmpeg -i` fallback) + decoded PCM WAV amplitude check (`inspectWavFile`) to verify H.264 video stream, AAC audio stream, and non-silent audio.
+  - Prepares draft voiceover + audio-aligned timed captions + `.srt` sidecar (`prepareDraftVoiceAndCaptions`) for both stock commercials and channel videos.
+- Extended both render paths for voiceover + burned-in captions:
+  - `scripts/render_stock_background.py`: added `--audio` flag (`encode_mp4` / `render_commercial`) to mux AAC audio alongside H.264 video with burned-in captions.
+  - `video/StockCommercialComposition.tsx`: added Remotion `<Audio>` support (`audioStaticPath` / `audioSrc`) alongside `CaptionsOverlay`.
+  - `scripts/render-stock-commercial.mjs`: renders BOTH stock commercials and channel video drafts with automatic voiceover synthesis, duration alignment so speech is never clipped, burned-in captions, and audio muxing — while keeping drafts waiting for Approve in `/video-drafts` (nothing posts).
+- Added two plain checkboxes on the Make video screen (`components/StockCommercialChoice.js`):
+  - **Voiceover** (default ON) and **Captions** (default ON) visible for both "Just this item" (channel videos) and "Stock commercial", wired through `pages/stock.js`, `app/card-brain/page.tsx`, `pages/api/video-drafts/index.js`, and `lib/videoDraft.js`.
+  - Live SVG preview reflects the Captions checkbox and chosen caption style.
+  - `/video-drafts` (`app/video-drafts/page.tsx`) displays Voiceover and Captions badges on each draft card while keeping the Approve gate intact.
+- Added / extended Buddy tools (`lib/buddy/tools.ts`, `lib/buddy/server.ts`):
+  - Added `generate_captions` Buddy tool (paired with `generate_voiceover`, mapped to `/api/video-drafts`; `scripts/test-buddy-parity.js` passes and `MAX_MISSING_ACTION_ROUTES` is untouched).
+  - Extended `make_video_draft` with `voiceoverEnabled`, `captionsEnabled`, `voice`, and `captionStyle`, and added `set_voice_captions` action to `video_draft_manage`.
+- Added `tests/videoMuxAndControls.test.js` and verified with `npm run typecheck` (0 errors) and `npm test` (2203/2203 Node + 13/13 Python passing).
+
 ## NEXT
 
-- **Step 4 — Mux & Preview**: mux voiceover + captions into stock commercials and channel videos; add Voiceover and Captions checkboxes on the Make video screen (default on for channel videos); add Buddy tools for both; load `/stock`, `/video-drafts`, `/command` and prove one real render.
 - **Step 5 — Channel Routing Check**: confirm a card item routes to Cards and a die-cast item routes to Diecast through `lib/channelVideos.js` (without hard-coding renamed channel names) and confirm the video draft displays the chosen channel.
+- **Final Verification**: prove one real end-to-end render with Kokoro voiceover + burned-in captions (inspect output MP4: video stream, audio stream, non-silent) and load `/stock`, `/video-drafts`, `/command`.

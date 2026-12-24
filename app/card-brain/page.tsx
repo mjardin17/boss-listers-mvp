@@ -203,7 +203,7 @@ export default function CardBrainPage() {
       }));
   }
 
-  async function createVideoDraft(customItems?: any[]) {
+  async function createVideoDraft(customItems?: any[], mediaOptions?: { voiceoverEnabled?: boolean; captionsEnabled?: boolean; voice?: string; captionStyle?: any }) {
     const items = customItems || confirmedVideoItems();
     if (items.length === 0) { setVideoError("No confirmed, sellable cards in this batch."); return; }
     setVideoBusy(true); setVideoError(""); setVideoMessage("");
@@ -212,7 +212,15 @@ export default function CardBrainPage() {
       const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
       const data = await request("/api/video-drafts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, channel, format: "short" }),
+        body: JSON.stringify({
+          items,
+          channel,
+          format: "short",
+          ...(mediaOptions?.voiceoverEnabled !== undefined ? { voiceoverEnabled: mediaOptions.voiceoverEnabled } : {}),
+          ...(mediaOptions?.captionsEnabled !== undefined ? { captionsEnabled: mediaOptions.captionsEnabled } : {}),
+          ...(mediaOptions?.voice ? { voice: mediaOptions.voice } : {}),
+          ...(mediaOptions?.captionStyle ? { captionStyle: mediaOptions.captionStyle } : {}),
+        }),
       });
       setVideoDraft(data.draft);
       setVideoMessage(`Video draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
@@ -220,13 +228,22 @@ export default function CardBrainPage() {
     finally { setVideoBusy(false); }
   }
 
-  async function createStockVideoDraft({ items, ...stockCommercial }: { items: any[]; backgroundId: string; mode: string; bannerMode: string }) {
+  async function createStockVideoDraft({ items, voiceoverEnabled, captionsEnabled, ...stockCommercial }: { items: any[]; backgroundId: string; mode: string; bannerMode: string; voiceoverEnabled?: boolean; captionsEnabled?: boolean; voice?: string; captionStyle?: any }) {
     setVideoBusy(true); setVideoError(""); setVideoMessage("");
     try {
       const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
       const data = await request("/api/video-drafts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, channel, format: "short", stockCommercial }),
+        body: JSON.stringify({
+          items,
+          channel,
+          format: "short",
+          ...(voiceoverEnabled !== undefined ? { voiceoverEnabled } : {}),
+          ...(captionsEnabled !== undefined ? { captionsEnabled } : {}),
+          ...(stockCommercial.voice ? { voice: stockCommercial.voice } : {}),
+          ...(stockCommercial.captionStyle ? { captionStyle: stockCommercial.captionStyle } : {}),
+          stockCommercial: { ...stockCommercial, voiceoverEnabled, captionsEnabled },
+        }),
       });
       setVideoDraft(data.draft);
       setVideoMessage(`Stock commercial draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
@@ -406,8 +423,8 @@ export default function CardBrainPage() {
       {showVideoChoice && (
         <StockCommercialChoice
           items={confirmedVideoItems()}
-          onJustItems={async (its) => { await createVideoDraft(its as any[]); }}
-          onStockCommercial={async ({ items: its, ...stockCommercial }) => { await createStockVideoDraft({ items: its as any[], ...stockCommercial }); }}
+          onJustItems={async (its: any[], mediaOptions?: any) => { await createVideoDraft(its, mediaOptions); }}
+          onStockCommercial={async ({ items: its, ...stockCommercial }: any) => { await createStockVideoDraft({ items: its, ...stockCommercial }); }}
           onClose={() => setShowVideoChoice(false)}
         />
       )}

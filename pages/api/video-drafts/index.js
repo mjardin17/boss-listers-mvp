@@ -27,7 +27,7 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
-    const { items, channel, format, stockCommercial } = body;
+    const { items, channel, format, stockCommercial, voiceoverEnabled, captionsEnabled, voice, captionStyle } = body;
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ ok: false, error: "At least one item is required." });
     }
@@ -41,6 +41,10 @@ export default async function handler(req, res) {
       format: format || "short",
       tenantId,
       ownerUserId: session.userId,
+      voiceoverEnabled,
+      captionsEnabled,
+      voice: voice || null,
+      captionStyle: captionStyle || null,
       // Stock commercial placement (single item or 3-6 item roundup). The
       // builder validates photo/title/guards and throws user-facing errors.
       stockCommercial: stockCommercial || null,

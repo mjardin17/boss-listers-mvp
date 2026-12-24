@@ -34,6 +34,7 @@ import { generateText as routerGenerateText } from "../assistant/providerRouter"
 const { readLoungeActivity } = require("./loungeActivity");
 const { writeSpokenScript } = require("../voiceScriptWriter");
 const { synthesizeVoiceover } = require("../freeVoice");
+const { buildTimedCaptions } = require("../captions");
 const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 const { buildVideoScoreboard } = require("../videoScoreboard");
 const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
@@ -238,6 +239,7 @@ export type BuddyDeps = {
   createVideoDraft?: (input: any) => Promise<any>;
   writeSpokenScript?: (input: any) => Promise<any>;
   synthesizeVoiceover?: (input: any) => Promise<any>;
+  buildTimedCaptions?: (input: any) => any;
   getVideoDraft?: (id: string) => Promise<any | null>;
   approveVideoDraft?: (id: string) => Promise<any | null>;
   declineVideoDraft?: (id: string, reason?: string) => Promise<any | null>;
@@ -558,6 +560,7 @@ export const BUDDY_TOOL_NAMES = [
   "stock_commercial_styles",
   "write_video_script",
   "generate_voiceover",
+  "generate_captions",
   "make_video_draft",
   "video_drafts_list",
   "video_draft_manage",
@@ -636,6 +639,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   stock_commercial_styles: ["/api/stock-commercials"],
   write_video_script: ["/api/video-drafts"],
   generate_voiceover: ["/api/video-drafts"],
+  generate_captions: ["/api/video-drafts"],
   make_video_draft: ["/api/video-drafts", "/api/social/make-commercial"],
   video_drafts_list: ["/api/video-drafts", "/api/video-drafts/[id]"],
   video_draft_manage: ["/api/video-drafts/[id]", "/api/video-drafts/[id]/variants"],
@@ -737,9 +741,10 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - stock_commercial_styles {"action":"list|save|delete","category":"optional category","styleId":"optional style id","name":"style name","backgroundId":"cards-holo-sweep-1","introText":"...","outroText":"...","fontSize":"small|medium|big","speed":"calm|normal|fast","voice":"michael|bella|adam","captionStyle":{"size":"medium|big|extra","position":"lower|middle|top","color":"white|yellow|cyan"},"bannerMode":"off|start-end|whole","bannerText":"..."} : list, save, or delete reusable My Styles presets (including voice and caption style) for Stock commercials. Local setup only; never posts or spends.
 - write_video_script {"sku":"optional single stock sku","skus":["optional 1 to 6 skus"],"item":{...},"items":[{...}],"channel":"optional Cards|Diecast|Main","targetSeconds":25,"hookVariantIndex":0} : write a 15-45 second spoken voiceover script (hook first, real item facts only, plain closing line, plus 3 hook variants) using the free model router with a plain template fallback. Never invents prices, rarity, or sales, never posts, and blocks forbidden items.
 - generate_voiceover {"draftId":"optional video draft id","text":"optional spoken script text","voice":"optional michael|bella|adam","styleId":"optional My Styles id","speed":"optional calm|normal|fast"} : generate a free local CPU voiceover WAV file (Kokoro Apache 2.0, with Windows SAPI fallback) verified for duration and non-silent audio. Local file only; never posts or spends, and blocks forbidden items.
-- make_video_draft {"option":"just|stock|local_commercial","sku":"optional single stock sku","skus":["optional 1 or 3-6 skus"],"groupId":"optional Lounge group id","format":"short|walkthrough","channel":"optional Cards|Diecast|Main","category":"optional cards|comics|diecast|figures|other","backgroundId":"optional background id","styleId":"optional style id","styleName":"optional style name","introText":"optional","outroText":"optional","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"optional","scheduledFor":"optional YYYY-MM-DD"} : create a draft video using the exact Make video options ("just" = Just this item/these items, "stock" = Stock commercial single or 3-6 item roundup, or "local_commercial" = local MP4 commercial file). Draft/local only — does not need a Confirm card, never publishes, and blocks forbidden items.
+- generate_captions {"draftId":"optional video draft id","text":"optional spoken script text","audioDurationSeconds":"optional real audio duration","captionStyle":{"size":"medium|big|extra","position":"lower|middle|top","color":"white|yellow|cyan"},"styleId":"optional My Styles id"} : build phone-readable timed captions (and SRT) aligned to the spoken script and real voiceover length, and attach them to a video draft. Local only; never posts or spends, and blocks forbidden items.
+- make_video_draft {"option":"just|stock|local_commercial","sku":"optional single stock sku","skus":["optional 1 or 3-6 skus"],"groupId":"optional Lounge group id","format":"short|walkthrough","channel":"optional Cards|Diecast|Main","category":"optional cards|comics|diecast|figures|other","backgroundId":"optional background id","styleId":"optional style id","styleName":"optional style name","introText":"optional","outroText":"optional","fontSize":"small|medium|big","speed":"calm|normal|fast","voice":"optional michael|bella|adam","voiceoverEnabled":true,"captionsEnabled":true,"captionStyle":{"size":"medium|big|extra","position":"lower|middle|top","color":"white|yellow|cyan"},"bannerMode":"off|start-end|whole","bannerText":"optional","scheduledFor":"optional YYYY-MM-DD"} : create a draft video using the exact Make video options ("just" = Just this item/these items, "stock" = Stock commercial single or 3-6 item roundup, or "local_commercial" = local MP4 commercial file) with Voiceover and Captions toggles (default on). Draft/local only — does not need a Confirm card, never publishes, and blocks forbidden items.
 - video_drafts_list {"draftId":"optional exact draft id","status":"optional drafting|ready_for_review|approved|declined|published|failed","kind":"optional stock-commercial","limit":20} : read-only list or inspect of video drafts in the queue (including stock commercials, tracked links, schedules, and per-site variants).
-- video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|generate_variants|approve_variant|preview_variant","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
+- video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|set_voice_captions|generate_variants|approve_variant|preview_variant","voiceoverEnabled":"optional boolean","captionsEnabled":"optional boolean","voice":"optional michael|bella|adam","captionStyle":"optional {size,position,color}","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, toggle Voiceover and Captions on a draft, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
 - propose_send_video_to_shelfline {"draftId":"exact approved/ready video draft id","channelId":"optional Shelfline channel id override"} : prepare ONE Confirm card to hand a ready video draft to Shelfline for review. Waits for Confirm before calling Shelfline.
 - video_calendar {"action":"read|build","weekStart":"optional YYYY-MM-DD Monday"} : read this week's saved video calendar + stock commercial drafts + learn-loop best days, or run "Build my week" (action:"build") to generate draft-only video slots from real stock. Never publishes.
 - ebay_listing_video {"action":"list|preview|poll","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"optional commercial/upload video path for preview","idempotencyKey":"optional job key for poll"} : read-only list of commercials/videos for an eBay listing, dry-run preview check (zero eBay calls), or poll status of an uploaded video job.
@@ -2337,6 +2342,82 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       return { result: { error: err?.message || "Could not generate the local voiceover." } };
     }
   }
+  if (name === "generate_captions") {
+    const draftId = String(a.draftId || a.id || "").trim() || null;
+    let draft: any = null;
+    let spokenText = String(a.text || a.spokenText || "").trim();
+    if (draftId) {
+      draft = deps.getVideoDraft
+        ? await deps.getVideoDraft(draftId)
+        : deps.listVideoDrafts
+          ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
+          : null;
+      if (!draft) return { result: { error: `Video draft "${draftId}" was not found.` } };
+      if (Array.isArray(draft.items) && draft.items.some((it: any) => isBlockedItem(it))) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      if (!spokenText) spokenText = String(draft.spokenScript?.spokenText || "").trim();
+    }
+    if (!spokenText) {
+      return { result: { error: "Provide spoken text or a video draftId with a spoken script." } };
+    }
+    if (isBlockedItem({ title: spokenText, description: spokenText })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    const styles = deps.listStockStyles ? deps.listStockStyles() : [...STOCK_READY_STYLES];
+    const pickedStyle = a.styleId
+      ? styles.find((s: any) => s.id === String(a.styleId)) || null
+      : a.styleName
+        ? styles.find((s: any) => String(s.name).toLowerCase() === String(a.styleName).trim().toLowerCase()) || null
+        : null;
+    const requestedStyle =
+      a.captionStyle && typeof a.captionStyle === "object"
+        ? a.captionStyle
+        : a.captionSize || a.captionPosition || a.captionColor
+          ? { size: a.captionSize, position: a.captionPosition, color: a.captionColor }
+          : pickedStyle
+            ? stockCaptionStyleForStyle(pickedStyle)
+            : draft?.captionStyle || null;
+
+    try {
+      const builder = deps.buildTimedCaptions || buildTimedCaptions;
+      const cap = builder({
+        text: spokenText,
+        audioDurationSeconds: a.audioDurationSeconds ?? draft?.voiceover?.durationSeconds ?? null,
+        totalSeconds: a.totalSeconds ?? draft?.stockCommercial?.totalSeconds ?? draft?.spokenScript?.estimatedSeconds ?? null,
+        captionStyle: requestedStyle,
+      });
+      if (draftId && deps.updateVideoDraft) {
+        await deps.updateVideoDraft(draftId, {
+          captionsEnabled: true,
+          captionStyle: { size: cap.style.size, position: cap.style.position, color: cap.style.color },
+          captions: {
+            cueCount: cap.cueCount,
+            durationSeconds: cap.durationSeconds,
+            style: cap.style,
+            timingSource: cap.timingSource,
+            cues: cap.cues,
+          },
+        });
+      }
+      return {
+        result: {
+          ok: true,
+          captions: {
+            cueCount: cap.cueCount,
+            durationSeconds: cap.durationSeconds,
+            timingSource: cap.timingSource,
+            style: cap.style,
+            cues: cap.cues,
+          },
+          note: `Built ${cap.cueCount} phone-readable timed caption lines (${cap.style.size}/${cap.style.color}, ${cap.timingSource}). Draft-only; nothing was posted.`,
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    } catch (err: any) {
+      return { result: { error: err?.message || "Could not build timed captions." } };
+    }
+  }
   if (name === "make_video_draft") {
     const rawOption = String(a.option || (a.stockCommercial === true || a.backgroundId || a.styleId || a.styleName ? "stock" : "just"))
       .trim()
@@ -2551,6 +2632,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         outroText: a.outroText !== undefined ? a.outroText : matchedStyle?.outroText,
         fontSize: a.fontSize || matchedStyle?.fontSize || "medium",
         speed: a.speed || matchedStyle?.speed || "normal",
+        voice: a.voice || (matchedStyle ? stockVoiceForStyle(matchedStyle) : STOCK_DEFAULT_VOICE_ID),
+        captionStyle: a.captionStyle || (matchedStyle ? stockCaptionStyleForStyle(matchedStyle) : STOCK_DEFAULT_CAPTION_STYLE),
+        voiceoverEnabled: a.voiceoverEnabled !== undefined ? Boolean(a.voiceoverEnabled) : true,
+        captionsEnabled: a.captionsEnabled !== undefined ? Boolean(a.captionsEnabled) : true,
         bannerMode: resolvedBannerMode,
         bannerText: resolvedBannerText,
       };
@@ -2577,6 +2662,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           channel: chosenChannel,
           format: "short",
           scheduledFor,
+          voiceoverEnabled: stockCommercialPayload.voiceoverEnabled,
+          captionsEnabled: stockCommercialPayload.captionsEnabled,
+          voice: stockCommercialPayload.voice,
+          captionStyle: stockCommercialPayload.captionStyle,
           stockCommercial: stockCommercialPayload,
         });
         return {
@@ -2591,6 +2680,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
               status: draft.status,
               format: draft.format,
               channel: draft.channel?.name || chosenChannel.name,
+              voiceoverEnabled: draft.voiceoverEnabled !== false,
+              captionsEnabled: draft.captionsEnabled !== false,
+              voice: draft.voice || stockCommercialPayload.voice,
+              captionStyle: draft.captionStyle || stockCommercialPayload.captionStyle,
               scheduledFor: draft.scheduledFor || null,
               trackedUrl: draft.trackedLink?.shortUrl || null,
               stockCommercial: draft.stockCommercial || null,
@@ -2606,11 +2699,17 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
 
     // Option "just": Just this item / Just these items
     try {
+      const voiceoverEnabled = a.voiceoverEnabled !== undefined ? Boolean(a.voiceoverEnabled) : true;
+      const captionsEnabled = a.captionsEnabled !== undefined ? Boolean(a.captionsEnabled) : true;
       const draft = await deps.createVideoDraft({
         items: draftItems,
         channel: chosenChannel,
         format,
         scheduledFor,
+        voiceoverEnabled,
+        captionsEnabled,
+        ...(a.voice ? { voice: a.voice } : {}),
+        ...(a.captionStyle ? { captionStyle: a.captionStyle } : {}),
         stockCommercial: null,
       });
       return {
@@ -2624,6 +2723,8 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
             format: draft.format,
             formatLabel: draft.formatLabel,
             channel: draft.channel?.name || chosenChannel.name,
+            voiceoverEnabled: draft.voiceoverEnabled !== false,
+            captionsEnabled: draft.captionsEnabled !== false,
             itemCount: draft.items?.length || draftItems.length,
             scheduledFor: draft.scheduledFor || null,
             trackedUrl: draft.trackedLink?.shortUrl || null,
@@ -2713,7 +2814,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
   if (name === "video_draft_manage") {
     const draftId = String(a.draftId || a.id || "").trim();
     const action = String(a.action || "").trim().toLowerCase();
-    const allowed = ["approve", "decline", "schedule", "generate_variants", "approve_variant", "preview_variant"];
+    const allowed = ["approve", "decline", "schedule", "set_voice_captions", "generate_variants", "approve_variant", "preview_variant"];
     if (!draftId) return { result: { error: "Give the exact video draftId first. List video drafts to find it." } };
     if (!allowed.includes(action)) {
       return { result: { error: `Choose action: ${allowed.join(", ")}.` } };
@@ -2724,6 +2825,50 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
         : null;
     if (!draft) return { result: { error: "Video draft not found." } };
+
+    if (action === "set_voice_captions") {
+      if (!deps.updateVideoDraft) return { result: { error: "Video draft updates are not available right now." } };
+      const nextVoiceover = a.voiceoverEnabled !== undefined ? Boolean(a.voiceoverEnabled) : draft.voiceoverEnabled !== false;
+      const nextCaptions = a.captionsEnabled !== undefined ? Boolean(a.captionsEnabled) : draft.captionsEnabled !== false;
+      const updates: Record<string, any> = {
+        voiceoverEnabled: nextVoiceover,
+        captionsEnabled: nextCaptions,
+      };
+      if (a.voice) updates.voice = a.voice;
+      if (a.captionStyle && typeof a.captionStyle === "object") updates.captionStyle = a.captionStyle;
+      if (nextCaptions && draft.spokenScript?.spokenText && (!draft.captions || a.captionStyle)) {
+        const cap = (deps.buildTimedCaptions || buildTimedCaptions)({
+          text: draft.spokenScript.spokenText,
+          audioDurationSeconds: draft.voiceover?.durationSeconds || null,
+          totalSeconds: draft.stockCommercial?.totalSeconds || draft.spokenScript.estimatedSeconds || null,
+          captionStyle: updates.captionStyle || draft.captionStyle || null,
+        });
+        updates.captions = {
+          cueCount: cap.cueCount,
+          durationSeconds: cap.durationSeconds,
+          style: cap.style,
+          timingSource: cap.timingSource,
+          cues: cap.cues,
+        };
+      } else if (!nextCaptions) {
+        updates.captions = null;
+      }
+      const updated = await deps.updateVideoDraft(draftId, updates);
+      return {
+        result: {
+          ok: true,
+          draft: {
+            id: updated?.id || draftId,
+            title: updated?.title || draft.title,
+            voiceoverEnabled: updated?.voiceoverEnabled !== false,
+            captionsEnabled: updated?.captionsEnabled !== false,
+            voice: updated?.voice || draft.voice || STOCK_DEFAULT_VOICE_ID,
+          },
+          note: `Updated draft "${updated?.title || draft.title}": Voiceover ${nextVoiceover ? "on" : "off"}, Captions ${nextCaptions ? "on" : "off"}. Still waits for Approve; nothing was posted.`,
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    }
 
     if (action === "approve") {
       if (!deps.approveVideoDraft) return { result: { error: "Video draft approval is not available right now." } };

@@ -219,6 +219,8 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
   const [banner, setBanner] = useState(() => normalizeBannerSettings());
   const [bannerState, setBannerState] = useState("loading"); // loading | saved | dirty | failed
   const [look, setLook] = useState(USUAL_LOOK);
+  const [voiceoverEnabled, setVoiceoverEnabled] = useState(true);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [styles, setStyles] = useState(null);
   const [styleId, setStyleId] = useState("");
   const [styleName, setStyleName] = useState("");
@@ -316,6 +318,26 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
         backgroundId: setup.backgroundId,
         look: setup,
         banner: { ...banner, mode: setup.bannerMode },
+        captions: captionsEnabled
+          ? {
+              cues: [
+                {
+                  start: 0,
+                  end: 4,
+                  text: first.title || "Take a close look at this item.",
+                  lines: [(first.title || "Take a close look").slice(0, 24)],
+                },
+              ],
+              style: {
+                ...setup.captionStyle,
+                fontSize: CAPTION_SIZES[setup.captionStyle.size]?.fontSize || 64,
+                yCenter: CAPTION_POSITIONS[setup.captionStyle.position]?.yCenter || 1320,
+                fill: CAPTION_COLORS[setup.captionStyle.color]?.fill || "#ffffff",
+                stroke: CAPTION_COLORS[setup.captionStyle.color]?.stroke || "#000000",
+                box: CAPTION_COLORS[setup.captionStyle.color]?.box || "rgba(8,10,18,0.82)",
+              },
+            }
+          : null,
       });
       props.backgroundUrl = (backgrounds || []).find((b) => b.id === props.backgroundId)?.preview || null;
       return {
@@ -326,7 +348,7 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
     } catch (e) {
       return { problem: e instanceof Error ? e.message : "The preview could not be drawn." };
     }
-  }, [mode, tickedItems, items, stockMode, stockProblem, category, setup, banner, backgrounds]);
+  }, [mode, tickedItems, items, stockMode, stockProblem, category, setup, banner, backgrounds, captionsEnabled]);
   const justLabel = tickedItems.length === 1 ? "Just this item" : "Just these items";
 
   function toggleTick(index, item) {
@@ -462,9 +484,21 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
         // The draft reads the contact line from the saved settings, and a banner
         // changed by hand is remembered for next time.
         if (bannerState === "dirty") await saveBanner();
-        await onStockCommercial({ items: tickedItems, category, mode: stockMode, ...setup });
+        await onStockCommercial({
+          items: tickedItems,
+          category,
+          mode: stockMode,
+          ...setup,
+          voiceoverEnabled,
+          captionsEnabled,
+        });
       } else {
-        await onJustItems(tickedItems);
+        await onJustItems(tickedItems, {
+          voiceoverEnabled,
+          captionsEnabled,
+          voice: setup.voice,
+          captionStyle: setup.captionStyle,
+        });
       }
       onClose();
     } catch (e) {
@@ -503,6 +537,47 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
             </span>
           </button>
         </div>
+
+        <fieldset
+          style={{
+            border: "1px solid #33425a",
+            borderRadius: 10,
+            padding: "10px 14px",
+            margin: "4px 0 12px",
+            background: "#0c121c",
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 18,
+          }}
+        >
+          <legend style={{ fontSize: 12, fontWeight: 700, color: "#8e9db3", padding: "0 6px" }}>Voice &amp; captions</legend>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={voiceoverEnabled}
+              disabled={Boolean(busy)}
+              onChange={(e) => setVoiceoverEnabled(e.target.checked)}
+              aria-label="Voiceover"
+              style={{ width: 18, height: 18, accentColor: "#e0a84a", cursor: "pointer" }}
+            />
+            <span>
+              Voiceover <span style={hintStyle}>(free local voice)</span>
+            </span>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={captionsEnabled}
+              disabled={Boolean(busy)}
+              onChange={(e) => setCaptionsEnabled(e.target.checked)}
+              aria-label="Captions"
+              style={{ width: 18, height: 18, accentColor: "#e0a84a", cursor: "pointer" }}
+            />
+            <span>
+              Captions <span style={hintStyle}>(big words on screen)</span>
+            </span>
+          </label>
+        </fieldset>
 
         {mode === "stock" && (
           <div style={{ marginTop: 6 }}>

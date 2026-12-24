@@ -9,6 +9,7 @@ import { readEbayPolicies } from "../intake/ebayDraft";
 
 const { writeSpokenScript } = require("../voiceScriptWriter");
 const { synthesizeVoiceover } = require("../freeVoice");
+const { buildTimedCaptions } = require("../captions");
 
 const { createClient } = require("@supabase/supabase-js");
 const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
@@ -138,6 +139,7 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
         generateText,
       }),
     synthesizeVoiceover: (input: any) => synthesizeVoiceover(input),
+    buildTimedCaptions: (input: any) => buildTimedCaptions(input),
     getVideoDraft: async (id: string) => {
       const draft = await getDraft(id);
       return draft && draft.tenantId === tenantId ? draft : null;

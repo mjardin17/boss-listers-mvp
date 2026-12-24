@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /**
- * render-stock-commercial.mjs — render a finished stock commercial mp4 from a
- * video draft created with { stockCommercial: ... } (JOB-STOCK-COMMERCIALS).
+ * render-stock-commercial.mjs — render a finished MP4 from a video draft
+ * (both stock commercial drafts and channel video drafts), automatically
+ * adding the free local voiceover track and burned-in timed captions when
+ * enabled on the draft (JOB-VOICE-CAPTIONS Step 4).
  *
  * Usage:
  *   node scripts/render-stock-commercial.mjs <draft-id>
  *   node scripts/render-stock-commercial.mjs <draft-id> --python
  *   node scripts/render-stock-commercial.mjs <draft-id> --remotion --out out/commercial.mp4
+ *   node scripts/render-stock-commercial.mjs <draft-id> --no-voiceover --no-captions
  *
  * Default output is the draft's videoFilePath (data/videoDrafts/<id>.mp4,
- * next to the draft JSON). The already-rendered stock background mp4 is
- * reused underneath when it exists; otherwise the same background theme is
- * drawn inline by the renderer. Nothing is posted or uploaded.
+ * next to the draft JSON). Nothing is posted or uploaded — the draft still
+ * waits for Approve in /video-drafts.
  */
 import fs from "fs";
 import os from "os";
@@ -26,37 +28,93 @@ const require = createRequire(import.meta.url);
 
 const draftId = process.argv[2];
 if (!draftId || draftId.startsWith("--")) {
-  console.error("Usage: node scripts/render-stock-commercial.mjs <draft-id> [--python|--remotion] [--out path]");
+  console.error("Usage: node scripts/render-stock-commercial.mjs <draft-id> [--python|--remotion] [--out path] [--no-voiceover] [--no-captions]");
   process.exit(1);
 }
 const outIdx = process.argv.indexOf("--out");
 const outOverride = outIdx >= 0 ? process.argv[outIdx + 1] : null;
+const voiceIdx = process.argv.indexOf("--voice");
+const voiceOverride = voiceIdx >= 0 ? process.argv[voiceIdx + 1] : null;
 const forcePython = process.argv.includes("--python");
 const forceRemotion = process.argv.includes("--remotion");
+const noVoiceover = process.argv.includes("--no-voiceover");
+const noCaptions = process.argv.includes("--no-captions");
 
-const { getDraft } = require("../lib/videoDraft.js");
+const { getDraft, updateDraftStatus } = require("../lib/videoDraft.js");
+const { buildStockCommercialProps } = require("../lib/stockCommercialPlacement.js");
 const { renderedBackgroundPath, backgroundFileName } = require("../lib/stockCommercialRegistry.js");
+const { prepareDraftVoiceAndCaptions, muxAudioIntoMp4 } = require("../lib/videoMux.js");
 
 const draft = await getDraft(draftId);
 if (!draft) {
   console.error(`Draft not found: ${draftId}`);
   process.exit(1);
 }
-const stock = draft.stockCommercial;
-if (!stock || draft.kind !== "stock-commercial") {
-  console.error(`Draft ${draftId} is not a stock commercial draft.`);
-  process.exit(1);
+
+let commercial = null;
+let backgroundId = null;
+
+if (draft.kind === "stock-commercial" && draft.stockCommercial) {
+  const stock = draft.stockCommercial;
+  if (!stock.propsPath || !fs.existsSync(stock.propsPath)) {
+    console.error(`Render props missing for draft ${draftId} (${stock.propsPath}). Recreate the stock draft.`);
+    process.exit(1);
+  }
+  const propsDoc = JSON.parse(fs.readFileSync(stock.propsPath, "utf8"));
+  commercial = propsDoc.commercial || propsDoc;
+  backgroundId = stock.backgroundId;
+} else {
+  // Channel video draft ("Just this item" / multi-item): build clean visual
+  // placement props from the draft's real items so channel videos also render
+  // with voiceover and burned-in captions.
+  const draftItems = Array.isArray(draft.items) ? draft.items : [];
+  const itemsWithPhotos = draftItems.map((it) => ({
+    ...it,
+    imageUrl: it.imageUrl || it.photoUrl || draft.thumbnailFrame || "",
+  }));
+  const usable = itemsWithPhotos.length > 6 ? itemsWithPhotos.slice(0, 6) : itemsWithPhotos;
+  const mode = usable.length >= 3 ? "roundup" : "single";
+  const picked = mode === "single" ? [usable[0]] : usable;
+  const built = buildStockCommercialProps({ items: picked, mode });
+  commercial = { ...built, background: built.backgroundSpec };
+  backgroundId = built.backgroundId;
 }
-if (!stock.propsPath || !fs.existsSync(stock.propsPath)) {
-  console.error(`Render props missing for draft ${draftId} (${stock.propsPath}). Recreate the stock draft.`);
-  process.exit(1);
-}
-const propsDoc = JSON.parse(fs.readFileSync(stock.propsPath, "utf8"));
-const commercial = propsDoc.commercial || propsDoc;
+
 const outputFile = path.resolve(ROOT, outOverride || draft.videoFilePath);
-const backgroundAbs = renderedBackgroundPath(stock.backgroundId);
+const backgroundAbs = backgroundId ? renderedBackgroundPath(backgroundId) : null;
+
+// Step 4: generate free local voiceover (when enabled) + timed captions aligned
+// to the real audio length (when enabled).
+const voiceoverEnabled = noVoiceover ? false : draft.voiceoverEnabled !== false;
+const captionsEnabled = noCaptions ? false : draft.captionsEnabled !== false;
+const prepared = await prepareDraftVoiceAndCaptions(draft, {
+  voiceoverEnabled,
+  captionsEnabled,
+  voice: voiceOverride || draft.voice || null,
+  outDir: path.dirname(outputFile),
+});
+
+const audioPath = prepared.voiceover?.wavPath || prepared.voiceover?.outPath || null;
+
+// Stretch visual duration to cover the full spoken voiceover cleanly so speech
+// is never cut off mid-sentence.
+let totalSeconds = Number(commercial.totalSeconds) || 9;
+let segmentSeconds = Number(commercial.segmentSeconds) || 6;
+if (prepared.voiceover && Number(prepared.voiceover.durationSeconds) > 0) {
+  const needed = Math.ceil(prepared.voiceover.durationSeconds + 0.8);
+  if (needed > totalSeconds) {
+    totalSeconds = needed;
+    const segCount = Math.max(1, (commercial.segments || []).length);
+    segmentSeconds = Math.max(segmentSeconds, Number(((totalSeconds - 3.0) / segCount).toFixed(2)));
+  }
+}
+
 console.log(
-  `Stock commercial: ${draft.title}\n  background: ${stock.backgroundId}${backgroundAbs ? " (reusing rendered loop)" : " (theme drawn inline)"}\n  segments: ${stock.segments.length} · total ${stock.totalSeconds}s`
+  `Video draft render: ${draft.title}\n` +
+  `  background: ${backgroundId}${backgroundAbs ? " (reusing rendered loop)" : " (theme drawn inline)"}\n` +
+  `  segments: ${(commercial.segments || []).length} · total ${totalSeconds}s\n` +
+  `  voiceover: ${prepared.voiceover ? `ON (${prepared.voiceover.voiceLabel}, ${prepared.voiceover.durationSeconds}s, ${prepared.voiceover.engine})` : "OFF"}\n` +
+  `  captions: ${prepared.captions ? `ON (${prepared.captions.cueCount} cues, ${prepared.captions.style.size}/${prepared.captions.style.color})` : "OFF"}`
 );
 
 function renderWithPython(propsPath) {
@@ -67,6 +125,7 @@ function renderWithPython(propsPath) {
     "--out", outputFile,
   ];
   if (backgroundAbs) pyArgs.push("--background", backgroundAbs);
+  if (audioPath && fs.existsSync(audioPath)) pyArgs.push("--audio", audioPath);
   const res = spawnSync(py, pyArgs, { stdio: "inherit", cwd: ROOT });
   if (res.error || res.status !== 0) {
     throw new Error(`Python renderer failed (${res.error ? res.error.message : `exit ${res.status}`})`);
@@ -75,10 +134,6 @@ function renderWithPython(propsPath) {
 
 const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
-// Resolve every segment photo to something both renderers can load:
-// http(s)/data URLs pass through; Card Brain batch image routes are read
-// from the batch store (same tenant) and inlined; local public paths are
-// inlined as data URLs as well.
 async function resolveSegmentPhoto(photoUrl) {
   const value = String(photoUrl || "").trim();
   if (!value) return "";
@@ -103,33 +158,36 @@ const resolvedSegments = [];
 for (const seg of commercial.segments) {
   resolvedSegments.push({ ...seg, photoUrl: await resolveSegmentPhoto(seg.photoUrl) });
 }
-const resolvedCommercial = { ...commercial, segments: resolvedSegments };
-let resolvedPropsPath = stock.propsPath;
-if (resolvedSegments.some((s, i) => s.photoUrl !== commercial.segments[i].photoUrl)) {
-  resolvedPropsPath = path.join(os.tmpdir(), `bl-stock-props-${draftId}.json`);
-  fs.writeFileSync(resolvedPropsPath, JSON.stringify({ commercial: resolvedCommercial }, null, 2), "utf8");
-}
+const resolvedCommercial = {
+  ...commercial,
+  totalSeconds,
+  segmentSeconds,
+  segments: resolvedSegments,
+  ...(prepared.captions ? { captions: prepared.captions } : { captions: null }),
+};
+const resolvedPropsPath = path.join(os.tmpdir(), `bl-stock-props-${draftId}.json`);
+fs.writeFileSync(resolvedPropsPath, JSON.stringify({ commercial: resolvedCommercial }, null, 2), "utf8");
 
 async function renderWithRemotion() {
   const { bundle } = await import("@remotion/bundler");
   const { getCompositions, renderMedia } = await import("@remotion/renderer");
   const inputProps = {
     commercial: {
-      pattern: commercial.pattern,
-      palette: commercial.palette,
-      seconds: commercial.seconds,
-      seedText: commercial.seedText,
-      backgroundStaticPath: backgroundAbs ? `stock-commercials/backgrounds/${backgroundFileName(stock.backgroundId)}` : null,
-      introText: commercial.introText,
-      outroText: commercial.outroText,
-      fontScale: commercial.fontScale,
-      introSize: commercial.introSize,
-      motion: commercial.motion,
-      segmentSeconds: commercial.segmentSeconds,
-      totalSeconds: commercial.totalSeconds,
+      pattern: resolvedCommercial.pattern,
+      palette: resolvedCommercial.palette,
+      seconds: resolvedCommercial.seconds,
+      seedText: resolvedCommercial.seedText,
+      backgroundStaticPath: backgroundAbs ? `stock-commercials/backgrounds/${backgroundFileName(backgroundId)}` : null,
+      introText: resolvedCommercial.introText,
+      outroText: resolvedCommercial.outroText,
+      fontScale: resolvedCommercial.fontScale,
+      introSize: resolvedCommercial.introSize,
+      motion: resolvedCommercial.motion,
+      segmentSeconds: resolvedCommercial.segmentSeconds,
+      totalSeconds: resolvedCommercial.totalSeconds,
       segments: resolvedCommercial.segments,
-      banner: commercial.banner || null,
-      captions: commercial.captions || null,
+      banner: resolvedCommercial.banner || null,
+      captions: resolvedCommercial.captions || null,
     },
   };
   const serveUrl = await bundle({ entryPoint: path.join(ROOT, "video", "index.ts"), webpackOverride: (c) => c });
@@ -145,6 +203,9 @@ async function renderWithRemotion() {
     inputProps,
     timeoutInMilliseconds: 5 * 60 * 1000,
   });
+  if (audioPath && fs.existsSync(audioPath)) {
+    await muxAudioIntoMp4({ videoPath: outputFile, audioPath, outPath: outputFile });
+  }
 }
 
 try {
@@ -163,7 +224,30 @@ try {
 } catch (err) {
   console.error(`\nRender failed: ${err && err.message ? err.message : err}`);
   process.exit(1);
+} finally {
+  try { fs.rmSync(resolvedPropsPath, { force: true }); } catch { /* ignore */ }
 }
 
+// Save voiceover/captions render metadata onto the draft without touching its
+// approval status (still waits for Approve in /video-drafts).
+await updateDraftStatus(draftId, {
+  videoFilePath: outputFile,
+  voiceoverEnabled,
+  captionsEnabled,
+  ...(prepared.voiceover ? { voiceover: prepared.voiceover } : {}),
+  ...(prepared.captions
+    ? {
+        captions: {
+          cueCount: prepared.captions.cueCount,
+          durationSeconds: prepared.captions.durationSeconds,
+          style: prepared.captions.style,
+          timingSource: prepared.captions.timingSource,
+          srtPath: prepared.srtFile?.outPath || null,
+          cues: prepared.captions.cues,
+        },
+      }
+    : {}),
+}).catch(() => {});
+
 const stat = fs.statSync(outputFile);
-console.log(`\nRendered: ${outputFile} (${(stat.size / 1024).toFixed(0)} KB, 1080x1920, ${stock.totalSeconds}s)\nNothing was posted or uploaded — the draft still waits for Approve in /video-drafts.`);
+console.log(`\nRendered: ${outputFile} (${(stat.size / 1024).toFixed(0)} KB, 1080x1920, ${totalSeconds}s)\nNothing was posted or uploaded — the draft still waits for Approve in /video-drafts.`);

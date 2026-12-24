@@ -322,13 +322,24 @@ class BackgroundRenderer:
         return canvas.convert("RGB")
 
 
-def encode_mp4(frame_iter, frames, fps, out_path, ffmpeg):
+def encode_mp4(frame_iter, frames, fps, out_path, ffmpeg, audio_path=None):
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     cmd = [
         ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
-        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20",
-        "-movflags", "+faststart", out_path,
     ]
+    if audio_path and os.path.exists(audio_path):
+        cmd += [
+            "-i", audio_path,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20",
+            "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+            "-shortest", "-movflags", "+faststart", out_path,
+        ]
+    else:
+        cmd += [
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20",
+            "-movflags", "+faststart", out_path,
+        ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         for img in frame_iter:
@@ -538,7 +549,7 @@ def draw_captions(frame, captions, t):
     frame.alpha_composite(overlay)
 
 
-def render_commercial(props, out_path, background_path=None, fps=24):
+def render_commercial(props, out_path, background_path=None, fps=24, audio_path=None):
     """props: {background: spec, segments:[...], introText, outroText, segmentSeconds, totalSeconds,
     and optionally fontScale and motion (font size and speed picked on the Make video screen)}"""
     spec = props["background"]
@@ -663,7 +674,7 @@ def render_commercial(props, out_path, background_path=None, fps=24):
                 draw_captions(bg, props["captions"], t)
             yield bg.convert("RGB")
 
-    encode_mp4(gen(), frames, fps, out_path, find_ffmpeg())
+    encode_mp4(gen(), frames, fps, out_path, find_ffmpeg(), audio_path=audio_path)
     return out_path
 
 
@@ -692,6 +703,7 @@ def main():
     ap.add_argument("--commercial", help="Placement props JSON for a finished commercial")
     ap.add_argument("--out", help="Output mp4 for --commercial")
     ap.add_argument("--background", help="Rendered background mp4 to reuse under --commercial")
+    ap.add_argument("--audio", help="Optional WAV/MP3 voiceover track to mux into --commercial")
     ap.add_argument("--fps", type=int, default=24)
     ap.add_argument("--max-frames", type=int, default=0, help="Smoke-test cap per background")
     args = ap.parse_args()
@@ -702,7 +714,7 @@ def main():
         if isinstance(props, dict) and "commercial" in props:
             props = props["commercial"]
         out = args.out or "out/stock-commercial.mp4"
-        render_commercial(props, out, background_path=args.background, fps=args.fps)
+        render_commercial(props, out, background_path=args.background, fps=args.fps, audio_path=args.audio)
         print(f"commercial written: {out}")
         return 0
 
