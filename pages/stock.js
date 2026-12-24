@@ -429,13 +429,11 @@ export default function StockPage() {
 
   async function postVideoDraft(items, stockCommercial, mediaOptions = {}) {
     setMakeVideoError(""); setMakeVideoMessage("");
-    const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
     const res = await authedFetch("/api/video-drafts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         items,
-        channel,
         format: "short",
         ...(mediaOptions.voiceoverEnabled !== undefined ? { voiceoverEnabled: mediaOptions.voiceoverEnabled } : {}),
         ...(mediaOptions.captionsEnabled !== undefined ? { captionsEnabled: mediaOptions.captionsEnabled } : {}),
@@ -446,7 +444,8 @@ export default function StockPage() {
     });
     const data = await res.json();
     if (!res.ok || data.ok === false) throw new Error(data.error || "Could not create video draft.");
-    setMakeVideoMessage(`Video draft created: ${data.draft.title}. Go to Video Drafts to choose a channel and approve.`);
+    const chLabel = data.draft?.channel?.name ? ` (${data.draft.channel.name})` : "";
+    setMakeVideoMessage(`Video draft created: ${data.draft.title}${chLabel}. Go to Video Drafts to review and approve.`);
     if (makeVideoChoice && makeVideoChoice.source === "ticked") setTickedSkus([]);
     return data.draft;
   }

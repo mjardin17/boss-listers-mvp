@@ -208,13 +208,12 @@ export default function CardBrainPage() {
     if (items.length === 0) { setVideoError("No confirmed, sellable cards in this batch."); return; }
     setVideoBusy(true); setVideoError(""); setVideoMessage("");
     try {
-      // Default channel by niche: trading cards -> Cards channel.
-      const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
+      // Channel resolves server-side through lib/channelVideos.js (so renamed
+      // Cards channel names in settings are picked up automatically).
       const data = await request("/api/video-drafts", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           items,
-          channel,
           format: "short",
           ...(mediaOptions?.voiceoverEnabled !== undefined ? { voiceoverEnabled: mediaOptions.voiceoverEnabled } : {}),
           ...(mediaOptions?.captionsEnabled !== undefined ? { captionsEnabled: mediaOptions.captionsEnabled } : {}),
@@ -223,7 +222,8 @@ export default function CardBrainPage() {
         }),
       });
       setVideoDraft(data.draft);
-      setVideoMessage(`Video draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
+      const chLabel = data.draft?.channel?.name ? ` · ${data.draft.channel.name}` : "";
+      setVideoMessage(`Video draft created: ${data.draft.title} (${data.draft.items.length} items${chLabel}). Go to Video Drafts to review and approve.`);
     } catch (e) { setVideoError(e instanceof Error ? e.message : "Could not create video draft."); throw e; }
     finally { setVideoBusy(false); }
   }
@@ -231,12 +231,10 @@ export default function CardBrainPage() {
   async function createStockVideoDraft({ items, voiceoverEnabled, captionsEnabled, ...stockCommercial }: { items: any[]; backgroundId: string; mode: string; bannerMode: string; voiceoverEnabled?: boolean; captionsEnabled?: boolean; voice?: string; captionStyle?: any }) {
     setVideoBusy(true); setVideoError(""); setVideoMessage("");
     try {
-      const channel = { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
       const data = await request("/api/video-drafts", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           items,
-          channel,
           format: "short",
           ...(voiceoverEnabled !== undefined ? { voiceoverEnabled } : {}),
           ...(captionsEnabled !== undefined ? { captionsEnabled } : {}),
@@ -246,7 +244,8 @@ export default function CardBrainPage() {
         }),
       });
       setVideoDraft(data.draft);
-      setVideoMessage(`Stock commercial draft created: ${data.draft.title} (${data.draft.items.length} items). Go to Video Drafts to choose a channel and approve.`);
+      const chLabel = data.draft?.channel?.name ? ` · ${data.draft.channel.name}` : "";
+      setVideoMessage(`Stock commercial draft created: ${data.draft.title} (${data.draft.items.length} items${chLabel}). Go to Video Drafts to review and approve.`);
     } catch (e) { setVideoError(e instanceof Error ? e.message : "Could not create stock commercial draft."); throw e; }
     finally { setVideoBusy(false); }
   }

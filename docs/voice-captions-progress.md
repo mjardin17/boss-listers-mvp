@@ -77,7 +77,16 @@ Branch: `feat/card-showcase-mode`
   - Extended `make_video_draft` with `voiceoverEnabled`, `captionsEnabled`, `voice`, and `captionStyle`, and added `set_voice_captions` action to `video_draft_manage`.
 - Added `tests/videoMuxAndControls.test.js` and verified with `npm run typecheck` (0 errors) and `npm test` (2203/2203 Node + 13/13 Python passing).
 
+### Step 5 — Channel Routing Check
+- Fixed real routing gaps without hard-coding renamed channel names (defaults remain `"Cards"` and `"Diecast"` in `lib/channelVideos.js`):
+  - Added `resolveChannelForItems(items)` in `lib/channelVideos.js` so card items route via the saved Cards channel record and die-cast items route via the saved Diecast channel record — automatically carrying whatever names Joshua saves in settings (e.g., Outpost Card Vault / Outpost Diecast).
+  - Updated `lib/videoDraft.js` (`createDraft` + null-safe `buildScript`) and `pages/api/video-drafts/index.js` to resolve default channels through `lib/channelVideos.js` instead of hard-coding `"Cards"` / `"Diecast"` strings.
+  - Fixed `pages/stock.js` (which previously hard-coded `{ name: "Cards" }` for every item, even die-cast cars!) and `app/card-brain/page.tsx` so both route through `lib/channelVideos.js` server-side.
+  - Updated Buddy `make_video_draft` (`lib/buddy/tools.ts`) to resolve channels through `listVideoChannels` + `getVideoCategoryMapping` by `group` and `niche`.
+  - Updated `/video-drafts` (`app/video-drafts/page.tsx`) to clearly show `Channel: <chosen channel>` on every draft card.
+- Added `tests/channelRoutingCheck.test.js` verifying default routing, renamed-channel routing ("Outpost Card Vault" / "Outpost Diecast" via settings, never hard-coded in source), title-only die-cast detection, unmapped "other" items, Buddy `make_video_draft`, and UI channel display.
+- Verified with `npm run typecheck` (0 errors) and `npm test` (2205/2205 Node + 13/13 Python passing).
+
 ## NEXT
 
-- **Step 5 — Channel Routing Check**: confirm a card item routes to Cards and a die-cast item routes to Diecast through `lib/channelVideos.js` (without hard-coding renamed channel names) and confirm the video draft displays the chosen channel.
 - **Final Verification**: prove one real end-to-end render with Kokoro voiceover + burned-in captions (inspect output MP4: video stream, audio stream, non-silent) and load `/stock`, `/video-drafts`, `/command`.

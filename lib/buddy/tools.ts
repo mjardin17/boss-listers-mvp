@@ -2553,6 +2553,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
 
     const format = option === "stock" ? "short" : a.format === "walkthrough" ? "walkthrough" : "short";
     const channels = deps.listVideoChannels ? await deps.listVideoChannels() : [];
+    const categoryMapping: Record<string, string> = deps.getVideoCategoryMapping
+      ? await deps.getVideoCategoryMapping().catch(() => ({} as Record<string, string>))
+      : {};
     const requestedChannel = typeof a.channel === "string" ? a.channel.trim() : a.channel?.name ? String(a.channel.name).trim() : "";
     let chosenChannel: any = null;
     if (requestedChannel) {
@@ -2564,11 +2567,26 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
             String(c.id || "") === requestedChannel,
         ) || { name: requestedChannel, niche: requestedChannel.toLowerCase(), group: requestedChannel, status: "not_connected" };
     } else {
-      const firstCat = detectStockCategory(draftItems[0]);
-      if (firstCat === "cards") {
-        chosenChannel = channels.find((c: any) => c.niche === "cards" || c.name === "Cards") || { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
-      } else if (firstCat === "diecast") {
-        chosenChannel = channels.find((c: any) => c.niche === "diecast" || c.name === "Diecast") || { name: "Diecast", niche: "diecast", group: "Diecast", status: "not_connected" };
+      const first = draftItems[0] || {};
+      const firstCat = detectStockCategory(first);
+      const rawKey = String(first.category || first.lane || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_");
+      const mappedGroup =
+        categoryMapping[rawKey] ||
+        (firstCat === "cards"
+          ? categoryMapping.trading_cards || "Cards"
+          : firstCat === "diecast"
+            ? categoryMapping.diecast || "Diecast"
+            : null);
+      if (mappedGroup) {
+        const wantGroup = String(mappedGroup).toLowerCase();
+        chosenChannel =
+          channels.find((c: any) => String(c.group || "").toLowerCase() === wantGroup) ||
+          channels.find((c: any) => String(c.niche || "").toLowerCase() === firstCat) ||
+          channels.find((c: any) => String(c.name || "").toLowerCase() === wantGroup) ||
+          { name: mappedGroup, niche: firstCat, group: mappedGroup, status: "not_connected" };
       } else {
         chosenChannel = channels[0] || { name: "Main", niche: "general", group: "Main", status: "not_connected" };
       }

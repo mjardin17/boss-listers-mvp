@@ -4,6 +4,7 @@
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
 const { createDraft, listDrafts } = require("../../../lib/videoDraft");
+const { resolveChannelForItems } = require("../../../lib/channelVideos");
 
 export const config = { api: { bodyParser: { sizeLimit: "2mb" } }, maxDuration: 60 };
 
@@ -31,13 +32,11 @@ export default async function handler(req, res) {
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ ok: false, error: "At least one item is required." });
     }
-    if (!channel || !channel.name) {
-      return res.status(400).json({ ok: false, error: "A channel is required." });
-    }
+    const resolvedChannel = channel && channel.name ? channel : await resolveChannelForItems(items);
 
     const draft = await createDraft({
       items,
-      channel,
+      channel: resolvedChannel || null,
       format: format || "short",
       tenantId,
       ownerUserId: session.userId,

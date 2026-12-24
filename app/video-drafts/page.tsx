@@ -330,7 +330,12 @@ export default function VideoDraftsPage() {
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold">{draft.title}</p>
-                        <p className="text-xs text-zinc-400">{draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} · {ch?.name || "channel not set"} · {ch?.connected ? "connected" : "not connected"}{rule?.channelGroup ? ` · routed: ${rule.channelGroup}` : ""}</p>
+                        <p className="text-xs text-zinc-400">
+                          {draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} ·{" "}
+                          <span className="font-semibold text-zinc-200">Channel: {ch?.name || "not set"}</span> ·{" "}
+                          {ch?.connected || (ch as any)?.status === "connected" ? "connected" : "not connected"}
+                          {rule?.channelGroup ? ` · group: ${rule.channelGroup}` : ""}
+                        </p>
                         {draft.scheduledFor && (
                           <p className="mt-1 text-xs font-semibold text-amber-300">
                             Scheduled slot: {draft.scheduledFor}{draft.calendarReason ? ` · ${draft.calendarReason}` : ""}
