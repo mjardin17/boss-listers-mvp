@@ -30,7 +30,9 @@ import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge"
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
 import { estimateShippingRisk } from "../liveMarket/shippingRiskModel";
+import { generateText as routerGenerateText } from "../assistant/providerRouter";
 const { readLoungeActivity } = require("./loungeActivity");
+const { writeSpokenScript } = require("../voiceScriptWriter");
 const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 const { buildVideoScoreboard } = require("../videoScoreboard");
 const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
@@ -221,6 +223,7 @@ export type BuddyDeps = {
   listVideoChannels?: () => Promise<any[]>;
   getVideoCategoryMapping?: () => Promise<Record<string, string>>;
   createVideoDraft?: (input: any) => Promise<any>;
+  writeSpokenScript?: (input: any) => Promise<any>;
   getVideoDraft?: (id: string) => Promise<any | null>;
   approveVideoDraft?: (id: string) => Promise<any | null>;
   declineVideoDraft?: (id: string, reason?: string) => Promise<any | null>;
@@ -539,6 +542,7 @@ export const BUDDY_TOOL_NAMES = [
   "stock_commercial_options",
   "stock_commercial_banner",
   "stock_commercial_styles",
+  "write_video_script",
   "make_video_draft",
   "video_drafts_list",
   "video_draft_manage",
@@ -615,6 +619,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   stock_commercial_options: ["/api/stock-commercials"],
   stock_commercial_banner: ["/api/stock-commercials"],
   stock_commercial_styles: ["/api/stock-commercials"],
+  write_video_script: ["/api/video-drafts"],
   make_video_draft: ["/api/video-drafts", "/api/social/make-commercial"],
   video_drafts_list: ["/api/video-drafts", "/api/video-drafts/[id]"],
   video_draft_manage: ["/api/video-drafts/[id]", "/api/video-drafts/[id]/variants"],
@@ -714,6 +719,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - stock_commercial_options {"category":"optional cards|comics|diecast|figures|other","sku":"optional stock sku","skus":["optional skus"]} : read-only view of the two Make video options ("Just this item" vs "Stock commercial"), categories, backgrounds and render status, current buy banner ("We buy cards") settings, My Styles, and optional placement preview check.
 - stock_commercial_banner {"action":"read|save","mode":"off|start-end|whole","category":"optional cards|comics|diecast|figures|other","text":"optional banner text like WE BUY CARDS","texts":{"cards":"WE BUY CARDS"},"contactLine":"optional contact line"} : read or save the "We buy cards" buy banner toggle and wording for stock commercials. Local draft setting only; never posts or spends.
 - stock_commercial_styles {"action":"list|save|delete","category":"optional category","styleId":"optional style id","name":"style name","backgroundId":"cards-holo-sweep-1","introText":"...","outroText":"...","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"..."} : list, save, or delete reusable My Styles presets for Stock commercials. Local setup only; never posts or spends.
+- write_video_script {"sku":"optional single stock sku","skus":["optional 1 to 6 skus"],"item":{...},"items":[{...}],"channel":"optional Cards|Diecast|Main","targetSeconds":25,"hookVariantIndex":0} : write a 15-45 second spoken voiceover script (hook first, real item facts only, plain closing line, plus 3 hook variants) using the free model router with a plain template fallback. Never invents prices, rarity, or sales, never posts, and blocks forbidden items.
 - make_video_draft {"option":"just|stock|local_commercial","sku":"optional single stock sku","skus":["optional 1 or 3-6 skus"],"groupId":"optional Lounge group id","format":"short|walkthrough","channel":"optional Cards|Diecast|Main","category":"optional cards|comics|diecast|figures|other","backgroundId":"optional background id","styleId":"optional style id","styleName":"optional style name","introText":"optional","outroText":"optional","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"optional","scheduledFor":"optional YYYY-MM-DD"} : create a draft video using the exact Make video options ("just" = Just this item/these items, "stock" = Stock commercial single or 3-6 item roundup, or "local_commercial" = local MP4 commercial file). Draft/local only — does not need a Confirm card, never publishes, and blocks forbidden items.
 - video_drafts_list {"draftId":"optional exact draft id","status":"optional drafting|ready_for_review|approved|declined|published|failed","kind":"optional stock-commercial","limit":20} : read-only list or inspect of video drafts in the queue (including stock commercials, tracked links, schedules, and per-site variants).
 - video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|generate_variants|approve_variant|preview_variant","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
@@ -2155,6 +2161,69 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         note: `Deleted saved style "${match.name}".`,
       },
     };
+  }
+  if (name === "write_video_script") {
+    const requestedSkus = [
+      ...(Array.isArray(a.skus) ? a.skus : []),
+      ...(a.sku ? [a.sku] : []),
+    ]
+      .map((s: any) => String(s || "").trim())
+      .filter(Boolean);
+    const scriptItems: any[] = [];
+    if (requestedSkus.length) {
+      const products = await deps.listProducts();
+      for (const sku of requestedSkus) {
+        const hit = products.find((p) => String(p.sku || "").toLowerCase() === sku.toLowerCase());
+        if (!hit) return { result: { error: `No stock item found with SKU "${sku}".` } };
+        if (isBlockedItem(hit)) {
+          return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+        }
+        scriptItems.push(hit);
+      }
+    } else if (Array.isArray(a.items) && a.items.length) {
+      for (const it of a.items) {
+        if (isBlockedItem(it)) {
+          return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+        }
+        scriptItems.push(it);
+      }
+    } else if (a.item && typeof a.item === "object") {
+      if (isBlockedItem(a.item)) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      scriptItems.push(a.item);
+    } else {
+      return { result: { error: "Give at least one stock sku, skus list, or real item to write a spoken script." } };
+    }
+
+    const channelInput =
+      typeof a.channel === "string" && a.channel.trim()
+        ? { name: a.channel.trim(), niche: a.channel.trim().toLowerCase() }
+        : a.channel && typeof a.channel === "object"
+          ? a.channel
+          : null;
+
+    try {
+      const writer = deps.writeSpokenScript
+        ? deps.writeSpokenScript
+        : (input: any) => writeSpokenScript({ ...input, generateText: routerGenerateText });
+      const script = await writer({
+        items: scriptItems,
+        channel: channelInput,
+        mode: a.mode || null,
+        targetSeconds: a.targetSeconds,
+        hookVariantIndex: a.hookVariantIndex,
+      });
+      return {
+        result: {
+          ok: true,
+          script,
+          note: `Wrote a ${script.estimatedSeconds}s ${script.mode} spoken script (${script.generatedBy}) using real item facts only. Nothing was posted.`,
+        },
+      };
+    } catch (err: any) {
+      return { result: { error: err?.message || "Could not write the spoken script." } };
+    }
   }
   if (name === "make_video_draft") {
     const rawOption = String(a.option || (a.stockCommercial === true || a.backgroundId || a.styleId || a.styleName ? "stock" : "just"))

@@ -2,9 +2,12 @@
 // Real data for the buddy: the signed-in tenant's products and orders.
 
 import type { BuddyDeps } from "./tools";
+import { generateText } from "../assistant/providerRouter";
 import { listItems } from "../intake/store";
 import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
+
+const { writeSpokenScript } = require("../voiceScriptWriter");
 
 const { createClient } = require("@supabase/supabase-js");
 const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
@@ -124,8 +127,14 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
     createVideoDraft: (input: any) =>
       createDraft({
         ...input,
+        generateText,
         tenantId,
         ownerUserId: userId,
+      }),
+    writeSpokenScript: (input: any) =>
+      writeSpokenScript({
+        ...input,
+        generateText,
       }),
     getVideoDraft: async (id: string) => {
       const draft = await getDraft(id);
