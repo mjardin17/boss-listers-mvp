@@ -191,6 +191,7 @@ export default function BatchIntake() {
     setOpen(data.item);
     setNotice("Photo updated in this draft. Your original uploads are untouched.");
     setEditingPhoto(null);
+    if (preview?.id === open.id) await loadPreview(open.id); // Step 5: eBay preview shows the edited photo
     await load();
   }
 
@@ -224,6 +225,7 @@ export default function BatchIntake() {
       setOpen(current);
     }
     setNotice(`Background applied to all ${current.photos.length} photos in this draft.`);
+    if (preview?.id === current.id) await loadPreview(current.id); // Step 5: eBay preview shows the edited photos
     await load();
   }
 

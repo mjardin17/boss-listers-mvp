@@ -47,6 +47,8 @@ export type IntakeItem = {
   id: string;
   tenantId: string;
   photos: string[];
+  /** Photo Studio Step 5: snapshot of `photos` before the first studio edit replaced one. Originals are always kept. */
+  originalPhotos?: string[];
   stage: IntakeStage;
   status: IntakeStatus;
   draft: IntakeDraft;
@@ -126,6 +128,24 @@ export function updateItem(tenantId: string, id: string, change: (item: IntakeIt
   next.log = next.log.slice(-MAX_LOG);
   writeAll([...all.slice(0, index), next, ...all.slice(index + 1)]);
   return next;
+}
+
+/**
+ * Photo Studio Step 5: swap one draft photo for its saved edited copy.
+ * The first replacement snapshots the current photos into `originalPhotos`
+ * (kept forever; later edits never overwrite that first snapshot). Returns
+ * null for a bad index/URL or unknown draft. Local store only — nothing is
+ * uploaded anywhere by this call.
+ */
+export function replaceItemPhoto(tenantId: string, id: string, photoIndex: number, photoUrl: unknown, now = new Date()): IntakeItem | null {
+  const urls = cleanPhotoUrls([photoUrl]);
+  if (!urls.length || !Number.isInteger(photoIndex) || photoIndex < 0) return null;
+  const item = getItem(tenantId, id);
+  if (!item || photoIndex >= item.photos.length) return null;
+  return updateItem(tenantId, id, (cur) => ({
+    photos: cur.photos.map((u, i) => (i === photoIndex ? urls[0] : u)),
+    originalPhotos: cur.originalPhotos && cur.originalPhotos.length ? cur.originalPhotos : [...cur.photos],
+  }), now);
 }
 
 export function withLog(item: IntakeItem, boss: string, text: string, provider?: string, now = new Date()): IntakeLog[] {
