@@ -14,6 +14,7 @@ const { buildTimedCaptions } = require("../captions");
 const { createClient } = require("@supabase/supabase-js");
 const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
+const { removeBackground: removePhotoBackgroundLocal } = require("../backgroundRemoval");
 const {
   InventorySyncService,
   runEbayInventorySync,
@@ -649,6 +650,23 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
           const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
           const today = localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
           return shippingSaver.decide(db, tenantId, today, planId, false);
+        }
+      : undefined,
+    removePhotoBackground: isOwner
+      ? async ({ photoUrl }: { photoUrl: string }) => {
+          const url = new URL(photoUrl);
+          if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only http(s) product photo URLs can be cut out.");
+          const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+          if (!res.ok) throw new Error(`Product photo download failed (${res.status}).`);
+          const buffer = Buffer.from(await res.arrayBuffer());
+          if (!buffer.length || buffer.length > 12 * 1024 * 1024) throw new Error("Product photo is empty or over 12 MB.");
+          const output = await removePhotoBackgroundLocal(buffer);
+          return {
+            provider: output.provider,
+            model: output.model || null,
+            coveragePct: output.coveragePct,
+            cutoutDataUrl: `data:image/png;base64,${output.transparent.toString("base64")}`,
+          };
         }
       : undefined,
     priceCheck: async (title: string) => {

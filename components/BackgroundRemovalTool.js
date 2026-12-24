@@ -136,7 +136,7 @@ export default function BackgroundRemovalTool({
           {processing ? "Removing background…" : "Remove background"}
         </button>
         <span style={{ fontSize: 12, opacity: 0.82 }}>
-          Creates a centered white-square preview and keeps the transparent PNG cutout.
+          Free local cutout (runs on this computer, nothing uploaded, no cost). Creates a centered white-square preview and keeps the transparent PNG cutout. Your original photo is never altered.
         </span>
       </div>
 

@@ -332,6 +332,8 @@ export type BuddyDeps = {
   declineWeeklyMission?: () => Promise<any>;
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
+  /** Free local background cutout of a product photo URL (Photo Studio Step 1). */
+  removePhotoBackground?: (input: { photoUrl: string }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -623,6 +625,7 @@ export const BUDDY_TOOL_NAMES = [
   "set_parcel",
   "propose_daily_photo",
   "propose_daily_short",
+  "photo_background_remove",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -736,6 +739,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   start_book_draft: ["/api/kdp/book-draft"],
   propose_daily_photo: ["/api/buddy/ads"],
   propose_daily_short: ["/api/social/post-video"],
+  photo_background_remove: ["/api/omni-lister/remove-bg"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -818,6 +822,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - set_parcel {"sku":"...","weightLb":1.2,"lengthIn":9,"widthIn":6,"heightIn":4} : save the real package weight and box size for an item so Shippo can price its labels; requires a Confirm card. Ask for these whenever a shipping plan says they are missing.
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
+- photo_background_remove {"sku":"..."} : free LOCAL cutout of that item's first real photo (rembg isnet-general-use/u2net on this computer; paid engines only if Joshua set his own key). Returns the transparent cutout; the original photo is never altered. No cost.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -3807,6 +3812,32 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         note: result?.soldCount
           ? "Real returned sold comps; verify item match before using."
           : "No verified eBay sold comps returned. No price invented.",
+      },
+    };
+  }
+  if (name === "photo_background_remove") {
+    const p = (await deps.listProducts()).find((x) => x.sku === String(a.sku));
+    if (!p) return { result: { error: "No item with that SKU. Search inventory first." } };
+    const photoUrl = (p as any).photos?.[0] || p.image_url || null;
+    if (!photoUrl) return { result: { error: `Item ${p.sku} has no photo to cut out.` } };
+    if (!deps.removePhotoBackground)
+      return {
+        result: {
+          sku: p.sku,
+          available: false,
+          note: "Free local background removal is not configured on this server (install rembg: pip install -r scripts/requirements-bg-removal.txt). No paid engine was used.",
+        },
+      };
+    const cutout = await deps.removePhotoBackground({ photoUrl: String(photoUrl) });
+    return {
+      result: {
+        sku: p.sku,
+        title: p.title,
+        provider: cutout?.provider || null,
+        model: cutout?.model || null,
+        coverage_pct: cutout?.coveragePct ?? null,
+        cutoutDataUrl: cutout?.cutoutDataUrl || null,
+        note: "Free local cutout; the original photo is unchanged and only the background was removed. No cost, nothing posted.",
       },
     };
   }

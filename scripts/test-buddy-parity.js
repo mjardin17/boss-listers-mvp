@@ -111,6 +111,8 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.ok(coveredByRoute["/api/stock"].includes("propose_approve_draft"));
   // Step 2 item 5 (card-draft-preview) and Step 3 (video, stock commercials, calendar, eBay listing video)
   assert.deepEqual(coveredByRoute["/api/channels/ebay/card-draft-preview"], ["card_draft_preview"]);
+  // JOB-PHOTO-STUDIO Step 1: free local background removal
+  assert.deepEqual(coveredByRoute["/api/omni-lister/remove-bg"], ["photo_background_remove"]);
   assert.ok(coveredByRoute["/api/stock-commercials"].includes("stock_commercial_options"));
   assert.ok(coveredByRoute["/api/stock-commercials"].includes("stock_commercial_banner"));
   assert.ok(coveredByRoute["/api/stock-commercials"].includes("stock_commercial_styles"));

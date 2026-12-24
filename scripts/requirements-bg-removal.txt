@@ -1,0 +1,7 @@
+# Free local background removal (Photo Studio Step 1) — CPU only, no GPU.
+# Install once:  pip install -r scripts/requirements-bg-removal.txt
+# rembg downloads the chosen Apache-2.0 model (isnet-general-use by default,
+# or u2net when REMBG_MODEL=u2net) once on first use, then reuses the cache.
+rembg[cpu]
+Pillow
+numpy
