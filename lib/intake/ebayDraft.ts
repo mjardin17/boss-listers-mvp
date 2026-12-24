@@ -6,6 +6,7 @@
 // that posts from stock, so what is shown here is what would be sent. The payload is only
 // returned when there are no problems, so a half-finished listing can never be posted from it.
 
+import crypto from "node:crypto";
 import type { IntakeDraft, IntakeItem } from "./store";
 
 const { EbayConnector } = require("../channels/apiConnectors");
@@ -14,6 +15,7 @@ const { conditionFromId } = require("../ebayCondition");
 const { findBlockedListing } = require("../listingGuards");
 const { checkBlockedItem } = require("../blockedItems");
 const { bannedWords } = require("../listofa/vero");
+const { savedShippingPolicyId } = require("../ebaySettings");
 const { categoryRules, resolvePolicies } = require("../ebayPublishInputs");
 const { TITLE_MAX_CHARS, MAX_PICTURES_PER_LISTING } = require("./ebayLimits");
 
@@ -34,9 +36,12 @@ export type EbayPolicies = {
   fulfillment_policy_id: string; payment_policy_id: string; return_policy_id: string; merchant_location_key: string;
   names?: { shipping: string; payment: string; returns: string };
   needs_weight?: boolean;
-  /** How the shipping policy was picked, and the names of the ones that were not. */
-  shipping_choice?: { why: "only" | "default" | "first"; others: string[] };
+  /** How the shipping policy was picked, and every one eBay returned. "gone": the saved one no longer exists. */
+  shipping_choice?: { why: "saved" | "gone" | "only" | "default" | "first"; options: { id: string; name: string; by_weight: boolean }[] };
 };
+
+/** What EbayConnector.createListing() is given. It builds `payload` from exactly this. */
+export type EbaySend = { product: Record<string, unknown>; policies: EbayPolicies };
 
 export type EbayDryRun = {
   ok: boolean;
@@ -51,9 +56,13 @@ export type EbayDryRun = {
     policies: { shipping: string; payment: string; returns: string } | null;
     /** Plain words about the shipping policy: why this one, and whether it charges by weight. */
     shippingNotes: string[];
+    /** The shipping policies on the eBay account, the one used now, and whether Joshua picked it. */
+    shipping: { options: { id: string; name: string; by_weight: boolean }[]; id: string | null; saved: boolean };
   };
   /** The exact eBay request bodies. Null until every problem is fixed. */
   payload: { inventory_item: Record<string, unknown>; offer: Record<string, unknown> } | null;
+  /** Null until every problem is fixed, like the payload. */
+  send: EbaySend | null;
 };
 
 // eBay Inventory API limits.
@@ -195,8 +204,11 @@ const POLICY_KEYS = Object.keys(POLICY_WORDS) as (keyof EbayPolicies)[];
 /** Never lets a shipping policy be picked quietly: says why this one, and what it left out. */
 function aboutShipping(policies: EbayPolicies | null): string[] {
   if (!policies) return [];
-  const { why, others = [] } = policies.shipping_choice || {};
+  const { why, options = [] } = policies.shipping_choice || {};
+  const others = options.filter((o) => o.id !== policies.fulfillment_policy_id).map((o) => o.name);
+  if (why === "gone") return ["The one you picked is no longer on your eBay account."];
   return [
+    why === "saved" ? "You picked it for all drafts." : "",
     why === "only" ? "It is the only shipping policy on your eBay account." : "",
     why === "default" ? "It is the one eBay marks as your default." : "",
     why === "first" ? "eBay did not mark a default, so this is the first one it returned." : "",
@@ -224,10 +236,14 @@ export async function buildEbayDryRun(
   const show: EbayDryRun["show"] = {
     title, description, price, quantity: 1, photos, categoryId, categoryName: clean(draft.category) || null,
     condition: null, details: [], policies: facts.policies?.names || null, shippingNotes: aboutShipping(facts.policies || null),
+    shipping: {
+      options: facts.policies?.shipping_choice?.options || [], id: facts.policies?.fulfillment_policy_id || null,
+      saved: facts.policies?.shipping_choice?.why === "saved",
+    },
   };
 
   if (isBlocked(item, sku)) {
-    return { ok: false, problems: [{ field: "blocked", text: "This item is on your never-list. It can't be posted." }], notes, show, payload: null };
+    return { ok: false, problems: [{ field: "blocked", text: "This item is on your never-list. It can't be posted." }], notes, show, payload: null, send: null };
   }
   if (item.status !== "approved") problems.push({ field: "approval", text: "You have not approved this draft yet." });
   const banned = bannedWords([title, description, draft.brand, ...Object.values(draft.specifics || {})].join(" | "));
@@ -257,26 +273,41 @@ export async function buildEbayDryRun(
     const message = clean(facts.policiesError?.message) || "no answer";
     const missing = POLICY_KEYS.filter((k) => message.includes(k)).map((k) => POLICY_WORDS[k]);
     problems.push({ field: "shipping", text: missing.length ? `Your eBay account still needs ${missing.join(" and ")}.` : `Could not read your eBay shipping and return settings. (${message})` });
+  } else if (policies.shipping_choice?.why === "gone") {
+    problems.push({ field: "shipping", text: "The shipping policy you picked for all drafts is no longer on your eBay account. Pick another one." });
   } else if (policies.needs_weight) {
     problems.push({ field: "shipping", text: `Your eBay shipping policy "${policies.names?.shipping}" charges by weight, and this draft has no weight. Use a flat or free shipping policy.` });
   }
 
-  if (problems.length) return { ok: false, problems, notes, show, payload: null };
-  const run = await new EbayConnector().createListing({
+  if (problems.length) return { ok: false, problems, notes, show, payload: null, send: null };
+  const product = {
     sku, title, description, price, quantity: 1, category_id: categoryId, image_urls: photos, aspects,
     condition: CONDITION_ENUM[condition.id as string], condition_descriptors: condition.descriptors,
-  }, policies, { dryRun: true });
+  };
+  const run = await new EbayConnector().createListing(product, policies, { dryRun: true });
   if (!run.ready_for_live) {
     const missing = POLICY_KEYS.filter((k) => run.missing.includes(`policies.${k}`)).map((k) => POLICY_WORDS[k]);
-    return { ok: false, problems: [{ field: "shipping", text: `Your eBay account still needs ${missing.join(" and ")}.` }], notes, show, payload: null };
+    return { ok: false, problems: [{ field: "shipping", text: `Your eBay account still needs ${missing.join(" and ")}.` }], notes, show, payload: null, send: null };
   }
-  return { ok: true, problems, notes, show, payload: run.payloads };
+  return { ok: true, problems, notes, show, payload: run.payloads, send: { product, policies: policies as EbayPolicies } };
+}
+
+/**
+ * What the screen gets. `check` is a fingerprint of the exact eBay request: posting sends it back,
+ * so what goes live is what was shown, or nothing.
+ */
+export function previewOf({ ok: ready, problems, notes, show, payload }: EbayDryRun) {
+  const check = payload ? crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex") : null;
+  return { ready, problems, notes, show, check };
 }
 
 /** The two things this reads from eBay. There is nothing here that can create or change a listing. */
 export type EbayReads = { rules?: (categoryId: string) => Promise<EbayRules>; policies?: (tenantId: string) => Promise<EbayPolicies> };
 
-const readPolicies = async (tenantId: string): Promise<EbayPolicies> => resolvePolicies(await new EbayConnector()._getAccessToken(tenantId), { useDefaultShipping: true });
+const readPolicies = async (tenantId: string): Promise<EbayPolicies> => resolvePolicies(
+  await new EbayConnector()._getAccessToken(tenantId),
+  { useDefaultShipping: true, savedShippingId: savedShippingPolicyId(tenantId) },
+);
 
 /** The dry run Joshua sees: reads eBay's rules and his own policies (free, read-only), then builds. */
 export async function dryRunEbayDraft(item: IntakeItem, reads: EbayReads = {}): Promise<EbayDryRun> {

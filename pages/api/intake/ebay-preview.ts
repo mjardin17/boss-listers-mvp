@@ -3,7 +3,7 @@
 // changed or posted, on eBay or on any other site.
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getItem } from "../../../lib/intake/store";
-import { dryRunEbayDraft } from "../../../lib/intake/ebayDraft";
+import { dryRunEbayDraft, previewOf } from "../../../lib/intake/ebayDraft";
 
 const { requireSession } = require("../../../lib/requireSession");
 
@@ -18,6 +18,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const item = getItem(session.tenantId, String(req.query.id || ""));
   if (!item) return res.status(404).json({ ok: false, error: "No such draft." });
   if (item.status !== "approved") return res.status(409).json({ ok: false, error: "Approve this draft first." });
-  const { ok: ready, problems, notes, show } = await dryRunEbayDraft(item);
-  return res.status(200).json({ ok: true, preview: { ready, problems, notes, show } });
+  return res.status(200).json({ ok: true, preview: previewOf(await dryRunEbayDraft(item)) });
 }
