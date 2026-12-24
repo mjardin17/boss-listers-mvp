@@ -24,6 +24,7 @@ export type Product = {
 };
 
 import type { IntakeItem } from "../intake/store";
+import { dryRunEbayDraft, previewOf, type EbayPolicies, type EbayReads } from "../intake/ebayDraft";
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
@@ -32,11 +33,20 @@ const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 const { buildVideoScoreboard } = require("../videoScoreboard");
 const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
 const { buildWeeklyMission } = require("../weeklyMission");
+const { findBlockedListing } = require("../listingGuards");
 
 export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
+  /** Optional read-only eBay client overrides for Lounge draft preview/post dry-runs. */
+  ebayReads?: EbayReads;
+  /** Read the tenant's saved eBay shipping policy id (lib/ebaySettings.savedShippingPolicyId). */
+  getSavedShippingPolicyId?: () => string | null;
+  /** Save the tenant's eBay shipping policy id locally (lib/ebaySettings.saveShippingPolicyId). */
+  saveShippingPolicyId?: (policyId: string) => void;
+  /** Read the tenant's eBay shipping policy options (same read-only resolvePolicies path as ebayDraft). */
+  readEbayPolicies?: () => Promise<EbayPolicies>;
   listVideoDrafts?: () => Promise<any[]>;
   listVideoLinks?: () => Promise<any[]>;
   /** Real per-post video stats from Shelfline (views, likes, comments, watch time). */
@@ -74,6 +84,16 @@ export type ProposedAction =
   | { type: "daily_social_post"; sku: string; title: string; summary: string }
   | { type: "tiktok_inbox_short"; sku: string; title: string; summary: string }
   | { type: "kdp_book_draft"; kind: string; summary: string }
+  | {
+      type: "lounge_ebay_post";
+      intakeId: string;
+      check: string;
+      title: string;
+      price: string | null;
+      category: string | null;
+      shipping: string | null;
+      summary: string;
+    }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = {
@@ -113,6 +133,9 @@ export const BUDDY_TOOL_NAMES = [
   "lounge_activity",
   "send_to_lounge",
   "propose_lounge_action",
+  "lounge_ebay_preview",
+  "ebay_shipping_policy",
+  "propose_lounge_ebay_post",
   "inventory_summary",
   "inventory_search",
   "broken_listings",
@@ -150,6 +173,9 @@ export type BuddyToolName = (typeof BUDDY_TOOL_NAMES)[number];
  */
 export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>> = {
   propose_lounge_action: ["/api/intake/decide"],
+  lounge_ebay_preview: ["/api/intake/ebay-preview"],
+  ebay_shipping_policy: ["/api/intake/ebay-shipping"],
+  propose_lounge_ebay_post: ["/api/intake/ebay-post"],
   propose_post: [
     "/api/inventory/post-to-platforms",
     "/api/channels/ebay/create-listing",
@@ -189,6 +215,9 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - lounge_activity {"limit":25} : read recent Buddy Lounge activity and AI notes (answers "what did the other AIs do today?").
 - send_to_lounge {"who":"any builder"} : hand this to the other AIs when Josh wants something you have no tool for, such as building or fixing an app, research, or checking a website. His exact words are sent. Never use it for stock, sales, prices, orders or listings.
 - propose_lounge_action {"id":"exact Lounge item id","operation":"approve|reject|move|price","stage":"identify|listing|price|draft","price":12.50} : propose one change to a named Lounge item. Josh must press Confirm; nothing changes before then. Never use this to post a listing.
+- lounge_ebay_preview {"id":"exact Lounge item id"} : read-only preview of what eBay will show for one approved Lounge draft (title, price, category, condition, specifics, photos, shipping policy, and any problems eBay would refuse). Creates or posts nothing.
+- ebay_shipping_policy {"policyId":"optional eBay shipping policy id"} : with no policyId, reads the saved shipping policy choice and available eBay shipping policies; with a policyId, saves that shipping policy locally for all Lounge drafts (eBay is not changed).
+- propose_lounge_ebay_post {"id":"exact Lounge item id"} : dry-run check and prepare ONE Confirm card to put an approved Lounge draft live on eBay only. Never auto-posts, never touches any other site, and never allows blocked items.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
@@ -280,6 +309,165 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           action: proposed.action,
         }
       : { result: { error: proposed.error } };
+  }
+  if (name === "lounge_ebay_preview") {
+    if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
+    const id = String(a.id || "").trim();
+    const item = (await deps.listLoungeItems()).find((entry) => entry.id === id) || null;
+    if (!item) return { result: { error: "No such draft. Search the Lounge first." } };
+    if (item.status !== "approved") return { result: { error: "Approve this draft first." } };
+    const dry = await dryRunEbayDraft(item, deps.ebayReads);
+    const preview = previewOf(dry);
+    return {
+      result: {
+        id: item.id,
+        alreadyListed: Boolean(item.ebayListing),
+        ebayListing: item.ebayListing || null,
+        preview,
+        note: preview.ready
+          ? "Read-only preview of what eBay will show. Nothing has been posted."
+          : "Read-only preview of what eBay will show. Fix the listed problems before posting; nothing has been posted.",
+      },
+    };
+  }
+  if (name === "ebay_shipping_policy") {
+    const wantsSave = Object.prototype.hasOwnProperty.call(a, "policyId") || a.action === "save";
+    if (wantsSave) {
+      const policyId = String(a.policyId ?? "").trim();
+      if (!/^[\w-]{1,64}$/.test(policyId)) {
+        return { result: { error: "Pick a shipping policy first." } };
+      }
+      if (!deps.saveShippingPolicyId) {
+        return { result: { error: "Shipping policy settings are not available right now." } };
+      }
+      try {
+        deps.saveShippingPolicyId(policyId);
+      } catch {
+        return { result: { error: "Could not save your shipping choice. Nothing changed." } };
+      }
+      return {
+        result: {
+          ok: true,
+          savedPolicyId: policyId,
+          note: "Saved this eBay shipping policy for all Lounge drafts. Saved here only; eBay is not changed.",
+        },
+      };
+    }
+    if (!deps.getSavedShippingPolicyId) {
+      return { result: { error: "Shipping policy settings are not available right now." } };
+    }
+    let savedPolicyId: string | null = null;
+    try {
+      savedPolicyId = deps.getSavedShippingPolicyId();
+    } catch (err: any) {
+      return { result: { error: err?.message || "Could not read your saved shipping choice." } };
+    }
+    if (!deps.readEbayPolicies) {
+      return {
+        result: {
+          savedPolicyId,
+          options: [],
+          note: "Read your saved local shipping policy choice. Pass policyId to save one locally; eBay is not changed.",
+        },
+      };
+    }
+    try {
+      const policies = await deps.readEbayPolicies();
+      return {
+        result: {
+          savedPolicyId,
+          activePolicyId: policies?.fulfillment_policy_id || null,
+          activePolicyName: policies?.names?.shipping || null,
+          saved: policies?.shipping_choice?.why === "saved",
+          why: policies?.shipping_choice?.why || null,
+          needsWeight: Boolean(policies?.needs_weight),
+          options: policies?.shipping_choice?.options || [],
+          note: "Read-only lookup. Pass policyId to save one for all Lounge drafts (saved here only; eBay is not changed).",
+        },
+      };
+    } catch (err: any) {
+      return {
+        result: {
+          savedPolicyId,
+          options: [],
+          warning: `Could not read your eBay shipping policies right now (${err?.message || "no answer"}).`,
+          note: "Read your saved local shipping policy choice only; eBay was not changed.",
+        },
+      };
+    }
+  }
+  if (name === "propose_lounge_ebay_post") {
+    if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
+    const id = String(a.id || "").trim();
+    const item = (await deps.listLoungeItems()).find((entry) => entry.id === id) || null;
+    if (!item) return { result: { error: "No such draft. Search the Lounge first." } };
+    if (item.ebayListing) {
+      return {
+        result: {
+          alreadyListed: true,
+          ebayListing: item.ebayListing,
+          note: "This draft is already listed on eBay. Nothing else was posted.",
+        },
+      };
+    }
+    if (item.status !== "approved") return { result: { error: "Approve this draft first." } };
+    const sku = item.sku || `IN-${item.id.slice(0, 8).toUpperCase()}`;
+    if (
+      findBlockedListing({
+        title: item.draft?.title,
+        sku,
+        description: item.draft?.description,
+        condition: item.draft?.condition,
+        metadata: {
+          brand: item.draft?.brand,
+          category: item.draft?.category,
+          card: item.draft?.card,
+          specifics: item.draft?.specifics,
+        },
+      })
+    ) {
+      return {
+        result: {
+          ok: false,
+          ready: false,
+          error: "This item is on your never-list. It can't be posted.",
+        },
+      };
+    }
+    const dry = await dryRunEbayDraft(item, deps.ebayReads);
+    const preview = previewOf(dry);
+    if (!dry.ok || !preview.ready || !preview.check) {
+      return {
+        result: {
+          ok: false,
+          ready: false,
+          error: preview.problems[0]?.text || "Not posted. Fix the problems listed first.",
+          preview,
+        },
+      };
+    }
+    const categoryLabel = preview.show.categoryId
+      ? `${preview.show.categoryName || "eBay category"} (${preview.show.categoryId})`
+      : "eBay";
+    const shippingLabel = preview.show.policies?.shipping || "saved shipping policy";
+    return {
+      result: {
+        ok: true,
+        id: item.id,
+        preview,
+        note: "Confirm card shown to Josh. Nothing has been posted yet; it will go live on eBay only after Confirm.",
+      },
+      action: {
+        type: "lounge_ebay_post",
+        intakeId: item.id,
+        check: preview.check,
+        title: preview.show.title,
+        price: preview.show.price,
+        category: categoryLabel,
+        shipping: shippingLabel,
+        summary: `Post "${preview.show.title}" live on eBay only at $${preview.show.price} (${categoryLabel}; shipping: ${shippingLabel}). Buyers can buy it right away. It goes to eBay only.`,
+      },
+    };
   }
   if (name === "broken_listings") {
     const repair = await buildBrokenListingRepairs(await deps.listProducts(), deps.priceCheck);

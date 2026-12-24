@@ -12,12 +12,15 @@ import { normalizePlatforms, POST_PLATFORMS } from "../../../lib/buddy/tools";
 import { isPhoneCommandAction } from "../../../lib/assistant/phoneCommand";
 import { applyLoungeAction, type LoungeProposal } from "../../../lib/buddy/lounge";
 import { getItem, updateItem } from "../../../lib/intake/store";
+import { postDraftToEbay } from "../../../lib/intake/ebayPost";
 import { runQueue } from "../../../lib/intake/pipeline";
 import { depsForIntake } from "../../../lib/intake/server";
 import { fetchSoldComps } from "../../../lib/compsIntelligence";
 import { validMargin } from "../../../lib/buddy/repricing";
 
 const { requireSession } = require("../../../lib/requireSession");
+const { findBlockedListing } = require("../../../lib/listingGuards");
+const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
 const { recordOutcome, recordFailureRule } = require("../../../lib/buddy/memory");
 const {
   getStockItem,
@@ -695,6 +698,53 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res
         .status(500)
         .json({ ok: false, error: "That Lounge change did not go through. Nothing was posted." });
+    }
+  }
+  if (action?.type === "lounge_ebay_post") {
+    const id = String(action.intakeId || "").trim();
+    const check = String(action.check || "").trim();
+    if (!id || !check) {
+      return res.status(400).json({ ok: false, error: "Preview this draft first before posting to eBay." });
+    }
+    try {
+      const item = getItem(session.tenantId, id);
+      if (!item) return res.status(404).json({ ok: false, error: "No such draft." });
+      const sku = item.sku || `IN-${item.id.slice(0, 8).toUpperCase()}`;
+      if (
+        findBlockedListing({
+          title: item.draft?.title,
+          sku,
+          description: item.draft?.description,
+          condition: item.draft?.condition,
+          metadata: {
+            brand: item.draft?.brand,
+            category: item.draft?.category,
+            card: item.draft?.card,
+            specifics: item.draft?.specifics,
+          },
+        })
+      ) {
+        return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+      }
+      if (!item.ebayListing && !(await gateTrialAction(session, res, "publish"))) return;
+      const out = await postDraftToEbay(session.tenantId, id, check);
+      if (out.posted) {
+        await recordTrialAction(session, "publish", out.body.item?.sku || id).catch((err: Error) =>
+          console.error("[buddy/confirm lounge_ebay_post] trial count", err.message),
+        );
+      }
+      const listing = out.body.item?.ebayListing;
+      const message = out.body.ok
+        ? out.posted
+          ? `Listed on eBay only: ${listing?.url || listing?.id || id}`
+          : `Already listed on eBay: ${listing?.url || listing?.id || id}`
+        : out.body.error || "Could not post to eBay.";
+      return res.status(out.status).json({ ...out.body, message });
+    } catch (err: any) {
+      console.error("[buddy/confirm lounge_ebay_post]", err?.message);
+      return res
+        .status(500)
+        .json({ ok: false, error: "Could not finish. Tap Post to eBay again: it checks eBay first and won't list it twice." });
     }
   }
   const sku = String(action?.sku || "");

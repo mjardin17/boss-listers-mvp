@@ -304,7 +304,7 @@ export function previewOf({ ok: ready, problems, notes, show, payload }: EbayDry
 /** The two things this reads from eBay. There is nothing here that can create or change a listing. */
 export type EbayReads = { rules?: (categoryId: string) => Promise<EbayRules>; policies?: (tenantId: string) => Promise<EbayPolicies> };
 
-const readPolicies = async (tenantId: string): Promise<EbayPolicies> => resolvePolicies(
+export const readEbayPolicies = async (tenantId: string): Promise<EbayPolicies> => resolvePolicies(
   await new EbayConnector()._getAccessToken(tenantId),
   { useDefaultShipping: true, savedShippingId: savedShippingPolicyId(tenantId) },
 );
@@ -314,7 +314,7 @@ export async function dryRunEbayDraft(item: IntakeItem, reads: EbayReads = {}): 
   const categoryId = clean(item.draft.ebayCategoryId);
   const [rules, policies] = await Promise.allSettled([
     categoryId ? (reads.rules || categoryRules)(categoryId) : Promise.resolve(null),
-    (reads.policies || readPolicies)(item.tenantId),
+    (reads.policies || readEbayPolicies)(item.tenantId),
   ]);
   return buildEbayDryRun(item, {
     rules: rules.status === "fulfilled" ? rules.value : null,

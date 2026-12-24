@@ -24,7 +24,21 @@ Branch: `feat/card-showcase-mode`
   - Live routes probed on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200), `/buddy-live` (HTTP 200).
   - Secret/PII scan across all Step 1 added/modified files: clean.
 
-## NEXT — Step 2: Lounge and Listing Tools
+## DONE — Lounge Draft to eBay Parity Fix (3 New Buddy Tools)
+
+- Extended the single Buddy tool registry in `lib/buddy/tools.ts` (`BUDDY_TOOL_NAMES` now 34 tools, `BUDDY_TOOL_ROUTES`, `TOOL_HELP`, `runTool`) and wired tenant deps in `lib/buddy/server.ts`, calling the exact same `lib/intake` and `lib/ebaySettings` functions used by the UI routes:
+  - `lounge_ebay_preview` -> `/api/intake/ebay-preview`: read-only preview of what eBay will show for one approved Lounge draft (`dryRunEbayDraft` + `previewOf`). Never posts or mutates anything.
+  - `ebay_shipping_policy` -> `/api/intake/ebay-shipping`: reads the saved shipping policy choice + available eBay shipping policies (read-only), or validates (`/^[\w-]{1,64}$/`) and saves the chosen `policyId` locally via `saveShippingPolicyId` (eBay is not changed).
+  - `propose_lounge_ebay_post` -> `/api/intake/ebay-post`: dry-runs the approved Lounge draft and prepares ONE Confirm card (`action.type === "lounge_ebay_post"`). Never auto-posts, never touches other sites, refuses unapproved/incomplete/already-listed drafts, and keeps Base Set 2 Charizard 4/130 blocked via `lib/listingGuards.js`.
+- Added `lounge_ebay_post` confirmation handling in `pages/api/buddy/confirm.ts` calling `postDraftToEbay` with the same `check` verification, `lib/listingGuards.js` block, `commandMode` rejection, and trial gate/record path as `pages/api/intake/ebay-post.ts`. Updated `lib/buddy/brain.ts`, `lib/buddy/turnData.js`, and `components/BuddyBubble.js`.
+- Updated `lib/buddy/parity.js` (added `COVERED_READ_ROUTES` and read-route support in `evaluateActionRouteParity`, keeping `MAX_MISSING_ACTION_ROUTES = 156` unchanged), `docs/buddy-parity.md` (218 action routes: 13 covered, 49 exempt, 156 missing; plus tracked read-only `/api/intake/ebay-preview`), and `scripts/test-buddy-parity.js`.
+- Added fake-client tests in `tests/buddyLoungeEbay.test.js` covering all three tools, Confirm-card posting (eBay only, no double-post, stale check 409, phone `commandMode` 403), and Base Set 2 Charizard 4/130 blocking.
+- Verified:
+  - `npm run typecheck`: passed with 0 errors.
+  - `npm test`: exit 0 (2145/2145 Node tests + 13/13 Python tests passed).
+  - Live routes loaded on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200).
+
+## NEXT — Step 2: Remaining Lounge and Listing Tools
 
 Extend `lib/buddy/tools.ts` (and `/api/buddy/confirm` where actions go live) so Buddy can perform the Lounge & Listing workflows using the exact same functions/routes the UI buttons call (preserving `lib/listingGuards.js`, suggest-never-set pricing unless Joshua gives the number, and a single Confirm card only for actions going live on a public site or spending money):
 

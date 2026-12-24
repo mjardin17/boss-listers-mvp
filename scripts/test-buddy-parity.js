@@ -36,13 +36,17 @@ test("every Buddy tool in BUDDY_TOOL_NAMES is documented in TOOL_HELP and regist
 });
 
 test("every action route in pages/api and app/api has a Buddy tool, a reasoned exemption, or a frozen Step-1 MISSING entry", () => {
-  const actionRoutes = parity.scanActionRoutes(root);
+  const apiRoutes = parity.scanApiRoutes(root);
+  const actionRoutes = apiRoutes.filter((r) => r.isAction);
+  const readRoutes = apiRoutes.filter((r) => !r.isAction);
   assert.ok(actionRoutes.length > 0, "Expected action routes in pages/api and app/api");
 
+  const coveredByRoute = tools.coveredActionRoutes();
   const result = parity.evaluateActionRouteParity({
     actionRoutes,
+    readRoutes,
     toolNames: tools.BUDDY_TOOL_NAMES,
-    coveredByRoute: tools.coveredActionRoutes(),
+    coveredByRoute,
   });
 
   assert.deepEqual(
@@ -88,6 +92,14 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
     `MISSING_ACTION_ROUTES (${result.missingCount}) exceeded Step-1 ceiling (${result.maxMissing}); new features must ship with a Buddy tool or exemption.`,
   );
   assert.equal(result.ok, true);
+
+  // Explicit check that the three Lounge-to-eBay routes point at their Buddy tools.
+  assert.deepEqual(coveredByRoute["/api/intake/ebay-preview"], ["lounge_ebay_preview"]);
+  assert.deepEqual(coveredByRoute["/api/intake/ebay-shipping"], ["ebay_shipping_policy"]);
+  assert.deepEqual(coveredByRoute["/api/intake/ebay-post"], ["propose_lounge_ebay_post"]);
+  for (const [route, expectedTools] of Object.entries(parity.COVERED_READ_ROUTES)) {
+    assert.deepEqual(coveredByRoute[route], expectedTools, `COVERED_READ_ROUTES mismatch for ${route}`);
+  }
 });
 
 test("parity check FAILS when a new action route has neither a Buddy tool nor a reasoned exemption", () => {
@@ -230,5 +242,8 @@ test("docs/buddy-parity.md lists every page in pages/ and app/ and every action 
 
   for (const route of Object.keys(parity.PARITY_EXEMPTIONS)) {
     assert.ok(doc.includes(`\`${route}\``), `docs/buddy-parity.md must document exempt route ${route}`);
+  }
+  for (const route of Object.keys(parity.COVERED_READ_ROUTES)) {
+    assert.ok(doc.includes(`\`${route}\``), `docs/buddy-parity.md must document covered read route ${route}`);
   }
 });

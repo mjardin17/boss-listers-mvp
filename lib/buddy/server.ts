@@ -3,6 +3,7 @@
 
 import type { BuddyDeps } from "./tools";
 import { listItems } from "../intake/store";
+import { readEbayPolicies } from "../intake/ebayDraft";
 
 const { createClient } = require("@supabase/supabase-js");
 const { listStock } = require("../supabaseInventory");
@@ -12,11 +13,15 @@ const { listVideoLinks } = require("../videoTracking");
 const shelfline = require("../shelflineClient");
 const { generateWeeklyMissionForTenant } = require("../weeklyMission");
 const { getMissionRecord } = require("../weeklyMissionStore");
+const { savedShippingPolicyId, saveShippingPolicyId } = require("../ebaySettings");
 
 export function depsForTenant(tenantId: string): BuddyDeps {
   return {
     listProducts: () => listStock(tenantId),
     listLoungeItems: async () => listItems(tenantId),
+    getSavedShippingPolicyId: () => savedShippingPolicyId(tenantId),
+    saveShippingPolicyId: (policyId: string) => saveShippingPolicyId(tenantId, policyId),
+    readEbayPolicies: () => readEbayPolicies(tenantId),
     listVideoDrafts: async () => listDrafts(tenantId, 200),
     listVideoLinks: async () => listVideoLinks({ tenantId }),
     listShelflineStats: async () => {

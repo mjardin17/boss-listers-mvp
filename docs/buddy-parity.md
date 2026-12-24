@@ -10,12 +10,12 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 12 | 21 | 10 | 21 |
 | Pages in `app/` | 22 | 1 | 2 | 0 | 19 |
-| Action routes in `pages/api/` | 190 | 11 | — | 46 | 133 |
+| Action routes in `pages/api/` | 192 | 13 | — | 46 | 133 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **216** | **11** | — | **49** | **156** |
+| **Total action routes** | **218** | **13** | — | **49** | **156** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **31**
-- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/`, **12** in `app/api/`
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **34**
+- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`), **12** in `app/api/`
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
 ### MISSING Action Routes by Planned Step
@@ -56,7 +56,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/channels/shopify-callback` | `pages/channels/shopify-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/tiktok-shop-callback` | `pages/channels/tiktok-shop-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/checker` | `pages/checker.js` | `open_page` | `open_page` only (action tools MISSING) |
-| `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `send_to_lounge` | COVERED (partial — see action routes) |
+| `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `send_to_lounge` | COVERED (partial — see action routes) |
 | `/connected-accounts` | `pages/connected-accounts.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/costs` | `pages/costs.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/creator` | `pages/creator.js` | MISSING | MISSING |
@@ -131,7 +131,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 ---
 
-## 3. Action Routes in `pages/api/` (190)
+## 3. Action Routes in `pages/api/` (192)
 
 | Action Route | Methods | File | Buddy Tool / Status |
 | --- | --- | --- | --- |
@@ -245,6 +245,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/intake/bulk` | POST | `pages/api/intake/bulk.ts` | MISSING (Step 2) — Bulk-add photo sets to Buddy Lounge intake. |
 | `/api/intake/combine` | POST | `pages/api/intake/combine.ts` | MISSING (Step 2) — Group named Lounge drafts into one variation listing draft. |
 | `/api/intake/decide` | POST | `pages/api/intake/decide.ts` | `propose_lounge_action` |
+| `/api/intake/ebay-post` | POST | `pages/api/intake/ebay-post.ts` | `propose_lounge_ebay_post` |
+| `/api/intake/ebay-shipping` | POST | `pages/api/intake/ebay-shipping.ts` | `ebay_shipping_policy` |
 | `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | MISSING (Step 2) — Edit, approve, or split Lounge variation group drafts. |
 | `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | MISSING (Step 2) — Apply matched eBay listing setup (title/category/condition/specifics) to a draft. |
 | `/api/intake/run` | POST | `pages/api/intake/run.ts` | MISSING (Step 2) — Advance queued Lounge items through intake pipeline. |
@@ -361,6 +363,14 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 ---
 
+## 4b. Tracked Read-Only API Routes Covered by Buddy Tools
+
+| Read Route | Methods | File | Buddy Tool |
+| --- | --- | --- | --- |
+| `/api/intake/ebay-preview` | GET | `pages/api/intake/ebay-preview.ts` | `lounge_ebay_preview` |
+
+---
+
 ## 5. Explicit Exemptions List (`PARITY_EXEMPTIONS` in `lib/buddy/parity.js`)
 
 Only routes that structurally cannot or must not be invoked as Buddy tools belong here: external webhooks, OAuth browser redirect callbacks, cron-secret scheduled triggers, server-to-server Empire OS / Outpost bridges, public buyer / Stripe payment checkout routes, and Buddy's own chat runtime plumbing.
@@ -426,6 +436,9 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `lounge_activity` (read-only / advisory / navigation / confirm-card helper)
 - `send_to_lounge` (read-only / advisory / navigation / confirm-card helper)
 - `propose_lounge_action` -> covers `/api/intake/decide`
+- `lounge_ebay_preview` -> covers `/api/intake/ebay-preview` (read-only)
+- `ebay_shipping_policy` -> covers `/api/intake/ebay-shipping`
+- `propose_lounge_ebay_post` -> covers `/api/intake/ebay-post`
 - `inventory_summary` (read-only / advisory / navigation / confirm-card helper)
 - `inventory_search` (read-only / advisory / navigation / confirm-card helper)
 - `broken_listings` (read-only / advisory / navigation / confirm-card helper)
