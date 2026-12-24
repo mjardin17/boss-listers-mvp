@@ -89,6 +89,7 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
   const userId = options.userId || null;
   const isOwner = isOwnerTenant(tenantId, process.env);
   return {
+    tenantId,
     listProducts: () => listStock(tenantId),
     listLoungeItems: async () => listItems(tenantId),
     listGroupDrafts: async () => listGroupDrafts(tenantId),

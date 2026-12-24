@@ -16,6 +16,8 @@ const { isHandGrouped } = require("../variationDrafts");
 export type GroupVariation = {
   /** Intake item id this variation represents. */
   itemId: string;
+  /** Stable eBay SKU saved when the option is posted. */
+  sku?: string;
   /** Buyer-facing choice name (e.g. '2024 Mainline #42', 'Lavender'). */
   name: string;
   /** Variation photo URL (https, from the Lounge upload). */
@@ -49,7 +51,7 @@ export type GroupDraft = {
   itemCount: number;
   /** One variation per item. */
   variations: GroupVariation[];
-  /** 'draft' | 'ready' | 'approved' — draft = still editing, ready = Joshua OK'd, approved = posted. */
+  /** 'draft' | 'ready' | 'approved' — ready = Joshua OK'd; approved also covers posted legacy data. */
   status: "draft" | "ready" | "approved";
   /** Only explicit hand-picked groups are eligible for the eBay variation preview. */
   handGrouped?: boolean;
@@ -60,7 +62,7 @@ export type GroupDraft = {
   categoryId?: string | null;
   condition?: string | null;
   specifics?: Record<string, string>;
-  ebayListing?: { id: string; url?: string; listedAt?: string } | null;
+  ebayListing?: { id: string; url?: string; listedAt?: string; groupKey?: string; offerIds?: Record<string, string>; endedAt?: string; inStock?: boolean; stockError?: string | null; check?: string } | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -98,6 +100,16 @@ export function getGroupDraftByKey(tenantId: string, groupKey: string): GroupDra
   return readAll().find((d) => d.tenantId === tenantId && d.groupKey === groupKey) || null;
 }
 
+/** Scoped update for confirmed eBay listing/option changes; never touches another tenant. */
+export function updateGroupDraft(tenantId: string, id: string, change: (draft: GroupDraft) => Partial<GroupDraft>): GroupDraft | null {
+  const all = readAll();
+  const index = all.findIndex((d) => d.tenantId === tenantId && d.id === id);
+  if (index < 0) return null;
+  const next = { ...all[index], ...change(all[index]), updatedAt: new Date().toISOString() };
+  writeAll([...all.slice(0, index), next, ...all.slice(index + 1)]);
+  return next;
+}
+
 /** Create a new group draft for a groupKey. Returns null if one already exists. */
 export function createGroupDraft(tenantId: string, groupKey: string, lane: string, title: string, setup: Partial<Pick<GroupDraft, "handGrouped" | "brand" | "variationAspect" | "description" | "category" | "categoryId" | "condition" | "specifics">> = {}): GroupDraft | null {
   const existing = getGroupDraftByKey(tenantId, groupKey);
@@ -120,12 +132,13 @@ export function createGroupDraft(tenantId: string, groupKey: string, lane: strin
 
 /** Add an intake item as a variation to a group draft. Creates the draft if needed. */
 export function addVariation(tenantId: string, itemId: string, groupKey: string, lane: string,
-  variation: { name: string; photoUrl: string | null; photos?: string[]; quantity: number; priceSuggested: number | null; priceBasis: "real-data" | "none"; priceSource?: "owner" | "suggested" | "none"; attributes: Record<string, string | null>; location: string | null }): GroupDraft | null {
+  variation: { sku?: string; name: string; photoUrl: string | null; photos?: string[]; quantity: number; priceSuggested: number | null; priceBasis: "real-data" | "none"; priceSource?: "owner" | "suggested" | "none"; attributes: Record<string, string | null>; location: string | null }): GroupDraft | null {
   let draft = getGroupDraftByKey(tenantId, groupKey);
   if (!draft) {
     draft = createGroupDraft(tenantId, groupKey, lane, variation.name);
     if (!draft) return null;
   }
+  if (draft.ebayListing) return null;
   // Don't duplicate an item already in the group
   if (draft.variations.some((v) => v.itemId === itemId)) return draft;
   if (draft.variations.length >= MAX_ITEMS) return draft; // full — caller should split
@@ -148,7 +161,7 @@ export function addVariation(tenantId: string, itemId: string, groupKey: string,
 /** Remove a variation from a group (split to solo). */
 export function removeVariation(tenantId: string, groupKey: string, itemId: string): GroupDraft | null {
   const draft = getGroupDraftByKey(tenantId, groupKey);
-  if (!draft) return null;
+  if (!draft || draft.ebayListing) return null;
   const next: GroupDraft = {
     ...draft,
     variations: draft.variations.filter((v) => v.itemId !== itemId),
@@ -165,7 +178,7 @@ export function removeVariation(tenantId: string, groupKey: string, itemId: stri
 /** Mark a variation to be split out to a solo listing. */
 export function markSplitToSolo(tenantId: string, groupKey: string, itemId: string): GroupDraft | null {
   const draft = getGroupDraftByKey(tenantId, groupKey);
-  if (!draft) return null;
+  if (!draft || draft.ebayListing) return null;
   const next: GroupDraft = {
     ...draft,
     variations: draft.variations.map((v) => v.itemId === itemId ? { ...v, splitToSolo: true } : v),
@@ -178,7 +191,7 @@ export function markSplitToSolo(tenantId: string, groupKey: string, itemId: stri
 /** Edit a variation's price suggestion. */
 export function editVariationPrice(tenantId: string, groupKey: string, itemId: string, price: number | null, source: "owner" | "suggested" = "owner"): GroupDraft | null {
   const draft = getGroupDraftByKey(tenantId, groupKey);
-  if (!draft) return null;
+  if (!draft || draft.ebayListing) return null;
   const next: GroupDraft = {
     ...draft,
     variations: draft.variations.map((v) => v.itemId === itemId && !(source === "suggested" && v.priceSource === "owner") ? { ...v, priceSuggested: price, priceBasis: source === "suggested" && price != null ? "real-data" : "none", priceSource: price == null ? "none" : source } : v),
@@ -205,7 +218,7 @@ export function editVariationLocation(tenantId: string, groupKey: string, itemId
 export function editGroupTitle(tenantId: string, id: string, title: string): GroupDraft | null {
   const all = readAll();
   const index = all.findIndex((d) => d.tenantId === tenantId && d.id === id);
-  if (index === -1) return null;
+  if (index === -1 || all[index].ebayListing) return null;
   const next: GroupDraft = {
     ...all[index],
     title: title.slice(0, MAX_TITLE),
@@ -219,7 +232,7 @@ export function editGroupTitle(tenantId: string, id: string, title: string): Gro
 export function approveGroupDraft(tenantId: string, id: string): GroupDraft | null {
   const all = readAll();
   const index = all.findIndex((d) => d.tenantId === tenantId && d.id === id);
-  if (index === -1 || !isHandGrouped(all[index])) return null;
+  if (index === -1 || !isHandGrouped(all[index]) || all[index].ebayListing) return null;
   const next: GroupDraft = { ...all[index], status: "ready", updatedAt: new Date().toISOString() };
   writeAll([...all.slice(0, index), next, ...all.slice(index + 1)]);
   return next;

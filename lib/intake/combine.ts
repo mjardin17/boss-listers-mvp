@@ -59,6 +59,7 @@ export function combineItems(tenantId: string, ids: string[], grouping: { auto?:
   let last: GroupDraft | null = createGroupDraft(tenantId, key, lane, titles[0], { handGrouped: true, brand: brandCheck.brand });
   for (const item of items) {
     last = addVariation(tenantId, item!.id, key, lane, {
+      sku: item!.sku || `IN-${item!.id.slice(0, 8).toUpperCase()}`,
       name: (item!.draft?.title || "Item").slice(0, 65),
       photoUrl: item!.photos[0] || null,
       photos: item!.photos,

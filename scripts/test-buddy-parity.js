@@ -96,7 +96,8 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   // Explicit check that the Lounge-to-eBay and Step 2 items 1-4 routes point at their Buddy tools.
   assert.deepEqual(coveredByRoute["/api/intake/ebay-preview"], ["lounge_ebay_preview"]);
   assert.deepEqual(coveredByRoute["/api/intake/ebay-shipping"], ["ebay_shipping_policy"]);
-  assert.deepEqual(coveredByRoute["/api/intake/ebay-post"], ["propose_lounge_ebay_post"]);
+  assert.deepEqual(coveredByRoute["/api/intake/ebay-post"], ["propose_lounge_ebay_post", "propose_variation_ebay_post"]);
+  assert.deepEqual(coveredByRoute["/api/intake/ebay-variation"], ["variation_ebay_status", "propose_variation_ebay_post", "propose_variation_ebay_pullback", "propose_variation_ebay_edit", "propose_variation_ebay_stock_link"]);
   assert.deepEqual(coveredByRoute["/api/intake"], ["propose_add_draft_photos"]);
   assert.deepEqual(coveredByRoute["/api/intake/bulk"], ["propose_add_draft_photos"]);
   assert.deepEqual(coveredByRoute["/api/uploads/image"], ["propose_add_draft_photos"]);

@@ -19,10 +19,12 @@ import {
   editVariationLocation,
   editVariationPrice,
   getGroupDraft,
+  getGroupDraftByKey,
   markSplitToSolo,
   removeVariation,
 } from "../../../lib/intake/groupDrafts";
 import { postDraftToEbay } from "../../../lib/intake/ebayPost";
+import { actOnEbayVariation, variationStatus } from "../../../lib/intake/ebayVariationPost";
 import { drainAllQueues, runQueue, scheduleWorker } from "../../../lib/intake/pipeline";
 import { depsForIntake } from "../../../lib/intake/server";
 import { fetchSoldComps } from "../../../lib/compsIntelligence";
@@ -836,6 +838,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         .json({ ok: false, error: "Could not finish. Tap Post to eBay again: it checks eBay first and won't list it twice." });
     }
   }
+  if (action?.type === "variation_ebay_action") {
+    try {
+      const operation = action.operation || "post";
+      if (operation === "post") {
+        const current = await variationStatus(session.tenantId, action);
+        if (current.status === 404) return res.status(404).json(current.body);
+        if (!current.body.listing?.id && !(await gateTrialAction(session, res, "publish"))) return;
+      }
+      const out = await actOnEbayVariation(session.tenantId, { ...action, operation, confirm: "CONFIRM" });
+      if (out.posted) await recordTrialAction(session, "publish", out.body.listing?.id || action.groupId || action.parentSku).catch((error: Error) => console.error("[buddy/confirm variation] trial count", error.message));
+      return res.status(out.status).json({ ...out.body, message: out.body.message || out.body.warning || out.body.error });
+    } catch (error: any) {
+      console.error("[buddy/confirm variation]", error?.message);
+      return res.status(500).json({ ok: false, error: "Could not finish. Check eBay before trying again." });
+    }
+  }
   if (action?.type === "add_draft_photos") {
     const target = String(action.target || "");
     if (!["stock", "lounge_draft", "intake_new", "intake_bulk"].includes(target)) {
@@ -1259,6 +1277,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const groupId = String(action.groupId || "").trim();
       const groupKey = String(action.groupKey || "").trim();
       const itemId = String(action.itemId || "").trim();
+      const byId = groupId ? getGroupDraft(session.tenantId, groupId) : null;
+      const byKey = groupKey ? getGroupDraftByKey(session.tenantId, groupKey) : null;
+      if (byId && byKey && byId.id !== byKey.id) return res.status(400).json({ ok: false, error: "Pick the same variation group by id and key." });
+      const existing = byId || byKey;
+      if (existing?.ebayListing?.id && ["editTitle", "removeVariation", "splitToSolo", "editPrice"].includes(operation)) {
+        return res.status(409).json({ ok: false, error: operation === "editPrice" ? "This option is live on eBay. Use the confirmed option edit to change its price." : "This group is already listed on eBay. Nothing was changed." });
+      }
       if (operation === "editTitle") {
         const nextTitle = String(action.title || "").trim().slice(0, 80);
         if (!nextTitle) return res.status(400).json({ ok: false, error: "Title cannot be empty." });
@@ -1715,6 +1740,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (action.type === "set_price") {
+      if ((item.parent_sku || item.listing_config?.variationGroup) && item.ebay_listing_id) return res.status(409).json({ ok: false, error: "This option is live on eBay. Use the confirmed option edit to change its price." });
       if (findBlockedListing(item)) {
         return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
       }
