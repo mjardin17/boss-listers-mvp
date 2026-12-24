@@ -36,7 +36,39 @@ type Draft = {
   tags: string[];
   thumbnailFrame: string | null;
   videoFilePath: string | null;
-  items: Array<{ id: string; title: string; set?: string | null; cardNumber?: string | null; condition?: string | null; priceMedian?: number | null }>;
+  items: Array<{
+    id: string;
+    sku?: string | null;
+    title: string;
+    set?: string | null;
+    cardNumber?: string | null;
+    condition?: string | null;
+    priceMedian?: number | null;
+    ebayListingId?: string | null;
+    ebayOfferId?: string | null;
+    listedOnEbay?: boolean;
+    storeUrl?: string | null;
+  }>;
+  ebayListing?: {
+    listingId?: string | null;
+    sku?: string | null;
+    offerId?: string | null;
+    title?: string | null;
+    listedOnEbay?: boolean;
+  } | null;
+  ebayListingVideo?: {
+    status?: string | null;
+    videoId?: string | null;
+    idempotencyKey?: string | null;
+    listingId?: string | null;
+    sku?: string | null;
+    ebayVideoStatus?: string | null;
+    ebayStatusMessage?: string | null;
+    errorMessage?: string | null;
+    verified?: boolean;
+    attachedAt?: string | null;
+    steps?: Array<{ key: string; label: string; state: string }>;
+  } | null;
   voiceoverEnabled?: boolean;
   captionsEnabled?: boolean;
   voice?: string | null;
@@ -94,6 +126,42 @@ function categoryForDraft(draft: Draft): keyof RoutingByCategory {
   return "store/social";
 }
 
+/** Returns the single eBay listing for an approved draft, or null when not eligible. */
+function ebayListingForApprovedDraft(draft: Draft) {
+  if (!["ready_for_review", "approved", "published"].includes(draft.status)) return null;
+  if (draft.stockCommercial?.mode === "roundup") return null;
+  if (!Array.isArray(draft.items) || draft.items.length !== 1) return null;
+  const explicit = draft.ebayListing || null;
+  const item = draft.items[0];
+  const urlMatch = /ebay\.com\/itm\/(?:[^/?#]+\/)?(\d{8,16})(?:[/?#]|$)/i.exec(String(item?.storeUrl || ""));
+  const listingId = explicit?.listingId || item?.ebayListingId || (urlMatch ? urlMatch[1] : null) || null;
+  const offerId = explicit?.offerId || item?.ebayOfferId || null;
+  const listedOnEbay = Boolean(explicit?.listedOnEbay || listingId || offerId || item?.listedOnEbay);
+  if (!listedOnEbay) return null;
+  const sku = explicit?.sku || item?.sku || item?.id || null;
+  if (!listingId && !offerId && !sku) return null;
+  return {
+    listingId,
+    offerId,
+    sku,
+    title: explicit?.title || item?.title || draft.title,
+    listedOnEbay: true,
+  };
+}
+
+type EbayPanelState = {
+  draftId: string;
+  loading: boolean;
+  preview: any | null;
+  previewError: string;
+  approvedYes: boolean;
+  sending: boolean;
+  polling: boolean;
+  job: any | null;
+  error: string;
+  notice: string;
+};
+
 export default function VideoDraftsPage() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [channels, setChannels] = useState<Array<{ id: string; name: string; connected: boolean; uploadsLeft: number }>>([]);
@@ -104,6 +172,7 @@ export default function VideoDraftsPage() {
   const [routing, setRouting] = useState<RoutingByCategory | null>(null);
   const [destPanelFor, setDestPanelFor] = useState<string | null>(null);
   const [channelOverride, setChannelOverride] = useState<Record<string, string>>({});
+  const [ebayPanel, setEbayPanel] = useState<EbayPanelState | null>(null);
 
   const request = useCallback(async (url: string, init: RequestInit = {}) => {
     const session = await getValidSession("/video-drafts");
@@ -221,6 +290,157 @@ export default function VideoDraftsPage() {
     } finally { setBusy(false); }
   }
 
+  async function openEbayVideoPanel(draft: Draft) {
+    if (ebayPanel?.draftId === draft.id) {
+      setEbayPanel(null);
+      return;
+    }
+    const existingJob = draft.ebayListingVideo || null;
+    setEbayPanel({
+      draftId: draft.id,
+      loading: true,
+      preview: null,
+      previewError: "",
+      approvedYes: false,
+      sending: false,
+      polling: false,
+      job: existingJob,
+      error: "",
+      notice: "",
+    });
+    try {
+      const session = await getValidSession("/video-drafts");
+      if (!session?.accessToken) throw new Error("Sign in to check eBay video rules.");
+      const response = await authedFetch(
+        "/api/channels/ebay/listing-video",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "draft_preview", draftId: draft.id }),
+        },
+        "/video-drafts",
+      );
+      const data = await response.json();
+      setEbayPanel((cur) => {
+        if (!cur || cur.draftId !== draft.id) return cur;
+        if (!response.ok || data.ok === false) {
+          return {
+            ...cur,
+            loading: false,
+            preview: null,
+            previewError: data.error || "This video failed eBay video rules.",
+          };
+        }
+        return {
+          ...cur,
+          loading: false,
+          preview: data,
+          previewError: "",
+        };
+      });
+    } catch (e) {
+      setEbayPanel((cur) =>
+        cur && cur.draftId === draft.id
+          ? { ...cur, loading: false, previewError: e instanceof Error ? e.message : "Could not check eBay video rules." }
+          : cur,
+      );
+    }
+  }
+
+  const pollDraftEbayVideo = useCallback(async (draftId: string, idempotencyKey?: string | null) => {
+    setEbayPanel((cur) => (cur && cur.draftId === draftId ? { ...cur, polling: true, error: "" } : cur));
+    try {
+      const response = await authedFetch(
+        "/api/channels/ebay/listing-video",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "draft_poll",
+            draftId,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+          }),
+        },
+        "/video-drafts",
+      );
+      const data = await response.json();
+      setEbayPanel((cur) => {
+        if (!cur || cur.draftId !== draftId) return cur;
+        return {
+          ...cur,
+          polling: false,
+          job: data.job || cur.job,
+          error: data.ok === false ? data.error || "eBay could not finish processing this video." : "",
+          notice:
+            data.ok && data.status === "live"
+              ? "Video is live on your eBay listing. Nothing else on the listing changed."
+              : data.message || cur.notice,
+        };
+      });
+      if (data.ok && data.status === "live") void load();
+    } catch {
+      setEbayPanel((cur) =>
+        cur && cur.draftId === draftId ? { ...cur, polling: false, error: "Could not check eBay processing status right now." } : cur,
+      );
+    }
+  }, [load]);
+
+  useEffect(() => {
+    if (!ebayPanel || ebayPanel.job?.status !== "checking") return undefined;
+    const timer = setTimeout(() => {
+      void pollDraftEbayVideo(ebayPanel.draftId, ebayPanel.job?.idempotencyKey || null);
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [ebayPanel, pollDraftEbayVideo]);
+
+  async function confirmPutOnEbay(draft: Draft) {
+    if (!ebayPanel || ebayPanel.draftId !== draft.id || !ebayPanel.preview?.ok || !ebayPanel.approvedYes || ebayPanel.sending) return;
+    setEbayPanel((cur) => (cur ? { ...cur, sending: true, error: "", notice: "" } : cur));
+    try {
+      const response = await authedFetch(
+        "/api/channels/ebay/listing-video",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "draft_send",
+            draftId: draft.id,
+            approval: {
+              ...ebayPanel.preview.approvalBinding,
+              approved: true,
+              confirm: ebayPanel.preview.confirmPhrase,
+              approvedAt: new Date().toISOString(),
+            },
+          }),
+        },
+        "/video-drafts",
+      );
+      const data = await response.json();
+      setEbayPanel((cur) => {
+        if (!cur || cur.draftId !== draft.id) return cur;
+        return {
+          ...cur,
+          sending: false,
+          job: data.job || cur.job,
+          error: !response.ok || data.ok === false ? data.error || "eBay could not attach this video." : "",
+          notice:
+            data.ok && data.status === "live"
+              ? "Video is live on your eBay listing. Nothing else on the listing changed."
+              : data.ok
+                ? data.message || "Uploaded to eBay. Waiting for eBay to finish checking it before attaching."
+                : "",
+        };
+      });
+      void load();
+    } catch {
+      setEbayPanel((cur) =>
+        cur && cur.draftId === draft.id
+          ? { ...cur, sending: false, error: "Connection dropped while sending. Check status before trying again." }
+          : cur,
+      );
+    }
+  }
+
   const shelflineStatus = shelfline === null ? "Checking Shelfline…" : shelfline.configured ? "Shelfline connected" : "Shelfline not configured";
   const shelflineStatusClass = shelfline === null ? "border-zinc-600 bg-zinc-900/50 text-zinc-400" : shelfline.configured ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-rose-500/40 bg-rose-500/10 text-rose-200";
 
@@ -325,6 +545,9 @@ export default function VideoDraftsPage() {
                 const ch = effectiveChannel(draft);
                 const rule = ruleForDraft(draft);
                 const tagText = draft.tags.slice(0, 4).join(" ");
+                const ebayListing = ebayListingForApprovedDraft(draft);
+                const activeEbayPanel = ebayPanel && ebayPanel.draftId === draft.id ? ebayPanel : null;
+                const savedEbayStatus = draft.ebayListingVideo?.status || null;
                 return (
                   <article key={draft.id} className="rounded-xl border border-zinc-700 bg-zinc-950 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -406,7 +629,154 @@ export default function VideoDraftsPage() {
                           {draft.siteVariants?.length ? "Refresh YouTube / TikTok / IG drafts" : "Make YouTube / TikTok / IG drafts"}
                         </button>
                       )}
+                      {ebayListing && (
+                        <button
+                          disabled={busy}
+                          onClick={() => void openEbayVideoPanel(draft)}
+                          className={`rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-40 ${
+                            savedEbayStatus === "live"
+                              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                              : "border-amber-400/60 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25"
+                          }`}
+                        >
+                          {savedEbayStatus === "live"
+                            ? "On eBay listing"
+                            : savedEbayStatus === "checking"
+                              ? "Put on eBay listing (checking…)"
+                              : "Put on eBay listing"}
+                        </button>
+                      )}
                     </div>
+
+                    {activeEbayPanel && ebayListing && (
+                      <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-950/20 p-3.5 text-xs space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-bold text-amber-200">
+                            Put on eBay listing · {ebayListing.title || ebayListing.listingId || ebayListing.sku}
+                            {ebayListing.listingId ? ` (#${ebayListing.listingId})` : ""}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setEbayPanel(null)}
+                            className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                          >
+                            Close
+                          </button>
+                        </div>
+
+                        <p className="text-zinc-300">
+                          Never automatic. Checks eBay video rules first (length, size, format, no outside links or contact info), uploads via eBay Media API, waits for eBay processing, then sets only the listing&apos;s <code className="text-amber-200">videoIds</code>. Tracked links stay on social posts only, never inside the eBay video.
+                        </p>
+
+                        {activeEbayPanel.loading && (
+                          <p className="text-zinc-400">Checking eBay video rules…</p>
+                        )}
+
+                        {!activeEbayPanel.loading && activeEbayPanel.previewError && (
+                          <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-rose-100">
+                            {activeEbayPanel.previewError}
+                          </div>
+                        )}
+
+                        {!activeEbayPanel.loading && activeEbayPanel.preview?.ok && (
+                          <div className="space-y-2">
+                            <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2 text-emerald-100">
+                              eBay rules check passed: {activeEbayPanel.preview.video?.name} (
+                              {((Number(activeEbayPanel.preview.video?.bytes || 0)) / 1048576).toFixed(1)} MB
+                              {activeEbayPanel.preview.video?.probe?.durationSeconds
+                                ? `, ${Math.round(activeEbayPanel.preview.video.probe.durationSeconds)}s`
+                                : ""}
+                              ). No outside links or contact info inside the video.
+                              {activeEbayPanel.preview.video?.needsConversion
+                                ? " An eBay-ready MP4 copy will be made automatically; your original file stays untouched."
+                                : ""}
+                            </p>
+
+                            {activeEbayPanel.job?.status !== "live" && activeEbayPanel.job?.status !== "checking" && (
+                              <>
+                                <label className="flex items-start gap-2 rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={activeEbayPanel.approvedYes}
+                                    onChange={(e) =>
+                                      setEbayPanel((cur) => (cur ? { ...cur, approvedYes: e.target.checked } : cur))
+                                    }
+                                    disabled={activeEbayPanel.sending}
+                                    className="mt-0.5 accent-amber-400"
+                                  />
+                                  <span className="text-zinc-200">
+                                    Yes, upload this video and put it on eBay listing{" "}
+                                    <strong>{ebayListing.title || ebayListing.listingId || ebayListing.sku}</strong>.
+                                  </span>
+                                </label>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={!activeEbayPanel.approvedYes || activeEbayPanel.sending}
+                                    onClick={() => void confirmPutOnEbay(draft)}
+                                    className="rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
+                                  >
+                                    {activeEbayPanel.sending ? "Uploading to eBay…" : "Confirm & Put on eBay listing"}
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )}
+
+                        {activeEbayPanel.job && (
+                          <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2.5">
+                            <p className="font-semibold text-zinc-200">
+                              eBay video status: <span className="uppercase text-amber-200">{activeEbayPanel.job.status}</span>
+                              {activeEbayPanel.job.ebayVideoId || activeEbayPanel.job.videoId
+                                ? ` · ID ${activeEbayPanel.job.ebayVideoId || activeEbayPanel.job.videoId}`
+                                : ""}
+                            </p>
+                            {Array.isArray(activeEbayPanel.job.steps) && activeEbayPanel.job.steps.length > 0 && (
+                              <ul className="flex flex-wrap gap-2">
+                                {activeEbayPanel.job.steps.map((s: any) => (
+                                  <li
+                                    key={s.key}
+                                    className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                      s.state === "done"
+                                        ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-200"
+                                        : s.state === "active"
+                                          ? "border-amber-400/50 bg-amber-400/10 text-amber-200"
+                                          : s.state === "failed"
+                                            ? "border-rose-500/50 bg-rose-500/10 text-rose-200"
+                                            : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                                    }`}
+                                  >
+                                    {s.label}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {activeEbayPanel.job.status === "checking" && (
+                              <button
+                                type="button"
+                                disabled={activeEbayPanel.polling}
+                                onClick={() => void pollDraftEbayVideo(draft.id, activeEbayPanel.job?.idempotencyKey || null)}
+                                className="rounded border border-zinc-600 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
+                              >
+                                {activeEbayPanel.polling ? "Checking eBay…" : "Check eBay status now"}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {activeEbayPanel.notice && (
+                          <p role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2 text-emerald-100">
+                            {activeEbayPanel.notice}
+                          </p>
+                        )}
+                        {activeEbayPanel.error && (
+                          <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-rose-100">
+                            {activeEbayPanel.error}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {destPanelFor === draft.id && (
                       <div className="mt-3 rounded-xl border border-sky-500/30 bg-sky-950/20 p-3 text-xs space-y-2">

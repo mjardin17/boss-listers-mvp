@@ -63,6 +63,8 @@ const {
   presentJob,
   previewListingVideo,
   pollEbayListingVideoJob,
+  previewVideoDraftForEbay,
+  pollVideoDraftEbayStatus,
 } = require("../ebayListingVideo");
 const shelfline = require("../shelflineClient");
 const { generateWeeklyMissionForTenant } = require("../weeklyMission");
@@ -191,6 +193,24 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
       previewListingVideo({ listing, videoPath, tenantId, isOwner }),
     pollEbayListingVideo: ({ listing, idempotencyKey }: { listing: any; idempotencyKey?: string }) =>
       pollEbayListingVideoJob({ tenantId, listing, idempotencyKey, store: createVideoJobStore() }),
+    previewVideoDraftForEbay: ({ draftId, listingOverride }: { draftId: string; listingOverride?: any }) =>
+      previewVideoDraftForEbay({ draftId, tenantId, listingOverride, isOwner }),
+    pollVideoDraftEbayStatus: ({
+      draftId,
+      idempotencyKey,
+      listingOverride,
+    }: {
+      draftId: string;
+      idempotencyKey?: string;
+      listingOverride?: any;
+    }) =>
+      pollVideoDraftEbayStatus({
+        draftId,
+        tenantId,
+        idempotencyKey,
+        listingOverride,
+        store: createVideoJobStore(),
+      }),
     getConnectionHealth: () =>
       getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
     loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),

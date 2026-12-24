@@ -265,6 +265,8 @@ export type BuddyDeps = {
   listEbayListingVideos?: (listing: any) => Promise<{ listingKey: string; videos: any[]; job: any }>;
   previewEbayListingVideo?: (input: { listing: any; videoPath: string }) => Promise<any>;
   pollEbayListingVideo?: (input: { listing: any; idempotencyKey?: string }) => Promise<any>;
+  previewVideoDraftForEbay?: (input: { draftId: string; listingOverride?: any }) => Promise<any>;
+  pollVideoDraftEbayStatus?: (input: { draftId: string; idempotencyKey?: string; listingOverride?: any }) => Promise<any>;
   /** Accounts, Connections checklist, Auto-reconnect, Pinterest boards, and Key-Keeper alerts (never returns secrets/tokens). */
   getConnectionHealth?: () => Promise<any>;
   loadConnectionProof?: () => Promise<any>;
@@ -469,6 +471,7 @@ export type ProposedAction =
     }
   | {
       type: "ebay_listing_video_send";
+      draftId?: string | null;
       listing: {
         listingId?: string | null;
         sku?: string | null;
@@ -588,6 +591,7 @@ export const BUDDY_TOOL_NAMES = [
   "video_calendar",
   "ebay_listing_video",
   "propose_ebay_listing_video",
+  "propose_video_draft_to_ebay",
   "connected_accounts_status",
   "signin_checklist",
   "reconnect_account",
@@ -673,6 +677,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   video_calendar: ["/api/video-calendar"],
   ebay_listing_video: ["/api/channels/ebay/listing-video"],
   propose_ebay_listing_video: ["/api/channels/ebay/listing-video"],
+  propose_video_draft_to_ebay: ["/api/channels/ebay/listing-video", "/api/video-drafts/[id]"],
   connected_accounts_status: [
     "/api/buddy/connection-health",
     "/api/channels/test",
@@ -778,8 +783,9 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|set_voice_captions|generate_variants|approve_variant|preview_variant","voiceoverEnabled":"optional boolean","captionsEnabled":"optional boolean","voice":"optional michael|bella|adam","captionStyle":"optional {size,position,color}","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, toggle Voiceover and Captions on a draft, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
 - propose_send_video_to_shelfline {"draftId":"exact approved/ready video draft id","channelId":"optional Shelfline channel id override"} : prepare ONE Confirm card to hand a ready video draft to Shelfline for review. Waits for Confirm before calling Shelfline.
 - video_calendar {"action":"read|build","weekStart":"optional YYYY-MM-DD Monday"} : read this week's saved video calendar + stock commercial drafts + learn-loop best days, or run "Build my week" (action:"build") to generate draft-only video slots from real stock. Never publishes.
-- ebay_listing_video {"action":"list|preview|poll","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"optional commercial/upload video path for preview","idempotencyKey":"optional job key for poll"} : read-only list of commercials/videos for an eBay listing, dry-run preview check (zero eBay calls), or poll status of an uploaded video job.
+- ebay_listing_video {"action":"list|preview|poll","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","draftId":"optional approved video draft id","videoPath":"optional commercial/upload video path for preview","idempotencyKey":"optional job key for poll"} : read-only list of commercials/videos for an eBay listing, dry-run preview check (zero eBay calls), or poll status of an uploaded video job (including approved video drafts).
 - propose_ebay_listing_video {"sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"video path to attach"} : dry-run check and prepare ONE Confirm card to upload and attach a video to a LIVE eBay listing. Always waits for Confirm and blocks forbidden items.
+- propose_video_draft_to_ebay {"draftId":"exact approved video draft id","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id"} : dry-run check eBay video rules (approved status, single eBay item, length, size, format, no outside links or contact info) and prepare ONE Confirm card to put an approved video draft (including stock commercials) on its eBay listing's videoIds. Never automatic; tracked links stay on social posts only; blocks forbidden items.
 - connected_accounts_status {"channel":"optional single site like ebay, facebook, whatnot, pinterest, youtube"} : read-only live status of every connected marketplace and social account from /connected-accounts, with last real post/listing proof and 3-day expiry warnings (Amazon, Etsy, TikTok Shop shown as not_used). Never returns passwords or tokens.
 - signin_checklist {"action":"list|check|check_all","siteId":"optional site id for check","group":"optional marketplace|social|ai|infrastructure|other"} : read the Connections (/connected-accounts) and Sign-in Hub (/signin) checklists, or check one/all sites' sign-in status. Never reads, types, or stores passwords, codes, or CAPTCHAs; browser sign-ins only hand Joshua the sign-in link.
 - reconnect_account {"platform":"optional site name like ebay, pinterest, youtube, tiktok, x, or all","mode":"auto|refresh|link"} : run server-side auto-reconnect token refresh (lib/buddy/autoReconnect.js) where supported, check health/proof, and hand Joshua the one-tap browser sign-in link whenever human consent, password, code, or CAPTCHA is required. Never prints or stores tokens or passwords.
@@ -2637,6 +2643,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           category: row.category || row.lane || null,
           imageUrl: row.image_url || (Array.isArray(row.image_urls) ? row.image_urls[0] : "") || "",
           storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "",
+          slug: row.slug || null,
+          ebayListingId: row.ebay_listing_id || null,
+          ebayOfferId: row.ebay_offer_id || null,
+          listedOnEbay: Boolean(row.ebay_listing_id || row.ebay_offer_id || row.source === "ebay"),
           description: row.description || "",
         });
       }
@@ -3266,7 +3276,122 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       ],
     };
   }
+  if (name === "propose_video_draft_to_ebay") {
+    const draftId = String(a.draftId || a.id || "").trim();
+    if (!draftId) {
+      return { result: { error: "Give the exact approved video draftId first. List video drafts to find it." } };
+    }
+    const listingOverride =
+      a.listingId || a.sku || a.offerId
+        ? {
+            listingId: a.listingId ? String(a.listingId).trim() : null,
+            sku: a.sku ? String(a.sku).trim() : null,
+            offerId: a.offerId ? String(a.offerId).trim() : null,
+            title: a.title ? String(a.title).trim() : null,
+            listedOnEbay: true,
+          }
+        : undefined;
+    if (listingOverride && isBlockedItem(listingOverride)) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    if (!deps.previewVideoDraftForEbay) {
+      return { result: { error: "eBay listing video draft check is not available right now." } };
+    }
+    const preview = await deps.previewVideoDraftForEbay({ draftId, listingOverride });
+    if (!preview?.ok || !preview?.video?.sha256) {
+      return {
+        result: {
+          ok: false,
+          code: preview?.code,
+          error: preview?.error || "This video draft cannot be put on an eBay listing.",
+          ...(Array.isArray(preview?.violations) && preview.violations.length ? { violations: preview.violations } : {}),
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    }
+    const resolvedListing = preview.listing || listingOverride || {};
+    const label = resolvedListing.title || resolvedListing.listingId || resolvedListing.sku || preview.listingKey;
+    const videoName = preview.video?.name || `draft:${draftId}`;
+    return {
+      result: {
+        ok: true,
+        draftId,
+        listingKey: preview.listingKey,
+        listing: resolvedListing,
+        video: {
+          name: videoName,
+          bytes: preview.video.bytes,
+          sha256: preview.video.sha256,
+          needsConversion: Boolean(preview.video.needsConversion),
+        },
+        rulesCheck: preview.rulesCheck || { lengthOk: true, sizeOk: true, formatOk: true, contentOk: true, trackedLinksSocialOnly: true },
+        note: "Confirm card shown to Josh. Nothing has been uploaded or attached to eBay yet. Tracked links stay on social posts only.",
+      },
+      action: {
+        type: "ebay_listing_video_send",
+        draftId,
+        listing: resolvedListing,
+        listingKey: preview.listingKey,
+        videoPath: `draft:${draftId}`,
+        videoName,
+        videoSha256: preview.video.sha256,
+        summary: `Upload approved video draft “${videoName}” and put it on live eBay listing “${label}” (${preview.listingKey}). Checks eBay rules, waits for eBay processing, and sets only videoIds. Tracked links stay on social posts only.`,
+      },
+      links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+    };
+  }
   if (name === "ebay_listing_video" || name === "propose_ebay_listing_video") {
+    const draftId = a.draftId ? String(a.draftId).trim() : null;
+    if (name === "ebay_listing_video" && draftId) {
+      const draftAction = String(a.action || (a.idempotencyKey ? "poll" : "preview"))
+        .trim()
+        .toLowerCase();
+      const listingOverride =
+        a.listingId || a.sku || a.offerId
+          ? {
+              listingId: a.listingId ? String(a.listingId).trim() : null,
+              sku: a.sku ? String(a.sku).trim() : null,
+              offerId: a.offerId ? String(a.offerId).trim() : null,
+              listedOnEbay: true,
+            }
+          : undefined;
+      if (draftAction === "poll") {
+        if (!deps.pollVideoDraftEbayStatus) {
+          return { result: { error: "eBay listing video draft polling is not available right now." } };
+        }
+        const polled = await deps.pollVideoDraftEbayStatus({
+          draftId,
+          idempotencyKey: a.idempotencyKey ? String(a.idempotencyKey) : undefined,
+          listingOverride,
+        });
+        return { result: polled };
+      }
+      if (!deps.previewVideoDraftForEbay) {
+        return { result: { error: "eBay listing video draft preview is not available right now." } };
+      }
+      const preview = await deps.previewVideoDraftForEbay({ draftId, listingOverride });
+      if (!preview?.ok) {
+        return {
+          result: {
+            ok: false,
+            code: preview?.code,
+            error: preview?.error || "This video draft failed eBay video rules.",
+            ...(Array.isArray(preview?.violations) && preview.violations.length ? { violations: preview.violations } : {}),
+          },
+        };
+      }
+      return {
+        result: {
+          ok: true,
+          draftId,
+          listingKey: preview.listingKey,
+          listing: preview.listing,
+          video: preview.video,
+          rulesCheck: preview.rulesCheck,
+          note: "Read-only eBay rules check passed (zero eBay calls). Use propose_video_draft_to_ebay when ready to confirm and put it on eBay.",
+        },
+      };
+    }
     const sku = a.sku ? String(a.sku).trim() : null;
     const products = sku ? await deps.listProducts().catch(() => []) : [];
     const matchedProduct: any = sku ? products.find((p) => p.sku === sku) || null : null;

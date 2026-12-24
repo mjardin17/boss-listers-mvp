@@ -24,6 +24,9 @@ const {
   previewListingVideo,
   sendVideoToEbayListing,
   pollEbayListingVideoJob,
+  previewVideoDraftForEbay,
+  sendVideoDraftToEbay,
+  pollVideoDraftEbayStatus,
 } = require("../../../../lib/ebayListingVideo");
 const statusConfig = require("../../../../config/ebay-video-status.json");
 
@@ -214,6 +217,113 @@ export default async function handler(req, res) {
         : result.code === "missing_permission"
           ? 403
           : result.code === "job_not_found"
+            ? 404
+            : 400;
+      return res.status(status).json(result);
+    }
+
+    if (action === "draft_preview") {
+      const draftId = body.draftId ? String(body.draftId).trim() : "";
+      if (!draftId) {
+        return res.status(400).json({ ok: false, code: "missing_draft_id", error: "Choose a video draft first." });
+      }
+      const listingOverride = body.listing && typeof body.listing === "object" ? listing : null;
+      const result = await previewVideoDraftForEbay({
+        draftId,
+        tenantId: session.tenantId,
+        listingOverride,
+        isOwner: true,
+      });
+      const status = result.ok
+        ? 200
+        : result.code === "blocked_item" || result.code === "forbidden_draft"
+          ? 403
+          : result.code === "draft_not_found"
+            ? 404
+            : 400;
+      return res.status(status).json(result);
+    }
+
+    if (action === "draft_send") {
+      const draftId = body.draftId ? String(body.draftId).trim() : "";
+      if (!draftId) {
+        return res.status(400).json({ ok: false, code: "missing_draft_id", error: "Choose a video draft first." });
+      }
+      const rawApproval = body.approval && typeof body.approval === "object" ? body.approval : {};
+      if (!rawApproval.approvalToken) {
+        return res.status(400).json({
+          ok: false,
+          code: "approval_required",
+          error: "Check the eBay video rules and approve this draft first before sending to eBay.",
+        });
+      }
+      const approval = {
+        approved: rawApproval.approved === true,
+        confirm: rawApproval.confirm,
+        approvedBy: session.userId || "owner",
+        approvedTenantId: session.tenantId,
+        approvedAt: rawApproval.approvedAt,
+        approvedListingKey: rawApproval.approvedListingKey,
+        approvedListingId: rawApproval.approvedListingId,
+        approvedSku: rawApproval.approvedSku,
+        approvedOfferId: rawApproval.approvedOfferId,
+        approvedVideoSha256: rawApproval.approvedVideoSha256,
+        approvalNonce: rawApproval.approvalNonce,
+        approvalToken: rawApproval.approvalToken,
+      };
+      const listingOverride = body.listing && typeof body.listing === "object" ? listing : null;
+      const result = await sendVideoDraftToEbay({
+        draftId,
+        tenantId: session.tenantId,
+        listingOverride,
+        approval,
+        isOwner: true,
+        store,
+        maxPollAttempts: 2,
+        pollDelayMs: 2000,
+      });
+      const status = result.ok
+        ? 200
+        : result.code === "blocked_item" || result.code === "missing_permission" || result.code === "forbidden_draft"
+          ? 403
+          : result.code === "draft_not_found"
+            ? 404
+            : result.code === "job_already_running"
+              ? 409
+              : result.code === "approval_required" ||
+                  result.code === "draft_not_approved" ||
+                  result.code === "roundup_not_allowed" ||
+                  result.code === "not_ebay_item" ||
+                  result.code === "video_content_not_eligible" ||
+                  result.code === "video_file_missing" ||
+                  result.code === "listing_sold_or_ended" ||
+                  result.code === "unsupported_listing_type" ||
+                  result.code === "video_not_eligible" ||
+                  result.code === "fake_video_file" ||
+                  result.code === "video_too_large"
+                ? 400
+                : 502;
+      return res.status(status).json(result);
+    }
+
+    if (action === "draft_poll") {
+      const draftId = body.draftId ? String(body.draftId).trim() : "";
+      if (!draftId) {
+        return res.status(400).json({ ok: false, code: "missing_draft_id", error: "Choose a video draft first." });
+      }
+      const listingOverride = body.listing && typeof body.listing === "object" ? listing : null;
+      const result = await pollVideoDraftEbayStatus({
+        draftId,
+        tenantId: session.tenantId,
+        listingOverride,
+        idempotencyKey: body.idempotencyKey ? String(body.idempotencyKey) : undefined,
+        store,
+      });
+      const status = result.ok
+        ? 200
+        : result.code === "missing_permission" || result.code === "forbidden_draft"
+          ? 403
+          : result.code === "job_not_found" || result.code === "draft_not_found"
             ? 404
             : 400;
       return res.status(status).json(result);

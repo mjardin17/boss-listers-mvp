@@ -371,7 +371,7 @@ function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen,
             style={{ width: 20, height: 20, accentColor: "#e0a84a", cursor: "pointer" }}
           />
         )}
-        {inHouse && onMakeVideo && (
+        {(inHouse || item.stage === "listed") && onMakeVideo && (
           <button className="st-btn quiet" disabled={busy} onClick={() => onMakeVideo(item)}>Make video</button>
         )}
         {item.stage !== "archived" && <button className="st-btn quiet" disabled={busy} onClick={() => onEdit(item)}>Edit</button>}
@@ -416,6 +416,7 @@ export default function StockPage() {
   function draftItemFromRow(row) {
     return {
       id: row.sku,
+      sku: row.sku,
       title: row.title,
       set: null,
       cardNumber: null,
@@ -427,6 +428,10 @@ export default function StockPage() {
       category: row.category || row.lane || null,
       imageUrl: row.image_url || "",
       storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "",
+      slug: row.slug || null,
+      ebayListingId: row.ebay_listing_id || null,
+      ebayOfferId: row.ebay_offer_id || null,
+      listedOnEbay: Boolean(row.ebay_listing_id || row.ebay_offer_id || row.source === "ebay"),
       description: row.description || "",
     };
   }

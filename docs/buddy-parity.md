@@ -125,7 +125,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/keyword-research/saved` | `app/keyword-research/saved/page.tsx` | MISSING | MISSING |
 | `/upload` | `app/upload/page.tsx` | MISSING | MISSING |
 | `/video-calendar` | `app/video-calendar/page.tsx` | `open_page`, `video_calendar`, `video_draft_manage` | COVERED |
-| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `make_video_draft`, `propose_send_video_to_shelfline` | COVERED |
+| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `make_video_draft`, `propose_send_video_to_shelfline`, `propose_video_draft_to_ebay` | COVERED |
 | `/video-scoreboard` | `app/video-scoreboard/page.tsx` | `open_page`, `video_suggestions` | COVERED (partial — see action routes) |
 | `/video-studio` | `app/video-studio/page.tsx` | MISSING | MISSING |
 
@@ -187,7 +187,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/ebay/card-draft-preview` | POST | `pages/api/channels/ebay/card-draft-preview.js` | `card_draft_preview` |
 | `/api/channels/ebay/create-listing` | POST | `pages/api/channels/ebay/create-listing.js` | `propose_post` |
 | `/api/channels/ebay/disconnect` | POST | `pages/api/channels/ebay/disconnect.js` | `propose_disconnect_account` |
-| `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | `ebay_listing_video`, `propose_ebay_listing_video` |
+| `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | `ebay_listing_video`, `propose_ebay_listing_video`, `propose_video_draft_to_ebay` |
 | `/api/channels/ebay/listing-video-upload` | POST | `pages/api/channels/ebay/listing-video-upload.js` | MISSING (Step 3) — Upload video file to eBay listing. |
 | `/api/channels/ebay/sync` | GET, POST | `pages/api/channels/ebay/sync.js` | MISSING (Step 6) — Run eBay inventory/order sync now. |
 | `/api/channels/etsy/callback` | POST | `pages/api/channels/etsy/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
@@ -322,7 +322,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/uploads/image` | POST | `pages/api/uploads/image.js` | `propose_add_draft_photos` |
 | `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | `video_calendar` |
 | `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | `make_video_draft`, `video_drafts_list` |
-| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | `video_drafts_list`, `video_draft_manage` |
+| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | `video_drafts_list`, `video_draft_manage`, `propose_video_draft_to_ebay` |
 | `/api/video-drafts/[id]/variants` | GET, POST | `pages/api/video-drafts/[id]/variants.js` | `video_draft_manage` |
 | `/api/whatnot/show-prep` | GET, POST | `pages/api/whatnot/show-prep.js` | MISSING (Backlog) — Save a Whatnot show-prep run list. |
 | `/api/where-to-post/find` | POST | `pages/api/where-to-post/find.js` | MISSING (Backlog) — Search/discover communities in Group Finder. |

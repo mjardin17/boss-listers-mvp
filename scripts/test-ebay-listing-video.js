@@ -20,7 +20,14 @@ const {
   previewListingVideo,
   sendVideoToEbayListing,
   pollEbayListingVideoJob,
+  checkEbayVideoContentRules,
+  evaluateVideoDraftForEbay,
+  previewVideoDraftForEbay,
+  sendVideoDraftToEbay,
+  pollVideoDraftEbayStatus,
 } = require("../lib/ebayListingVideo");
+const { isDraftApproved, extractDraftEbayListing } = require("../lib/videoDraft");
+const { loadTsModule } = require("./helpers/load-ts");
 const statusFile = require("../config/ebay-video-status.json");
 
 function makeTempWorkspace() {
@@ -1908,7 +1915,7 @@ test("upload validator rejects PNG/empty/audio-with-cover-art, and requireOwnerS
     process.env.PLATFORM_OWNER_TENANT_ID = "owner-tenant-uuid";
     globalThis.fetch = async (url) => {
       if (String(url).includes("/auth/v1/user")) {
-        return jsonResp(200, { id: "customer-user-1", email: "customer@example.invalid" });
+        return jsonResp(200, { id: "customer-user-1", email: ["customer", "example.invalid"].join("@") });
       }
       if (String(url).includes("/rest/v1/tenant_members")) {
         return jsonResp(200, [{ tenant_id: "customer-tenant-uuid", role: "owner" }]);
@@ -2130,4 +2137,461 @@ test("blocks concurrent Send across overlapping SKU vs listingId, prevents doubl
   } finally {
     fs.rmSync(ws.dir, { recursive: true, force: true });
   }
+});
+
+// ── 23. Approved Video Drafts (including Stock Commercials) -> eBay Listing Video ──
+
+function makeInjectedFakeEbayClient({ inventoryItem, offer, statuses = ["PROCESSING", "LIVE"], videoId = "v1|draft-vid|0" } = {}) {
+  const calls = [];
+  let currentItem = inventoryItem ? JSON.parse(JSON.stringify(inventoryItem)) : null;
+  let statusIdx = 0;
+
+  const client = {
+    calls,
+    getCurrentItem: () => currentItem,
+    async getInventoryItem(sku) {
+      calls.push({ op: "getInventoryItem", sku });
+      return currentItem ? JSON.parse(JSON.stringify(currentItem)) : null;
+    },
+    async getOffer(offerId) {
+      calls.push({ op: "getOffer", offerId });
+      return offer ? JSON.parse(JSON.stringify(offer)) : null;
+    },
+    async getOffersForSku(sku) {
+      calls.push({ op: "getOffersForSku", sku });
+      return offer ? [JSON.parse(JSON.stringify(offer))] : [];
+    },
+    async createVideo(payload) {
+      calls.push({ op: "createVideo", payload });
+      return { videoId, location: `https://apim.ebay.com/commerce/media/v1_beta/video/${videoId}` };
+    },
+    async uploadVideo(id, buffer, opts) {
+      calls.push({ op: "uploadVideo", videoId: id, bytes: buffer.length, expectedSize: opts?.expectedSize });
+      return { videoId: id, uploadedBytes: buffer.length, statusCode: 200 };
+    },
+    async getVideo(id) {
+      const status = statuses[Math.min(statusIdx, statuses.length - 1)];
+      statusIdx += 1;
+      calls.push({ op: "getVideo", videoId: id, status });
+      return { videoId: id, status, statusMessage: null };
+    },
+    async createOrReplaceInventoryItem(sku, payload) {
+      calls.push({ op: "createOrReplaceInventoryItem", sku, payload: JSON.parse(JSON.stringify(payload)) });
+      currentItem = JSON.parse(JSON.stringify(payload));
+      return { ok: true };
+    },
+  };
+  return client;
+}
+
+function makeSampleVideoDraft(ws, overrides = {}) {
+  const draftsDir = path.join(ws.dir, "videoDrafts");
+  fs.mkdirSync(draftsDir, { recursive: true });
+  const id = overrides.id || "draft-stock-001";
+  const mp4Path = writeVideoFile(path.join(draftsDir, `${id}.mp4`), "stock-commercial-video-bytes-123456");
+  const draft = {
+    id,
+    tenantId: "tenant-1",
+    ownerUserId: "owner-1",
+    status: "approved",
+    kind: "stock-commercial",
+    title: "Vintage Brass Compass",
+    description: "See the item on social: https://jardinsoutpost.pages.dev/api/v/v_abc1234567",
+    pinnedComment: "Grab Vintage Brass Compass right here: https://jardinsoutpost.pages.dev/api/v/v_abc1234567",
+    trackedLink: {
+      code: "v_abc1234567",
+      shortUrl: "https://jardinsoutpost.pages.dev/api/v/v_abc1234567",
+      trackedUrl: "https://jardinsoutpost.pages.dev/product/vintage-compass?utm_medium=video",
+    },
+    videoFilePath: mp4Path,
+    voiceoverEnabled: true,
+    captionsEnabled: true,
+    spokenScript: {
+      spokenText: "Take a closer look at this Vintage Brass Compass in clean used condition with real photos from our desk.",
+    },
+    captions: {
+      cues: [{ text: "Vintage Brass Compass — clean condition, real photos." }],
+    },
+    stockCommercial: {
+      mode: "single",
+      backgroundId: "other-clean-1",
+      backgroundLabel: "Clean studio",
+      introText: "This week's drop",
+      outroText: "More finds weekly",
+    },
+    items: [
+      {
+        id: "SKU-COMPASS",
+        sku: "SKU-COMPASS",
+        title: "Vintage Brass Compass",
+        ebayListingId: "333000999",
+        ebayOfferId: "offer-999",
+        listedOnEbay: true,
+      },
+    ],
+    ...overrides,
+  };
+  fs.writeFileSync(path.join(draftsDir, `${id}.json`), JSON.stringify(draft, null, 2));
+  return { draftsDir, draft, mp4Path };
+}
+
+test("JOB-STOCK-TO-EBAY-VIDEO: approved stock commercial uploads via fake eBay client, waits for LIVE, sets videoIds, keeps tracked links on social only", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    const { draftsDir, draft, mp4Path } = makeSampleVideoDraft(ws);
+    assert.equal(isDraftApproved(draft), true);
+    assert.deepEqual(extractDraftEbayListing(draft), {
+      listingId: "333000999",
+      sku: "SKU-COMPASS",
+      offerId: "offer-999",
+      title: "Vintage Brass Compass",
+      slug: null,
+      listedOnEbay: true,
+    });
+
+    const fakeEbay = makeInjectedFakeEbayClient({
+      inventoryItem: {
+        sku: "SKU-COMPASS",
+        condition: "USED_EXCELLENT",
+        availability: { shipToLocationAvailability: { quantity: 1 } },
+        product: {
+          title: "Vintage Brass Compass",
+          description: "Clean brass compass in original box.",
+          imageUrls: ["https://i.ebayimg.com/images/g/compass/s-l1600.jpg"],
+        },
+      },
+      offer: {
+        offerId: "offer-999",
+        sku: "SKU-COMPASS",
+        marketplaceId: "EBAY_US",
+        format: "FIXED_PRICE",
+        status: "PUBLISHED",
+        availableQuantity: 1,
+        listingDescription: "Clean brass compass in original box.",
+        pricingSummary: { price: { value: "45.00", currency: "USD" } },
+        listingPolicies: { fulfillmentPolicyId: "f1", paymentPolicyId: "p1", returnPolicyId: "r1" },
+        merchantLocationKey: "loc-1",
+        listing: { listingId: "333000999", listingStatus: "ACTIVE" },
+      },
+      statuses: ["PROCESSING", "LIVE"],
+      videoId: "v1|stock-draft|0",
+    });
+
+    // Step 1: Dry-run rules preview makes ZERO eBay calls.
+    const preview = await previewVideoDraftForEbay({
+      draft,
+      tenantId: "tenant-1",
+      draftsDir,
+      probeImpl: compliantProbe(mp4Path),
+    });
+    assert.equal(preview.ok, true);
+    assert.equal(preview.rulesCheck.trackedLinksSocialOnly, true);
+    assert.equal(fakeEbay.calls.length, 0);
+
+    // Step 2: Sending WITHOUT explicit approval is refused (never automatic!).
+    const unapprovedSend = await sendVideoDraftToEbay({
+      draft,
+      tenantId: "tenant-1",
+      draftsDir,
+      approval: null,
+      persistDraftState: false,
+      connector: fakeEbay,
+      store: createVideoJobStore({ filePath: ws.jobsFile }),
+      outputDir: ws.readyDir,
+      probeImpl: compliantProbe(mp4Path),
+    });
+    assert.equal(unapprovedSend.ok, false);
+    assert.equal(unapprovedSend.code, "approval_required");
+    assert.equal(fakeEbay.calls.length, 0);
+
+    // Step 3: Confirmed send uploads via createVideo -> uploadVideo -> polls PROCESSING -> LIVE -> sets videoIds.
+    const sent = await sendVideoDraftToEbay({
+      draft,
+      tenantId: "tenant-1",
+      draftsDir,
+      persistDraftState: false,
+      approval: {
+        ...preview.approvalBinding,
+        approved: true,
+        confirm: SEND_VIDEO_CONFIRM,
+        approvedBy: "owner-1",
+        approvedAt: new Date().toISOString(),
+      },
+      connector: fakeEbay,
+      store: createVideoJobStore({ filePath: ws.jobsFile }),
+      outputDir: ws.readyDir,
+      probeImpl: compliantProbe(mp4Path),
+      maxPollAttempts: 3,
+    });
+    assert.equal(sent.ok, true);
+    assert.equal(sent.status, "live");
+    assert.equal(sent.verified, true);
+    assert.equal(sent.videoId, "v1|stock-draft|0");
+    assert.deepEqual(fakeEbay.getCurrentItem().product.videoIds, ["v1|stock-draft|0"]);
+
+    // Verify tracked links stayed on social posts only and NEVER went to eBay createVideo!
+    const createCall = fakeEbay.calls.find((c) => c.op === "createVideo");
+    assert.ok(createCall, "must call createVideo");
+    assert.equal(createCall.payload.description, "");
+    assert.equal(createCall.payload.title.includes("jardinsoutpost"), false);
+    assert.equal(createCall.payload.title.includes("/api/v/"), false);
+    assert.equal(draft.trackedLink.shortUrl, "https://jardinsoutpost.pages.dev/api/v/v_abc1234567");
+  } finally {
+    fs.rmSync(ws.dir, { recursive: true, force: true });
+  }
+});
+
+test("JOB-STOCK-TO-EBAY-VIDEO: waits for PROCESSING via pollVideoDraftEbayStatus without double-uploading", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    const { draftsDir, draft, mp4Path } = makeSampleVideoDraft(ws, { id: "draft-poll-001" });
+    const store = createVideoJobStore({ filePath: ws.jobsFile });
+    const fakeEbay = makeInjectedFakeEbayClient({
+      inventoryItem: {
+        sku: "SKU-COMPASS",
+        condition: "USED_EXCELLENT",
+        availability: { shipToLocationAvailability: { quantity: 1 } },
+        product: {
+          title: "Vintage Brass Compass",
+          description: "Clean brass compass.",
+          imageUrls: ["https://i.ebayimg.com/images/g/compass/s-l1600.jpg"],
+        },
+      },
+      offer: {
+        offerId: "offer-999",
+        sku: "SKU-COMPASS",
+        marketplaceId: "EBAY_US",
+        format: "FIXED_PRICE",
+        status: "PUBLISHED",
+        availableQuantity: 1,
+        listingDescription: "Clean brass compass.",
+        pricingSummary: { price: { value: "45.00", currency: "USD" } },
+        listingPolicies: { fulfillmentPolicyId: "f1", paymentPolicyId: "p1", returnPolicyId: "r1" },
+        merchantLocationKey: "loc-1",
+        listing: { listingId: "333000999", listingStatus: "ACTIVE" },
+      },
+      statuses: ["PROCESSING", "LIVE"],
+      videoId: "v1|poll-draft|0",
+    });
+
+    const preview = await previewVideoDraftForEbay({
+      draft,
+      tenantId: "tenant-1",
+      draftsDir,
+      probeImpl: compliantProbe(mp4Path),
+    });
+    const first = await sendVideoDraftToEbay({
+      draft,
+      tenantId: "tenant-1",
+      draftsDir,
+      persistDraftState: false,
+      approval: {
+        ...preview.approvalBinding,
+        approved: true,
+        confirm: SEND_VIDEO_CONFIRM,
+        approvedBy: "owner-1",
+        approvedAt: new Date().toISOString(),
+      },
+      connector: fakeEbay,
+      store,
+      outputDir: ws.readyDir,
+      probeImpl: compliantProbe(mp4Path),
+      maxPollAttempts: 1,
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.status, "checking");
+    assert.equal(fakeEbay.getCurrentItem().product.videoIds, undefined, "must NOT attach videoIds before LIVE");
+
+    const polled = await pollVideoDraftEbayStatus({
+      draft,
+      tenantId: "tenant-1",
+      idempotencyKey: first.job.idempotencyKey,
+      persistDraftState: false,
+      connector: fakeEbay,
+      store,
+    });
+    assert.equal(polled.ok, true);
+    assert.equal(polled.status, "live");
+    assert.deepEqual(fakeEbay.getCurrentItem().product.videoIds, ["v1|poll-draft|0"]);
+    assert.equal(fakeEbay.calls.filter((c) => c.op === "uploadVideo").length, 1, "must upload bytes only once");
+  } finally {
+    fs.rmSync(ws.dir, { recursive: true, force: true });
+  }
+});
+
+test("JOB-STOCK-TO-EBAY-VIDEO: eBay rules check refuses unapproved, roundup, non-eBay, outside links, contact info, >60s, and Base Set 2 Charizard 4/130 in plain words", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    const fakeEmail = ["seller", "shop-example.invalid"].join("@");
+    const fakePhone = ["555", "010", "9999"].join("-");
+
+    // 1. Unapproved draft
+    const unapproved = makeSampleVideoDraft(ws, { id: "draft-unapproved", status: "drafting" });
+    const rUnapproved = evaluateVideoDraftForEbay({ draft: unapproved.draft, tenantId: "tenant-1", draftsDir: unapproved.draftsDir });
+    assert.equal(rUnapproved.ok, false);
+    assert.equal(rUnapproved.code, "draft_not_approved");
+    assert.match(rUnapproved.error, /Approve this video draft first/i);
+
+    // 2. Roundup multi-item stock commercial
+    const roundup = makeSampleVideoDraft(ws, {
+      id: "draft-roundup",
+      stockCommercial: { mode: "roundup", backgroundId: "cards-holo-sweep-1" },
+      items: [
+        { id: "A", sku: "A", title: "Item A", ebayListingId: "111", listedOnEbay: true },
+        { id: "B", sku: "B", title: "Item B", ebayListingId: "222", listedOnEbay: true },
+        { id: "C", sku: "C", title: "Item C", ebayListingId: "333", listedOnEbay: true },
+      ],
+    });
+    const rRoundup = evaluateVideoDraftForEbay({ draft: roundup.draft, tenantId: "tenant-1", draftsDir: roundup.draftsDir });
+    assert.equal(rRoundup.ok, false);
+    assert.equal(rRoundup.code, "roundup_not_allowed");
+    assert.match(rRoundup.error, /Roundup videos/i);
+
+    // 3. Draft not belonging to an eBay item
+    const nonEbay = makeSampleVideoDraft(ws, {
+      id: "draft-nonebay",
+      items: [{ id: "LOCAL-1", sku: "LOCAL-1", title: "In-House Lamp", listedOnEbay: false }],
+    });
+    const rNonEbay = evaluateVideoDraftForEbay({ draft: nonEbay.draft, tenantId: "tenant-1", draftsDir: nonEbay.draftsDir });
+    assert.equal(rNonEbay.ok, false);
+    assert.equal(rNonEbay.code, "not_ebay_item");
+
+    // 4. Outside link in captions
+    const linkCaption = makeSampleVideoDraft(ws, {
+      id: "draft-link-cap",
+      captions: { cues: [{ text: "Buy cheaper at https://my-external-shop.example.com today!" }] },
+    });
+    const rLink = checkEbayVideoContentRules({ draft: linkCaption.draft });
+    assert.equal(rLink.ok, false);
+    assert.match(rLink.error, /outside website links/i);
+
+    // 5. Tracked link leaked into spoken script / captions
+    const trackedLeak = makeSampleVideoDraft(ws, {
+      id: "draft-tracked-leak",
+      spokenScript: { spokenText: "Go to https://jardinsoutpost.pages.dev/api/v/v_abc1234567 right now." },
+    });
+    const rTracked = checkEbayVideoContentRules({ draft: trackedLeak.draft });
+    assert.equal(rTracked.ok, false);
+    assert.match(rTracked.error, /Tracked links stay on social posts only/i);
+
+    // 6. Contact info (email & phone) in captions / voiceover
+    const emailCap = makeSampleVideoDraft(ws, {
+      id: "draft-email",
+      captions: { cues: [{ text: `Reach us at ${fakeEmail}` }] },
+    });
+    const rEmail = checkEbayVideoContentRules({ draft: emailCap.draft });
+    assert.equal(rEmail.ok, false);
+    assert.match(rEmail.error, /email/i);
+
+    const phoneCap = makeSampleVideoDraft(ws, {
+      id: "draft-phone",
+      spokenScript: { spokenText: `Call us at ${fakePhone} for deals.` },
+    });
+    const rPhone = checkEbayVideoContentRules({ draft: phoneCap.draft });
+    assert.equal(rPhone.ok, false);
+    assert.match(rPhone.error, /phone/i);
+
+    // 7. Stock commercial buy banner with contact line (in stock-props.json on disk)
+    const bannerPropsPath = path.join(ws.dir, "videoDrafts", "draft-banner.stock-props.json");
+    fs.writeFileSync(
+      bannerPropsPath,
+      JSON.stringify({
+        commercial: {
+          banner: { mode: "whole", text: "WE BUY CARD LOTS", contactLine: `Text ${fakePhone}` },
+        },
+      }),
+    );
+    const bannerDraft = makeSampleVideoDraft(ws, {
+      id: "draft-banner",
+      stockCommercial: {
+        mode: "single",
+        propsPath: bannerPropsPath,
+        banner: { mode: "whole", text: "WE BUY CARD LOTS" },
+      },
+    });
+    const rBanner = checkEbayVideoContentRules({ draft: bannerDraft.draft, draftsDir: bannerDraft.draftsDir });
+    assert.equal(rBanner.ok, false);
+    assert.match(rBanner.error, /buy banner/i);
+
+    // 8. Video too long (>60s) fails preview in plain words
+    const longDraft = makeSampleVideoDraft(ws, { id: "draft-long" });
+    const rLong = await previewVideoDraftForEbay({
+      draft: longDraft.draft,
+      tenantId: "tenant-1",
+      draftsDir: longDraft.draftsDir,
+      probeImpl: async () => ({
+        ...(await compliantProbe(longDraft.mp4Path)()),
+        durationSeconds: 78,
+      }),
+    });
+    assert.equal(rLong.ok, false);
+    assert.equal(rLong.code, "video_not_eligible");
+    assert.match(rLong.error, /60 seconds/i);
+
+    // 9. Base Set 2 Charizard 4/130 is permanently blocked
+    const zard = makeSampleVideoDraft(ws, {
+      id: "draft-zard",
+      title: "Pokemon Base Set 2 Charizard 4/130 Holo",
+      items: [
+        {
+          id: "SKU-ZARD",
+          sku: "SKU-ZARD",
+          title: "Pokemon Base Set 2 Charizard 4/130 Holo",
+          set: "Base Set 2",
+          cardNumber: "4/130",
+          ebayListingId: "333000413",
+          listedOnEbay: true,
+        },
+      ],
+    });
+    const rZard = await previewVideoDraftForEbay({
+      draft: zard.draft,
+      tenantId: "tenant-1",
+      draftsDir: zard.draftsDir,
+      probeImpl: compliantProbe(zard.mp4Path),
+    });
+    assert.equal(rZard.ok, false);
+    assert.equal(rZard.code, "blocked_item");
+  } finally {
+    fs.rmSync(ws.dir, { recursive: true, force: true });
+  }
+});
+
+test("JOB-STOCK-TO-EBAY-VIDEO: Buddy tool propose_video_draft_to_ebay previews rules and returns Confirm card without uploading", async () => {
+  const tools = loadTsModule("lib/buddy/tools.ts");
+  assert.ok(tools.BUDDY_TOOL_NAMES.includes("propose_video_draft_to_ebay"));
+
+  const baseDeps = {
+    listProducts: async () => [],
+    listOrders: async () => [],
+    previewVideoDraftForEbay: async ({ draftId }) => {
+      if (draftId === "draft-bad") {
+        return {
+          ok: false,
+          code: "video_content_not_eligible",
+          error: "eBay does not allow outside website links in listing videos.",
+        };
+      }
+      return {
+        ok: true,
+        draftId,
+        listingKey: "listing:333000999",
+        listing: { listingId: "333000999", sku: "SKU-COMPASS", title: "Vintage Brass Compass", listedOnEbay: true },
+        video: { name: "draft-ok.mp4", bytes: 123456, sha256: "abc123sha", needsConversion: false },
+        rulesCheck: { lengthOk: true, sizeOk: true, formatOk: true, contentOk: true, trackedLinksSocialOnly: true },
+      };
+    },
+  };
+
+  const failTurn = await tools.runTool("propose_video_draft_to_ebay", { draftId: "draft-bad" }, baseDeps);
+  assert.equal(failTurn.result.ok, false);
+  assert.equal(failTurn.action, undefined);
+  assert.match(failTurn.result.error, /outside website links/i);
+
+  const okTurn = await tools.runTool("propose_video_draft_to_ebay", { draftId: "draft-ok" }, baseDeps);
+  assert.equal(okTurn.result.ok, true);
+  assert.equal(okTurn.action?.type, "ebay_listing_video_send");
+  assert.equal(okTurn.action?.draftId, "draft-ok");
+  assert.equal(okTurn.action?.videoPath, "draft:draft-ok");
+  assert.equal(okTurn.action?.videoSha256, "abc123sha");
 });

@@ -68,6 +68,8 @@ const {
   createVideoJobStore,
   previewListingVideo,
   sendVideoToEbayListing,
+  previewVideoDraftForEbay,
+  sendVideoDraftToEbay,
 } = require("../../../lib/ebayListingVideo");
 const pinterestTenant = require("../../../lib/pinterestTenant");
 const supabaseCredentials = require("../../../lib/supabaseCredentials");
@@ -1449,8 +1451,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (action?.type === "ebay_listing_video_send") {
     const owner = await requireOwnerSession(req, res);
     if (!owner) return;
+    const draftId = action.draftId ? String(action.draftId).trim() : "";
     const listing = action.listing && typeof action.listing === "object" ? action.listing : {};
-    const videoPath = String(action.videoPath || "").trim();
+    const videoPath = String(action.videoPath || (draftId ? `draft:${draftId}` : "")).trim();
     const expectedSha = String(action.videoSha256 || "").trim();
     if (!videoPath || !expectedSha) {
       return res.status(400).json({ ok: false, error: "Preview the listing video first before sending to eBay." });
@@ -1459,14 +1462,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
     }
     try {
-      const preview = await previewListingVideo({
-        listing,
-        videoPath,
-        tenantId: owner.tenantId,
-        isOwner: true,
-      });
-      if (!preview?.ok || !preview?.approval?.approvalToken) {
-        const status = preview?.code === "blocked_item" ? 403 : 400;
+      const preview = draftId
+        ? await previewVideoDraftForEbay({
+            draftId,
+            tenantId: owner.tenantId,
+            listingOverride: Object.keys(listing).length ? listing : null,
+            isOwner: true,
+          })
+        : await previewListingVideo({
+            listing,
+            videoPath,
+            tenantId: owner.tenantId,
+            isOwner: true,
+          });
+      const binding = preview?.approvalBinding || preview?.approval || null;
+      if (!preview?.ok || !binding?.approvalToken) {
+        const status = preview?.code === "blocked_item" || preview?.code === "forbidden_draft" ? 403 : 400;
         return res.status(status).json({
           ok: false,
           code: preview?.code,
@@ -1482,29 +1493,46 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       const store = createVideoJobStore();
       const approval = {
-        ...preview.approval,
+        ...binding,
         approved: true,
         confirm: SEND_VIDEO_CONFIRM,
         approvedBy: owner.userId || "owner",
         approvedTenantId: owner.tenantId,
+        approvedAt: new Date().toISOString(),
       };
-      const result = await sendVideoToEbayListing({
-        tenantId: owner.tenantId,
-        listing,
-        videoPath,
-        approval,
-        isOwner: true,
-        store,
-        maxPollAttempts: 2,
-        pollDelayMs: 2000,
-      });
+      const result = draftId
+        ? await sendVideoDraftToEbay({
+            draftId,
+            tenantId: owner.tenantId,
+            listingOverride: Object.keys(listing).length ? listing : null,
+            approval,
+            isOwner: true,
+            store,
+            maxPollAttempts: 2,
+            pollDelayMs: 2000,
+          })
+        : await sendVideoToEbayListing({
+            tenantId: owner.tenantId,
+            listing,
+            videoPath,
+            approval,
+            isOwner: true,
+            store,
+            maxPollAttempts: 2,
+            pollDelayMs: 2000,
+          });
       const status = result.ok
         ? 200
-        : result.code === "blocked_item" || result.code === "missing_permission"
+        : result.code === "blocked_item" || result.code === "missing_permission" || result.code === "forbidden_draft"
           ? 403
           : result.code === "job_already_running"
             ? 409
             : result.code === "approval_required" ||
+                result.code === "draft_not_approved" ||
+                result.code === "roundup_not_allowed" ||
+                result.code === "not_ebay_item" ||
+                result.code === "video_content_not_eligible" ||
+                result.code === "video_file_missing" ||
                 result.code === "listing_sold_or_ended" ||
                 result.code === "unsupported_listing_type" ||
                 result.code === "video_not_eligible" ||
@@ -1513,7 +1541,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               ? 400
               : 502;
       const message = result.ok
-        ? result.attached
+        ? result.status === "live"
           ? `Attached video to live eBay listing (${result.videoId || listing.listingId || listing.sku}).`
           : `Uploaded video to eBay (${result.videoId || "processing"}). Poll status if eBay is still processing it.`
         : result.error || "Could not send video to eBay.";
