@@ -63,12 +63,25 @@ export default function BackgroundRemovalTool({
   const [error, setError] = useState("");
   const [backgroundId, setBackgroundId] = useState("white");
   const [beforeUrl, setBeforeUrl] = useState("");
+  // Step 3 editor state (applies to the studio result; original kept).
+  const [editBrightness, setEditBrightness] = useState(100);
+  const [editContrast, setEditContrast] = useState(100);
+  const [editRotate, setEditRotate] = useState(0);
+  const [editCrop, setEditCrop] = useState("free");
+  const [editSaved, setEditSaved] = useState(false);
+  const [editError, setEditError] = useState("");
   const sourceIdentity = file ? `${file.name}:${file.size}:${file.lastModified}` : imageUrl;
 
   useEffect(() => {
     setOutput(null);
     setApplied(false);
     setError("");
+    setEditBrightness(100);
+    setEditContrast(100);
+    setEditRotate(0);
+    setEditCrop("free");
+    setEditSaved(false);
+    setEditError("");
   }, [sourceIdentity]);
 
   // Before-preview of the untouched original photo (file or URL).
@@ -134,6 +147,77 @@ export default function BackgroundRemovalTool({
     setApplied(false);
     setError("");
     onUndo?.();
+  }
+
+  function resetEdit() {
+    setEditBrightness(100);
+    setEditContrast(100);
+    setEditRotate(0);
+    setEditCrop("free");
+    setEditError("");
+    if (editSaved) {
+      setEditSaved(false);
+      onUndo?.();
+    }
+  }
+
+  // Render the editor settings onto a canvas (exact crop/rotate/filter) and
+  // hand the result to the parent as an edited copy. The studio result and
+  // the original photo objects are left untouched.
+  async function saveEdit() {
+    const sourceUrl = output?.backgroundDataUrl || output?.cutoutDataUrl;
+    if (!sourceUrl) return;
+    setEditError("");
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("The photo could not be loaded for editing."));
+        el.src = sourceUrl;
+      });
+      const aspects = { free: null, "1:1": [1, 1], "4:3": [4, 3], "3:2": [3, 2], "16:9": [16, 9] };
+      const aspect = aspects[editCrop];
+      let sw = img.naturalWidth;
+      let sh = img.naturalHeight;
+      let sx = 0;
+      let sy = 0;
+      if (aspect) {
+        const target = aspect[0] / aspect[1];
+        if (sw / sh > target) { const w = Math.round(sh * target); sx = Math.round((sw - w) / 2); sw = w; }
+        else { const h = Math.round(sw / target); sy = Math.round((sh - h) / 2); sh = h; }
+      }
+      const rad = (Number(editRotate) * Math.PI) / 180;
+      const cos = Math.abs(Math.cos(rad));
+      const sin = Math.abs(Math.sin(rad));
+      const outW = Math.max(1, Math.round(sw * cos + sh * sin));
+      const outH = Math.max(1, Math.round(sw * sin + sh * cos));
+      const canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d");
+      ctx.filter = `brightness(${editBrightness / 100}) contrast(${editContrast / 100})`;
+      ctx.translate(outW / 2, outH / 2);
+      ctx.rotate(rad);
+      ctx.drawImage(img, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The edited photo could not be created.");
+      const editedFile = new File([blob], `product-edited-${editCrop.replace(":", "x")}.png`, { type: "image/png" });
+      const editedDataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("The edited photo could not be created."));
+        reader.readAsDataURL(editedFile);
+      });
+      setEditSaved(true);
+      onApply?.({
+        ...output,
+        editedFile,
+        editedDataUrl,
+        edit: { brightness: editBrightness, contrast: editContrast, rotate: editRotate, cropAspect: editCrop },
+      });
+    } catch (err) {
+      setEditError(err.message || "Save edit failed.");
+    }
   }
 
   const buttonStyle = {
@@ -235,6 +319,79 @@ export default function BackgroundRemovalTool({
             </button>
             <button type="button" onClick={undo} style={{ ...buttonStyle, background: "transparent", borderColor: "#9ca3af" }}>
               Undo / keep original
+            </button>
+          </div>
+        </div>
+      )}
+
+      {output && (
+        <div style={{ marginTop: 16, borderTop: "1px solid #d1d5db", paddingTop: 12 }}>
+          <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 8px" }}>Edit photo — crop, rotate, brightness</p>
+          <div
+            style={{
+              width: "100%",
+              maxWidth: compact ? 210 : 300,
+              aspectRatio: editCrop === "free" ? "1 / 1" : editCrop.replace(":", " / "),
+              overflow: "hidden",
+              borderRadius: 8,
+              border: "1px solid #d1d5db",
+              backgroundColor: "#fff",
+              marginBottom: 10,
+            }}
+          >
+            <img
+              src={output.backgroundDataUrl || output.cutoutDataUrl}
+              alt="Live edit preview"
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                transform: `rotate(${editRotate}deg)`,
+                filter: `brightness(${editBrightness / 100}) contrast(${editContrast / 100})`,
+              }}
+            />
+          </div>
+          <div style={{ display: "grid", gap: 8, maxWidth: 420 }}>
+            <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 86 }}>Brightness {editBrightness}%</span>
+              <input type="range" min="50" max="150" value={editBrightness} disabled={disabled || processing}
+                onChange={(e) => { setEditBrightness(Number(e.target.value)); setEditSaved(false); }} style={{ flex: 1 }} />
+            </label>
+            <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 86 }}>Contrast {editContrast}%</span>
+              <input type="range" min="50" max="150" value={editContrast} disabled={disabled || processing}
+                onChange={(e) => { setEditContrast(Number(e.target.value)); setEditSaved(false); }} style={{ flex: 1 }} />
+            </label>
+            <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 86 }}>Rotate {editRotate}°</span>
+              <input type="range" min="-45" max="45" value={editRotate} disabled={disabled || processing}
+                onChange={(e) => { setEditRotate(Number(e.target.value)); setEditSaved(false); }} style={{ flex: 1 }} />
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, width: 86 }}>Crop</span>
+              {["free", "1:1", "4:3", "3:2", "16:9"].map((id) => (
+                <button key={id} type="button" aria-pressed={editCrop === id} disabled={disabled || processing}
+                  onClick={() => { setEditCrop(id); setEditSaved(false); }}
+                  style={{
+                    border: editCrop === id ? "2px solid #122c4c" : "1px solid #9ca3af",
+                    background: editCrop === id ? "#122c4c" : "transparent",
+                    color: editCrop === id ? "#fff" : "inherit",
+                    borderRadius: 999, padding: "3px 9px", fontSize: 11, fontWeight: 700,
+                    cursor: disabled || processing ? "not-allowed" : "pointer",
+                  }}>
+                  {id === "free" ? "Free" : id}
+                </button>
+              ))}
+            </div>
+          </div>
+          {editError && <p role="alert" style={{ color: "#fca5a5", fontSize: 13, margin: "8px 0 0" }}>{editError}</p>}
+          {editSaved && <p style={{ fontSize: 12, margin: "8px 0 0" }}>Edit saved as a copy — your original photo is unchanged.</p>}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <button type="button" onClick={saveEdit} disabled={disabled || processing || (!output.backgroundDataUrl && !output.cutoutDataUrl)} style={buttonStyle}>
+              Save edit
+            </button>
+            <button type="button" onClick={resetEdit} disabled={disabled || processing} style={{ ...buttonStyle, background: "transparent", borderColor: "#9ca3af" }}>
+              Back to original
             </button>
           </div>
         </div>
