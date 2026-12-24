@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { requireSession, authedFetch, clearSession } from "../lib/clientAuth";
 import { safeRandomUUID } from "../lib/safeUuid";
+import BackgroundRemovalTool from "../components/BackgroundRemovalTool";
 
 const DRAFT_KEY = "boss_capture_draft_v1";
 // iPhones reload this page while the camera is open, so a draft this fresh is put
@@ -212,6 +213,7 @@ export default function Capture() {
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [previewOnly, setPreviewOnly] = useState(false);
+  const [editingIndex, setEditingIndex] = useState(null);
   const router = useRouter();
   const [result, setResult] = useState(null);
   const [priceSignals, setPriceSignals] = useState(null);
@@ -340,6 +342,42 @@ export default function Capture() {
       persistPhotos(next, { result });
       return next;
     });
+    setEditingIndex((cur) => (cur === index ? null : cur != null && cur > index ? cur - 1 : cur));
+  }
+
+  // Photo Studio Step 4: replace one capture photo with its studio result.
+  async function applyStudioResultToCapture(index, studioResult) {
+    const file = studioResult?.editedFile || studioResult?.backgroundFile || studioResult?.cutoutFile || studioResult?.whiteSquareFile;
+    if (!file) return;
+    const dataUrl = await blobToDataUrl(file);
+    const next = photosRef.current.map((p, i) => (i === index ? { file, previewUrl: dataUrl, dataUrl } : p));
+    setPhotos(next);
+    persistPhotos(next, { result });
+    setEditingIndex(null);
+  }
+
+  // "Apply this background to all photos in this draft": run each kept
+  // original photo through the same free local cutout + background route.
+  async function applyBackgroundToAllCapture(backgroundId) {
+    const next = [];
+    for (const p of photosRef.current) {
+      const sourceFile = p.file || dataUrlToFile(p.dataUrl || p.previewUrl, "photo.jpg");
+      const full = await blobToDataUrl(sourceFile);
+      const imageBase64 = String(full).split(",")[1] || "";
+      const res = await authedFetch("/api/omni-lister/remove-bg", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageBase64, imageMediaType: sourceFile.type || "image/jpeg", backgroundId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.backgroundDataUrl) {
+        throw new Error(data.error || "Could not apply this background to all photos.");
+      }
+      const file = dataUrlToFile(data.backgroundDataUrl, `photo-${backgroundId}.png`);
+      next.push({ file, previewUrl: data.backgroundDataUrl, dataUrl: data.backgroundDataUrl });
+    }
+    setPhotos(next);
+    persistPhotos(next, { result });
   }
 
   function clearGenerateTimers() {
@@ -643,6 +681,26 @@ export default function Capture() {
                 >
                   ×
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingIndex(editingIndex === i ? null : i)}
+                  aria-pressed={editingIndex === i}
+                  style={{
+                    position: "absolute",
+                    left: 4,
+                    bottom: 4,
+                    background: "rgba(0,0,0,0.65)",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 999,
+                    padding: "3px 9px",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Edit photo
+                </button>
               </div>
             ))}
             {photos.length < MAX_PHOTOS && (
@@ -663,6 +721,18 @@ export default function Capture() {
               </button>
             )}
           </div>
+
+          {editingIndex != null && photos[editingIndex] && (
+            <BackgroundRemovalTool
+              key={`${editingIndex}:${photos[editingIndex].dataUrl || photos[editingIndex].previewUrl}`}
+              file={photos[editingIndex].file || null}
+              imageUrl={photos[editingIndex].previewUrl || ""}
+              compact
+              onApply={(studioResult) => applyStudioResultToCapture(editingIndex, studioResult)}
+              onUndo={() => {}}
+              onApplyBackgroundToAll={applyBackgroundToAllCapture}
+            />
+          )}
 
           <input
             ref={cameraInputRef}
