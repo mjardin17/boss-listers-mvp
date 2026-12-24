@@ -16,8 +16,26 @@ const button = (main, off) => ({
   padding: "9px 14px", fontSize: 14, fontWeight: 600, cursor: off ? "default" : "pointer", opacity: off ? 0.5 : 1,
 });
 
-export function ListedOnEbay({ listing }) {
-  return <a href={listing.url} target="_blank" rel="noopener noreferrer" style={{ color: GREEN, fontSize: 14, fontWeight: 600 }}>Listed on eBay</a>;
+export function ListedOnEbay({ listing, onAddToStock }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function add() {
+    setBusy(true);
+    setError(await onAddToStock());
+    setBusy(false);
+  }
+  const problem = error || (listing.stockError ? `Last try: ${listing.stockError}.` : "");
+  return (
+    <div style={{ fontSize: 14 }}>
+      <a href={listing.url} target="_blank" rel="noopener noreferrer" style={{ color: GREEN, fontWeight: 600 }}>Listed on eBay</a>
+      {listing.inStock ? <span style={{ color: MUTED }}> · In your stock count</span> : (
+        <div style={{ marginTop: 6 }}>
+          <p role="status" style={{ margin: "0 0 6px", color: RED, fontSize: 13 }}>Live on eBay, but not in your stock count yet. {problem}</p>
+          <button type="button" disabled={busy} onClick={add} style={button(false, busy)}>{busy ? "Adding..." : "Add to stock count"}</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ShippingChoice({ shipping, onUse }) {

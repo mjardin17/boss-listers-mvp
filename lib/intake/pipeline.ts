@@ -320,8 +320,13 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
         editVariationPrice(tenantId, item.draft.groupKey, id, r.price.suggested);
       }
     } else if (item.stage === "draft") {
-      const sku = await deps.saveDraft(tenantId, { ...item, price: item.price });
-      change = { sku }; note = `Saved as a draft (${sku}). Not live.`; boss = "Draft boss";
+      // Saving again would turn a live item's stock row back into an uncounted draft.
+      if (item.ebayListing && item.sku) { change = { sku: item.sku }; note = "Already on eBay; its stock item was left alone."; }
+      else {
+        const sku = await deps.saveDraft(tenantId, { ...item, price: item.price });
+        change = { sku }; note = `Saved as a draft (${sku}). Not live.`;
+      }
+      boss = "Draft boss";
     }
     const stage = NEXT[item.stage];
     const lowConfidence = item.stage === "identify" && (change.draft?.confidence ?? 1) < MIN_CONFIDENCE;
