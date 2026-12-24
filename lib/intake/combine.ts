@@ -3,6 +3,7 @@
 import crypto from "crypto";
 import { getItem } from "./store";
 import { addVariation, editGroupTitle, listGroupDrafts, type GroupDraft } from "./groupDrafts";
+const { findBlockedListing } = require("../listingGuards");
 
 const CAR_WORDS = /matchbox|hot wheels|die-?cast|toy car|car culture|mainline/i;
 
@@ -22,6 +23,24 @@ export function combineItems(tenantId: string, ids: string[]): { ok: boolean; er
   if (unique.length < 2) return { ok: false, error: "Pick at least 2 drafts to put in one listing." };
   const items = unique.map((id) => getItem(tenantId, id));
   if (items.some((i) => !i)) return { ok: false, error: "One of those drafts no longer exists." };
+  if (
+    items.some((i) =>
+      findBlockedListing({
+        title: i!.draft?.title,
+        sku: i!.sku || i!.id,
+        description: i!.draft?.description,
+        condition: i!.draft?.condition,
+        metadata: {
+          brand: i!.draft?.brand,
+          category: i!.draft?.category,
+          card: i!.draft?.card,
+          specifics: i!.draft?.specifics,
+        },
+      }),
+    )
+  ) {
+    return { ok: false, error: "This item can't be listed or posted from Boss Listers." };
+  }
   const taken = new Set<string>();
   for (const g of listGroupDrafts(tenantId)) for (const v of g.variations) taken.add(v.itemId);
   if (unique.some((id) => taken.has(id))) return { ok: false, error: "One of those is already in a variation listing." };

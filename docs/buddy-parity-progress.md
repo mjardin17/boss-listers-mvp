@@ -38,16 +38,34 @@ Branch: `feat/card-showcase-mode`
   - `npm test`: exit 0 (2145/2145 Node tests + 13/13 Python tests passed).
   - Live routes loaded on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200).
 
-## NEXT — Step 2: Remaining Lounge and Listing Tools
+## DONE — Step 2 (Items 1–4): Draft Photos, Edits, Hand-Grouped Variations & Draft Approvals
 
-Extend `lib/buddy/tools.ts` (and `/api/buddy/confirm` where actions go live) so Buddy can perform the Lounge & Listing workflows using the exact same functions/routes the UI buttons call (preserving `lib/listingGuards.js`, suggest-never-set pricing unless Joshua gives the number, and a single Confirm card only for actions going live on a public site or spending money):
+- Extended the single Buddy tool registry in `lib/buddy/tools.ts` (`BUDDY_TOOL_NAMES` now 41 tools, `BUDDY_TOOL_ROUTES`, `TOOL_HELP`, `runTool`), wired tenant deps in `lib/buddy/server.ts`, added Confirm-card execution in `pages/api/buddy/confirm.ts`, and updated `lib/buddy/brain.ts`, `lib/buddy/turnData.js`, `lib/buddy/chatStore.js`, `lib/assistant/phoneCommand.ts`, `components/BuddyBubble.js`, and `components/CommandDesk.js`. All mutating tools wait for the existing Confirm card and call the exact same underlying functions the UI buttons call:
+  1. **Add photos to a draft** (`propose_add_draft_photos` -> `/api/intake`, `/api/intake/bulk`, `/api/uploads/image`, `/api/stock`):
+     - Proposes adding/uploading photos (via `uploadPublicImage`, `stockActions.act`, `photoChanges`, `addItem`, `updateItem`, `scheduleWorker`, `drainAllQueues`) to a stock draft, an existing Lounge draft, a new Lounge intake item, or bulk Lounge `photoSets`. Enforces JPEG/PNG/WebP <= 8 MB, max 8/9 photos, refuses listed/sold items, and blocks forbidden items.
+  2. **Edit title, price, and item specifics** (`draft_ebay_matches`, `propose_draft_edit` -> `/api/stock`, `/api/intake/matches`):
+     - `draft_ebay_matches` (read-only): looks up live eBay matches via `ebayMatches`, returning asking prices strictly as suggestions (`askingPriceSuggestion`).
+     - `propose_draft_edit`: edits stock drafts (`editableFields` + `stockActions.act`), edits Lounge drafts (title, condition, brand, category, specifics, description, or Joshua's explicitly given price), or copies setup only (title, category, condition, specifics — never photos, seller description, or price) from an eBay match via `ebayItemSetup`. Enforces suggest-never-set pricing (refuses comp/match/AI-sourced prices).
+  3. **Group named items by hand into a variation listing** (`variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit` -> `/api/intake/combine`, `/api/intake/group-drafts`, `/api/listings/variation-drafts`):
+     - `variation_drafts_list` (read-only): lists/inspects Lounge group drafts (`listGroupDrafts`) and stock variation drafts (`listDrafts`, `loadDraft`).
+     - `propose_group_variation`: **never auto-groups** (refuses `auto`/`autoGroup`/`all` and `< 2` distinct named items); combines explicitly named Lounge drafts via `combineItems` or saves a private stock variation draft via `saveDraft` (with unpriced options left `null` unless Joshua gave exact prices). Extracted shared `createDraftsDb` into `lib/variationDrafts.js`.
+     - `propose_variation_draft_edit`: edits Lounge group drafts (`editGroupTitle`, `removeVariation`, `markSplitToSolo`, `editVariationPrice`, `editVariationLocation`) or deletes unpublished variation drafts (`deleteDraft`, blocked on phone Command).
+  4. **Approve a draft** (`propose_approve_draft` -> `/api/stock`, `/api/intake/decide`, `/api/intake/group-drafts`):
+     - Proposes approving (or unapproving/archiving/restoring) a stock draft (`stockActions.act`), approving a Lounge group draft (`approveGroupDraft`), or approving a Lounge solo draft (`proposeLoungeAction` / `applyLoungeAction`). Marks private ready/approved status only — never posts live.
+- Preserved `lib/listingGuards.js` (Base Set 2 Charizard 4/130 blocked across photo adds, draft edits, variation grouping, and approvals in `tools.ts`, `lounge.ts`, `combine.ts`, `variationDrafts.js`, and `confirm.ts`).
+- Burned down 8 `MISSING_ACTION_ROUTES` in `lib/buddy/parity.js` and lowered `MAX_MISSING_ACTION_ROUTES` from `156` to `148` (218 action routes: 21 covered, 49 exempt, 148 missing; Step 2 remaining: 18). Refreshed `docs/buddy-parity.md` and `scripts/test-buddy-parity.js`.
+- Added fake-client tests in `tests/buddyDraftTools.test.js` covering all 4 workflows, Confirm-card gating, never auto-group, suggest-never-set pricing, and Base Set 2 Charizard 4/130 blocking.
+- Verified:
+  - `npm run typecheck`: passed with 0 errors.
+  - `npm test`: exit 0 (2153/2153 Node tests + 13/13 Python tests passed).
+  - Live routes loaded on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200).
 
-1. Capture or add photos to a draft (`/api/intake`, `/api/intake/bulk`, `/api/uploads/image`, `/api/stock` photo action).
-2. Edit title, price, and item specifics on a draft (`/api/stock`, `/api/intake/matches`).
-3. Group named items into a variation listing by hand — only when Joshua names the items (`/api/intake/combine`, `/api/intake/group-drafts`, `/api/listings/variation-drafts`).
-4. Approve a draft (`/api/stock`, `/api/intake/decide`, `/api/intake/group-drafts`).
-5. Preview "What eBay will show" (`/api/intake/ebay-preview`, `/api/channels/ebay/card-draft-preview`).
-6. Post approved drafts and variation drafts to eBay (aligned with `JOB-DRAFT-TO-EBAY` and `JOB-VARIATIONS-TO-EBAY`), updating `BUDDY_TOOL_ROUTES`, shrinking `MISSING_ACTION_ROUTES` + `MAX_MISSING_ACTION_ROUTES`, and refreshing `docs/buddy-parity.md`.
+## NEXT — Step 2 (Items 5–6): Remaining Lounge and Listing Tools
+
+Extend `lib/buddy/tools.ts` (and `/api/buddy/confirm` where actions go live) for the remaining Step 2 items (preserving `lib/listingGuards.js`, suggest-never-set pricing unless Joshua gives the number, and a single Confirm card for actions changing data or going live):
+
+5. Preview "What eBay will show" for card drafts (`/api/channels/ebay/card-draft-preview`; `/api/intake/ebay-preview` already covered by `lounge_ebay_preview`).
+6. Post approved drafts and variation drafts to eBay (aligned with `JOB-DRAFT-TO-EBAY` and `JOB-VARIATIONS-TO-EBAY`, plus remaining Step 2 routes), updating `BUDDY_TOOL_ROUTES`, shrinking `MISSING_ACTION_ROUTES` + `MAX_MISSING_ACTION_ROUTES`, and refreshing `docs/buddy-parity.md`.
 
 ### Remaining Steps After Step 2
 - **Step 3:** Video and Commercial tools (item video, stock commercial with category/style/banner, roundup of ticked items, approve/decline/schedule video draft, attach video to eBay listing).

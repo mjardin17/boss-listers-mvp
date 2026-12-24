@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 12 | 21 | 10 | 21 |
 | Pages in `app/` | 22 | 1 | 2 | 0 | 19 |
-| Action routes in `pages/api/` | 192 | 13 | — | 46 | 133 |
+| Action routes in `pages/api/` | 192 | 21 | — | 46 | 125 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **218** | **13** | — | **49** | **156** |
+| **Total action routes** | **218** | **21** | — | **49** | **148** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **34**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **41**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`), **12** in `app/api/`
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -22,7 +22,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
-| Step 2 | 26 | Lounge & Listing tools (capture/add photos, edit title/price/specifics, variation grouping, approve, eBay preview, post) |
+| Step 2 | 18 | Remaining Lounge & Listing tools (eBay card preview, remaining intake/omni/publish routes) |
 | Step 3 | 21 | Video & Commercial tools (item video, stock commercial, roundup, draft approve/decline/schedule, eBay listing video) |
 | Step 4 | 2 | Photo Studio tools (remove background, pick background, crop & brighten) |
 | Step 5 | 24 | Account & Key tools (status, reconnect, YouTube channel, Key Station; never see/type passwords) |
@@ -50,13 +50,13 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/cards` | `pages/cards.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/channels` | `pages/channels.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/channels/amazon-callback` | `pages/channels/amazon-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
-| `/channels/create-listing` | `pages/channels/create-listing.js` | `open_page`, `propose_post`, `crosspost_draft`, `price_check` | COVERED (partial — see action routes) |
+| `/channels/create-listing` | `pages/channels/create-listing.js` | `open_page`, `propose_post`, `crosspost_draft`, `price_check`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit` | COVERED (partial — see action routes) |
 | `/channels/ebay-callback` | `pages/channels/ebay-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/etsy-callback` | `pages/channels/etsy-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/shopify-callback` | `pages/channels/shopify-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/tiktok-shop-callback` | `pages/channels/tiktok-shop-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/checker` | `pages/checker.js` | `open_page` | `open_page` only (action tools MISSING) |
-| `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `send_to_lounge` | COVERED (partial — see action routes) |
+| `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `propose_add_draft_photos`, `draft_ebay_matches`, `propose_draft_edit`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `propose_approve_draft`, `send_to_lounge` | COVERED (partial — see action routes) |
 | `/connected-accounts` | `pages/connected-accounts.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/costs` | `pages/costs.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/creator` | `pages/creator.js` | MISSING | MISSING |
@@ -89,7 +89,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities` | COVERED (partial — see action routes) |
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
-| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `set_parcel`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check` | COVERED (partial — see action routes) |
+| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check` | COVERED (partial — see action routes) |
 | `/store-return` | `pages/store-return.js` | MISSING | MISSING |
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
@@ -241,14 +241,14 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/empire/repricing/[decision]` | POST | `pages/api/empire/repricing/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/buddy/repricing. |
 | `/api/empire/shipping/[decision]` | POST | `pages/api/empire/shipping/[decision].js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers confirmation runs via /api/buddy/confirm. |
 | `/api/empire/stock/add` | POST | `pages/api/empire/stock/add.js` | EXEMPT (s2s-bridge): Server-to-server Empire OS bridge (X-Empire-Key); BossListers route is /api/stock. |
-| `/api/intake` | GET, POST | `pages/api/intake/index.ts` | MISSING (Step 2) — Add a photo item to Buddy Lounge intake. |
-| `/api/intake/bulk` | POST | `pages/api/intake/bulk.ts` | MISSING (Step 2) — Bulk-add photo sets to Buddy Lounge intake. |
-| `/api/intake/combine` | POST | `pages/api/intake/combine.ts` | MISSING (Step 2) — Group named Lounge drafts into one variation listing draft. |
-| `/api/intake/decide` | POST | `pages/api/intake/decide.ts` | `propose_lounge_action` |
+| `/api/intake` | GET, POST | `pages/api/intake/index.ts` | `propose_add_draft_photos` |
+| `/api/intake/bulk` | POST | `pages/api/intake/bulk.ts` | `propose_add_draft_photos` |
+| `/api/intake/combine` | POST | `pages/api/intake/combine.ts` | `propose_group_variation` |
+| `/api/intake/decide` | POST | `pages/api/intake/decide.ts` | `propose_lounge_action`, `propose_approve_draft` |
 | `/api/intake/ebay-post` | POST | `pages/api/intake/ebay-post.ts` | `propose_lounge_ebay_post` |
 | `/api/intake/ebay-shipping` | POST | `pages/api/intake/ebay-shipping.ts` | `ebay_shipping_policy` |
-| `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | MISSING (Step 2) — Edit, approve, or split Lounge variation group drafts. |
-| `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | MISSING (Step 2) — Apply matched eBay listing setup (title/category/condition/specifics) to a draft. |
+| `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | `variation_drafts_list`, `propose_variation_draft_edit`, `propose_approve_draft` |
+| `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | `draft_ebay_matches`, `propose_draft_edit` |
 | `/api/intake/run` | POST | `pages/api/intake/run.ts` | MISSING (Step 2) — Advance queued Lounge items through intake pipeline. |
 | `/api/inventory` | GET, POST | `pages/api/inventory.js` | MISSING (Step 2) — Create/publish a generated listing into tenant inventory. |
 | `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | MISSING (Step 2) — Analyze product image into draft fields. |
@@ -263,7 +263,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/item-timeline/retry` | POST | `pages/api/item-timeline/retry.js` | MISSING (Backlog) — Retry a failed Item Follower timeline step. |
 | `/api/kdp/book-draft` | POST | `pages/api/kdp/book-draft.ts` | `start_book_draft` |
 | `/api/keyword-funnel` | GET, POST | `pages/api/keyword-funnel.js` | MISSING (Backlog) — Run/save keyword funnel analysis. |
-| `/api/listings/variation-drafts` | GET, POST, DELETE | `pages/api/listings/variation-drafts.js` | MISSING (Step 2) — Save, edit, or delete variation listing drafts. |
+| `/api/listings/variation-drafts` | GET, POST, DELETE | `pages/api/listings/variation-drafts.js` | `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit` |
 | `/api/listofa/tools` | POST | `pages/api/listofa/tools.js` | MISSING (Backlog) — Run Listofa helper tools. |
 | `/api/meta/catalog-refresh` | POST | `pages/api/meta/catalog-refresh.js` | MISSING (Step 6) — Refresh Meta commerce catalog. |
 | `/api/mission` | GET, POST | `pages/api/mission/index.js` | MISSING (Step 6) — Partial: weekly_mission reads it; approving/declining weekly mission from chat is missing. |
@@ -301,7 +301,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/social/make-commercial` | GET, POST | `pages/api/social/make-commercial.js` | MISSING (Step 3) — Create an item video/commercial locally. |
 | `/api/social/post-video` | GET, POST | `pages/api/social/post-video.js` | `propose_daily_short` |
 | `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
-| `/api/stock` | GET, POST | `pages/api/stock.js` | MISSING (Step 2) — Partial: propose_price & set_parcel exist; add, edit title/specifics, approve, archive, restore, add photo missing. |
+| `/api/stock` | GET, POST | `pages/api/stock.js` | `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `propose_price`, `set_parcel` |
 | `/api/stock-alert-settings` | GET, PUT | `pages/api/stock-alert-settings.js` | MISSING (Step 6) — Update stock alert thresholds and email settings. |
 | `/api/stock-alerts` | GET, POST | `pages/api/stock-alerts.js` | MISSING (Step 6) — Acknowledge/resolve stock alerts. |
 | `/api/stock-commercials` | GET, PUT, DELETE | `pages/api/stock-commercials/index.js` | MISSING (Step 3) — Create/manage stock commercials (category, style, banner). |
@@ -318,7 +318,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/storefronts/action` | POST | `pages/api/storefronts/action.js` | MISSING (Step 2) — Publish or end a specific eBay offer. |
 | `/api/tcgplayer/import` | GET, POST | `pages/api/tcgplayer/import.js` | MISSING (Backlog) — Import a TCGplayer CSV export. |
 | `/api/tcgplayer/upload-file` | GET, POST | `pages/api/tcgplayer/upload-file.js` | MISSING (Backlog) — Build TCGplayer Seller Portal upload CSV. |
-| `/api/uploads/image` | POST | `pages/api/uploads/image.js` | MISSING (Step 2) — Upload an item photo to storage for a draft. |
+| `/api/uploads/image` | POST | `pages/api/uploads/image.js` | `propose_add_draft_photos` |
 | `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | MISSING (Step 3) — Build or update the weekly video calendar. |
 | `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | MISSING (Step 3) — Create a video draft (item or roundup). |
 | `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | MISSING (Step 3) — Approve, decline, schedule, or edit a video draft. |

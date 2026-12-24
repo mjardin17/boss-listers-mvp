@@ -3,6 +3,7 @@
 
 import type { BuddyDeps } from "./tools";
 import { listItems } from "../intake/store";
+import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
 
 const { createClient } = require("@supabase/supabase-js");
@@ -14,11 +15,34 @@ const shelfline = require("../shelflineClient");
 const { generateWeeklyMissionForTenant } = require("../weeklyMission");
 const { getMissionRecord } = require("../weeklyMissionStore");
 const { savedShippingPolicyId, saveShippingPolicyId } = require("../ebaySettings");
+const { ebayMatches, ebayItemSetup } = require("../itemPriceSearch");
+const {
+  listDrafts: listVariationDrafts,
+  loadDraft: loadVariationDraft,
+  createDraftsDb,
+} = require("../variationDrafts");
 
 export function depsForTenant(tenantId: string): BuddyDeps {
   return {
     listProducts: () => listStock(tenantId),
     listLoungeItems: async () => listItems(tenantId),
+    listGroupDrafts: async () => listGroupDrafts(tenantId),
+    listVariationDrafts: async () => {
+      try {
+        return await listVariationDrafts(createDraftsDb(tenantId), tenantId);
+      } catch {
+        return [];
+      }
+    },
+    loadVariationDraft: async (parentSku: string) => {
+      try {
+        return await loadVariationDraft(createDraftsDb(tenantId), parentSku);
+      } catch {
+        return null;
+      }
+    },
+    findEbayMatches: (query: string) => ebayMatches(query),
+    fetchEbayItemSetup: (itemId: string) => ebayItemSetup(itemId),
     getSavedShippingPolicyId: () => savedShippingPolicyId(tenantId),
     saveShippingPolicyId: (policyId: string) => saveShippingPolicyId(tenantId, policyId),
     readEbayPolicies: () => readEbayPolicies(tenantId),

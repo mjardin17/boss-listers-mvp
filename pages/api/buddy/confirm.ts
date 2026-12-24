@@ -11,9 +11,19 @@ import { persistKdpPackage } from "../../../lib/kdp/repository";
 import { normalizePlatforms, POST_PLATFORMS } from "../../../lib/buddy/tools";
 import { isPhoneCommandAction } from "../../../lib/assistant/phoneCommand";
 import { applyLoungeAction, type LoungeProposal } from "../../../lib/buddy/lounge";
-import { getItem, updateItem } from "../../../lib/intake/store";
+import { addItem, cleanPhotoUrls, getItem, MAX_PHOTOS_PER_ITEM, updateItem, withLog } from "../../../lib/intake/store";
+import { combineItems } from "../../../lib/intake/combine";
+import {
+  approveGroupDraft,
+  editGroupTitle,
+  editVariationLocation,
+  editVariationPrice,
+  getGroupDraft,
+  markSplitToSolo,
+  removeVariation,
+} from "../../../lib/intake/groupDrafts";
 import { postDraftToEbay } from "../../../lib/intake/ebayPost";
-import { runQueue } from "../../../lib/intake/pipeline";
+import { drainAllQueues, runQueue, scheduleWorker } from "../../../lib/intake/pipeline";
 import { depsForIntake } from "../../../lib/intake/server";
 import { fetchSoldComps } from "../../../lib/compsIntelligence";
 import { validMargin } from "../../../lib/buddy/repricing";
@@ -28,7 +38,10 @@ const {
   listStock,
   publishToInventory,
 } = require("../../../lib/supabaseInventory");
-const { editableFields } = require("../../../lib/stockList");
+const { editableFields, photoChanges, stockStage, MAX_PHOTOS } = require("../../../lib/stockList");
+const { act: stockAct } = require("../../../lib/stockActions");
+const { ebayItemSetup } = require("../../../lib/itemPriceSearch");
+const { saveDraft: saveVariationDraft, deleteDraft: deleteVariationDraft, createDraftsDb } = require("../../../lib/variationDrafts");
 const { MultiPlatformPoster } = require("../../../lib/multiPlatformPoster");
 const { postSavedProduct } = require("../../../lib/postSavedProduct");
 const { LIVE_CONFIRM } = require("../../../lib/liveConfirm");
@@ -44,8 +57,66 @@ const { buildLowContentBook } = require("../../../lib/kdp/bookEngine");
 const { completeListing } = require("../../../lib/buddy/photo");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
+const ALLOWED_UPLOAD_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+const DATA_URL_PHOTO_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
+const MAX_UPLOAD_PHOTO_BYTES = 8 * 1024 * 1024;
+const BULK_CHUNK_SIZE = 20;
 const poster = new MultiPlatformPoster();
-export const config = { api: { bodyParser: { sizeLimit: "8mb" } }, maxDuration: 300 };
+export const config = { api: { bodyParser: { sizeLimit: "12mb" } }, maxDuration: 300 };
+
+function parseConfirmUpload(reqBody: any, action: any): {
+  ok: true;
+  hasImage: boolean;
+  dataUrl?: string;
+  buffer?: Buffer;
+  mediaType?: string;
+  filename?: string;
+} | { ok: false; error: string } {
+  const rawDataUrl =
+    (typeof reqBody?.photoDataUrl === "string" && reqBody.photoDataUrl.trim()) ||
+    (typeof action?.photoDataUrl === "string" && action.photoDataUrl.trim()) ||
+    "";
+  const rawFilename = String(reqBody?.imageFilename || action?.imageFilename || "photo.jpg")
+    .replace(/[^A-Za-z0-9._-]/g, "_")
+    .slice(0, 80);
+  if (rawDataUrl) {
+    const match = DATA_URL_PHOTO_RE.exec(rawDataUrl);
+    if (!match) return { ok: false, error: "Photo must be a JPEG, PNG or WebP image." };
+    const buffer = Buffer.from(match[2], "base64");
+    if (!buffer.length || buffer.length > MAX_UPLOAD_PHOTO_BYTES) {
+      return { ok: false, error: "Photo is too large (8 MB at most)." };
+    }
+    return { ok: true, hasImage: true, dataUrl: rawDataUrl, buffer, mediaType: match[1], filename: rawFilename };
+  }
+  const rawBase64 =
+    (typeof reqBody?.imageBase64 === "string" && reqBody.imageBase64.trim()) ||
+    (typeof action?.imageBase64 === "string" && action.imageBase64.trim()) ||
+    "";
+  if (rawBase64) {
+    const rawMime = String(reqBody?.imageMediaType || action?.imageMediaType || "image/jpeg").toLowerCase();
+    if (!ALLOWED_UPLOAD_MIMES.has(rawMime)) {
+      return { ok: false, error: "Photo must be a JPEG, PNG or WebP." };
+    }
+    const cleanB64 = rawBase64.includes(",") ? rawBase64.split(",")[1] : rawBase64;
+    if (!cleanB64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) {
+      return { ok: false, error: "imageBase64 is not valid base64." };
+    }
+    const buffer = Buffer.from(cleanB64, "base64");
+    if (!buffer.length || buffer.length > MAX_UPLOAD_PHOTO_BYTES) {
+      return { ok: false, error: "Photo is empty or exceeds 8 MB." };
+    }
+    const mediaType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+    return {
+      ok: true,
+      hasImage: true,
+      dataUrl: `data:${mediaType};base64,${cleanB64}`,
+      buffer,
+      mediaType,
+      filename: rawFilename,
+    };
+  }
+  return { ok: true, hasImage: false };
+}
 
 /** The tenant's saved minimum margin, or null when none is configured. */
 async function savedMargin(tenantId: string): Promise<number | null> {
@@ -746,6 +817,524 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         .status(500)
         .json({ ok: false, error: "Could not finish. Tap Post to eBay again: it checks eBay first and won't list it twice." });
     }
+  }
+  if (action?.type === "add_draft_photos") {
+    const target = String(action.target || "");
+    if (!["stock", "lounge_draft", "intake_new", "intake_bulk"].includes(target)) {
+      return res.status(400).json({ ok: false, error: "Unknown photo target." });
+    }
+    const upload = parseConfirmUpload(req.body, action);
+    if (!upload.ok) return res.status(400).json({ ok: false, error: upload.error });
+    const urls = cleanPhotoUrls(action.photoUrls || action.photos || []);
+
+    try {
+      if (target === "intake_bulk") {
+        const sets = Array.isArray(action.photoSets) ? action.photoSets : [];
+        const cleaned = sets
+          .map((s: any) => cleanPhotoUrls(s?.photoUrls || s?.photos || []))
+          .filter((list: string[]) => list.length > 0);
+        if (!cleaned.length) {
+          return res.status(400).json({ ok: false, error: "Send photoSets with valid https photo URLs." });
+        }
+        const ids: string[] = [];
+        for (let i = 0; i < cleaned.length; i += BULK_CHUNK_SIZE) {
+          for (const photos of cleaned.slice(i, i + BULK_CHUNK_SIZE)) {
+            const added = addItem(session.tenantId, photos);
+            if (added) ids.push(added.id);
+          }
+          if (i + BULK_CHUNK_SIZE < cleaned.length) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        scheduleWorker();
+        void drainAllQueues();
+        return res.status(200).json({
+          ok: true,
+          queued: ids.length,
+          ids,
+          message: `Added ${ids.length} photo item${ids.length === 1 ? "" : "s"} to the Buddy Lounge queue. Nothing was posted.`,
+        });
+      }
+
+      if (target === "stock") {
+        const owner = await requireOwnerSession(req, res);
+        if (!owner) return;
+        const sku = String(action.sku || "").trim();
+        if (!SKU_RULE.test(sku)) return res.status(400).json({ ok: false, error: "Choose an item." });
+        const current = await getStockItem(owner.tenantId, sku);
+        if (!current) return res.status(404).json({ ok: false, error: "Item not found." });
+        if (findBlockedListing(current)) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        const stage = stockStage(current);
+        if (stage === "listed" || stage === "sold") {
+          return res.status(400).json({ ok: false, error: "The photo of a listed item is managed on its selling site." });
+        }
+        if (upload.hasImage && !urls.length) {
+          const out = await stockAct(owner, {
+            action: "photo",
+            sku,
+            photo: upload.dataUrl,
+            replace: action.replace === true,
+          });
+          if (out.error) return res.status(out.status || 400).json({ ok: false, error: out.error });
+          return res.status(200).json({
+            ok: true,
+            item: out.item,
+            message: `Saved photo on stock draft “${out.item?.title || sku}”. Nothing was posted.`,
+          });
+        }
+        const uploadedUrls: string[] = [];
+        if (upload.hasImage && upload.buffer && upload.mediaType) {
+          uploadedUrls.push(
+            await uploadPublicImage(upload.buffer, `${Date.now()}-${upload.filename || "photo.jpg"}`, upload.mediaType),
+          );
+        }
+        const incoming = [...uploadedUrls, ...urls];
+        if (!incoming.length) return res.status(400).json({ ok: false, error: "Add at least one photo." });
+        let working = current;
+        let finalChanges: any = null;
+        for (let i = 0; i < incoming.length; i += 1) {
+          const next = photoChanges(working, incoming[i], { replace: i === 0 && action.replace === true });
+          if (!next.ok) return res.status(400).json({ ok: false, error: next.error });
+          finalChanges = { ...next.changes, approved_at: null };
+          working = { ...working, ...next.changes };
+        }
+        const saved = await updateStockItem(owner.tenantId, sku, finalChanges, current.updated_at);
+        if (!saved) {
+          return res.status(409).json({ ok: false, error: "This item changed while you were editing it. Try again." });
+        }
+        return res.status(200).json({
+          ok: true,
+          item: saved,
+          message: `Added ${incoming.length} photo${incoming.length === 1 ? "" : "s"} to stock draft “${saved.title || sku}”. Nothing was posted.`,
+        });
+      }
+
+      const uploadedUrls: string[] = [];
+      if (upload.hasImage && upload.buffer && upload.mediaType) {
+        uploadedUrls.push(
+          await uploadPublicImage(upload.buffer, `${Date.now()}-${upload.filename || "photo.jpg"}`, upload.mediaType),
+        );
+      }
+      const incoming = cleanPhotoUrls([...uploadedUrls, ...urls]);
+      if (!incoming.length) {
+        return res.status(400).json({ ok: false, error: "Add at least one valid photo." });
+      }
+
+      if (target === "lounge_draft") {
+        const intakeId = String(action.intakeId || "").trim();
+        const item = getItem(session.tenantId, intakeId);
+        if (!item) return res.status(404).json({ ok: false, error: "No such Lounge draft." });
+        if (item.ebayListing) return res.status(409).json({ ok: false, error: "This Lounge draft is already listed on eBay." });
+        if (item.status === "rejected") return res.status(409).json({ ok: false, error: "This Lounge draft was rejected." });
+        if (
+          findBlockedListing({
+            title: item.draft?.title,
+            sku: item.sku || item.id,
+            description: item.draft?.description,
+            condition: item.draft?.condition,
+            metadata: {
+              brand: item.draft?.brand,
+              category: item.draft?.category,
+              card: item.draft?.card,
+              specifics: item.draft?.specifics,
+            },
+          })
+        ) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        if (item.photos.length + incoming.length > MAX_PHOTOS_PER_ITEM) {
+          return res
+            .status(400)
+            .json({ ok: false, error: `A Lounge draft can hold up to ${MAX_PHOTOS_PER_ITEM} photos.` });
+        }
+        const merged = cleanPhotoUrls([...item.photos, ...incoming]);
+        const next = updateItem(session.tenantId, intakeId, (cur) => ({
+          photos: merged,
+          log: withLog(cur, "Josh via Buddy", `Added ${incoming.length} photo${incoming.length === 1 ? "" : "s"} to draft.`),
+        }));
+        return res.status(200).json({
+          ok: true,
+          item: next,
+          message: `Added ${incoming.length} photo${incoming.length === 1 ? "" : "s"} to Lounge draft “${next?.draft?.title || intakeId}”. Nothing was posted.`,
+        });
+      }
+
+      // target === "intake_new" (/api/intake)
+      const added = addItem(session.tenantId, incoming);
+      if (!added) return res.status(400).json({ ok: false, error: "Add at least one valid photo." });
+      scheduleWorker();
+      void drainAllQueues();
+      return res.status(200).json({
+        ok: true,
+        item: added,
+        message: `Added 1 item (${added.photos.length} photo${added.photos.length === 1 ? "" : "s"}) to the Buddy Lounge queue. Nothing was posted.`,
+      });
+    } catch (err: any) {
+      console.error("[buddy/confirm add_draft_photos]", err?.message);
+      return res.status(502).json({ ok: false, error: err?.message || "Could not save the draft photo(s)." });
+    }
+  }
+  if (action?.type === "draft_edit") {
+    const target = String(action.target || "");
+    if (target === "stock") {
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const sku = String(action.sku || "").trim();
+      if (!SKU_RULE.test(sku)) return res.status(400).json({ ok: false, error: "Choose an item." });
+      try {
+        const current = await getStockItem(owner.tenantId, sku);
+        if (!current) return res.status(404).json({ ok: false, error: "Item not found." });
+        const edit = editableFields(current, action.fields || {});
+        if (!edit.ok) return res.status(400).json({ ok: false, error: edit.error });
+        if (findBlockedListing({ ...current, ...edit.changes })) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        const out = await stockAct(owner, { action: "update", sku, fields: action.fields || {} });
+        if (out.error) return res.status(out.status || 400).json({ ok: false, error: out.error });
+        return res.status(200).json({
+          ok: true,
+          item: out.item,
+          message: `Updated stock draft “${out.item?.title || sku}”. Nothing was posted.`,
+        });
+      } catch (err: any) {
+        return res.status(500).json({ ok: false, error: err?.message || "Could not save draft edits." });
+      }
+    }
+    if (target === "lounge") {
+      const intakeId = String(action.intakeId || "").trim();
+      const item = getItem(session.tenantId, intakeId);
+      if (!item) return res.status(404).json({ ok: false, error: "No such Lounge draft." });
+      if (item.ebayListing) return res.status(409).json({ ok: false, error: "This Lounge draft is already listed on eBay." });
+      if (item.status === "rejected") return res.status(409).json({ ok: false, error: "This Lounge draft was rejected." });
+      try {
+        const matchItemId = String(action.matchItemId || "").trim();
+        if (matchItemId) {
+          const picked = action.match && typeof action.match === "object" ? action.match : {};
+          const setup = await ebayItemSetup(matchItemId);
+          const title = String(setup?.title || picked.title || "").trim().slice(0, 80);
+          if (!title) return res.status(400).json({ ok: false, error: "Pick a match first." });
+          const specifics: Record<string, string> = setup?.specifics || {};
+          const mergedDraft = {
+            ...item.draft,
+            title,
+            category: setup?.category || String(picked.category || "") || item.draft.category || null,
+            ebayCategoryId: setup?.categoryId || String(picked.categoryId || "") || item.draft.ebayCategoryId || null,
+            condition: setup?.condition ? String(setup.condition).toLowerCase() : item.draft.condition,
+            brand: setup?.brand || item.draft.brand || null,
+            specifics,
+            startedFrom: String(picked.url || "") || null,
+          };
+          if (
+            findBlockedListing({
+              title: mergedDraft.title,
+              sku: item.sku || item.id,
+              description: item.draft?.description,
+              condition: mergedDraft.condition,
+              metadata: {
+                brand: mergedDraft.brand,
+                category: mergedDraft.category,
+                card: item.draft?.card,
+                specifics: mergedDraft.specifics,
+              },
+            })
+          ) {
+            return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+          }
+          const facts = Object.entries(specifics).map(([k, v]) => `${k}: ${v}`).join("\n");
+          const next = updateItem(session.tenantId, intakeId, (cur) => {
+            const base = String(cur.draft.description || "").split("\n\nItem details:")[0];
+            return {
+              draft: {
+                ...cur.draft,
+                ...mergedDraft,
+                description: facts ? `${base}\n\nItem details:\n${facts}` : base,
+              },
+              log: withLog(cur, "Josh via Buddy", `Started from an eBay listing: ${title}`),
+            };
+          });
+          return res.status(200).json({
+            ok: true,
+            item: next,
+            copied: Object.keys(specifics).length,
+            message: `Applied eBay match setup to “${title}” (${Object.keys(specifics).length} specifics copied; photos, description, and price untouched). Nothing was posted.`,
+          });
+        }
+
+        const f = action.fields && typeof action.fields === "object" ? action.fields : {};
+        const draftPatch: Record<string, any> = {};
+        if (f.title !== undefined) {
+          const t = String(f.title || "").trim().slice(0, 80);
+          if (!t) return res.status(400).json({ ok: false, error: "The title cannot be empty." });
+          draftPatch.title = t;
+        }
+        if (f.condition !== undefined) draftPatch.condition = String(f.condition ?? "").trim().slice(0, 40) || null;
+        if (f.brand !== undefined) draftPatch.brand = String(f.brand ?? "").trim().slice(0, 80) || null;
+        if (f.category !== undefined) draftPatch.category = String(f.category ?? "").trim().slice(0, 120) || null;
+        if (f.ebayCategoryId !== undefined) {
+          const catId = String(f.ebayCategoryId ?? "").trim();
+          if (catId && !/^\d{1,20}$/.test(catId)) return res.status(400).json({ ok: false, error: "Invalid eBay category ID." });
+          draftPatch.ebayCategoryId = catId || null;
+        }
+        if (f.description !== undefined) draftPatch.description = String(f.description ?? "").trim().slice(0, 4000);
+        if (f.specifics !== undefined) {
+          if (!f.specifics || typeof f.specifics !== "object" || Array.isArray(f.specifics)) {
+            return res.status(400).json({ ok: false, error: "Specifics must be key/value pairs." });
+          }
+          const cleanedSpecs: Record<string, string> = {};
+          for (const [k, v] of Object.entries(f.specifics).slice(0, 40)) {
+            const key = String(k || "").trim().slice(0, 60);
+            const val = String(v ?? "").trim().slice(0, 200);
+            if (key && val) cleanedSpecs[key] = val;
+          }
+          draftPatch.specifics = { ...(item.draft.specifics || {}), ...cleanedSpecs };
+        }
+        let priceChange: number | undefined;
+        if (f.price !== undefined) {
+          const n = Number(f.price);
+          if (!Number.isFinite(n) || n < 0 || n > 10000000) {
+            return res.status(400).json({ ok: false, error: "Invalid price." });
+          }
+          priceChange = Math.round(n * 100) / 100;
+        }
+        if (!Object.keys(draftPatch).length && priceChange === undefined) {
+          return res.status(400).json({ ok: false, error: "Nothing to change." });
+        }
+        const candidateDraft = { ...item.draft, ...draftPatch };
+        if (
+          findBlockedListing({
+            title: candidateDraft.title,
+            sku: item.sku || item.id,
+            description: candidateDraft.description,
+            condition: candidateDraft.condition,
+            metadata: {
+              brand: candidateDraft.brand,
+              category: candidateDraft.category,
+              card: candidateDraft.card,
+              specifics: candidateDraft.specifics,
+            },
+          })
+        ) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        const next = updateItem(session.tenantId, intakeId, (cur) => ({
+          draft: { ...cur.draft, ...draftPatch },
+          ...(priceChange !== undefined
+            ? {
+                manualPrice: priceChange,
+                price: {
+                  suggested: priceChange,
+                  basis: cur.price?.basis || "none",
+                  note: "Set by Josh in Buddy chat.",
+                  grades: cur.price?.grades,
+                },
+              }
+            : {}),
+          log: withLog(cur, "Josh via Buddy", `Edited draft (${[...Object.keys(draftPatch), ...(priceChange !== undefined ? ["price"] : [])].join(", ")}).`),
+        }));
+        if (next && priceChange !== undefined && next.sku) {
+          try {
+            await (await depsForIntake()).saveDraft(session.tenantId, next);
+          } catch {
+            // Non-fatal: Lounge private draft price was saved.
+          }
+        }
+        return res.status(200).json({
+          ok: true,
+          item: next,
+          message: `Updated Lounge draft “${next?.draft?.title || intakeId}”. Nothing was posted.`,
+        });
+      } catch (err: any) {
+        return res.status(500).json({ ok: false, error: err?.message || "Could not save Lounge draft edits." });
+      }
+    }
+    return res.status(400).json({ ok: false, error: "Unknown draft edit target." });
+  }
+  if (action?.type === "combine_lounge_group") {
+    const ids: string[] = Array.isArray(action.intakeIds)
+      ? [...new Set<string>(action.intakeIds.map((v: unknown) => String(v || "")).filter(Boolean))]
+      : [];
+    if (ids.length < 2) {
+      return res.status(400).json({ ok: false, error: "Pick at least 2 explicitly named drafts to group." });
+    }
+    const customTitle = typeof action.title === "string" && action.title.trim() ? action.title.trim().slice(0, 80) : "";
+    if (customTitle && findBlockedListing({ title: customTitle })) {
+      return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+    }
+    for (const id of ids) {
+      const it = getItem(session.tenantId, id);
+      if (
+        it &&
+        findBlockedListing({
+          title: it.draft?.title,
+          sku: it.sku || it.id,
+          description: it.draft?.description,
+          condition: it.draft?.condition,
+          metadata: {
+            brand: it.draft?.brand,
+            category: it.draft?.category,
+            card: it.draft?.card,
+            specifics: it.draft?.specifics,
+          },
+        })
+      ) {
+        return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+      }
+    }
+    const out = combineItems(session.tenantId, ids);
+    if (!out.ok || !out.draft) {
+      return res.status(422).json({ ok: false, error: out.error || "Could not combine drafts." });
+    }
+    const draft = customTitle ? editGroupTitle(session.tenantId, out.draft.id, customTitle) || out.draft : out.draft;
+    return res.status(200).json({
+      ok: true,
+      draft,
+      message: `Grouped ${draft.itemCount} named Lounge drafts into private variation draft “${draft.title}”. Nothing was posted.`,
+    });
+  }
+  if (action?.type === "save_variation_draft") {
+    const variations = Array.isArray(action.variations) ? action.variations : [];
+    if (variations.length < 2) {
+      return res.status(400).json({ ok: false, error: "A variation draft needs at least 2 explicitly named options." });
+    }
+    try {
+      const db = createDraftsDb(session.tenantId);
+      const result = await saveVariationDraft(db, {
+        parent: action.parent || {},
+        variations,
+        buying: action.buying || {},
+      });
+      return res.status(200).json({
+        ok: true,
+        ...result,
+        message: `Saved private variation draft “${action.parent?.title || result.parent_sku}” (${result.options} options). Nothing was posted.`,
+      });
+    } catch (err: any) {
+      const status = err?.statusCode || 500;
+      return res.status(status).json({ ok: false, error: err?.message || "Could not save variation draft." });
+    }
+  }
+  if (action?.type === "group_draft_edit") {
+    const target = String(action.target || "");
+    const operation = String(action.operation || "");
+    if (target === "variation_draft" && operation === "deleteVariationDraft") {
+      if (req.body?.commandMode === true) {
+        return res.status(403).json({ ok: false, error: "Deleting drafts is disabled on Command." });
+      }
+      const parentSku = String(action.parentSku || "").trim();
+      if (!parentSku) return res.status(400).json({ ok: false, error: "Missing parentSku." });
+      try {
+        const db = createDraftsDb(session.tenantId);
+        const result = await deleteVariationDraft(db, parentSku);
+        return res.status(200).json({
+          ok: true,
+          ...result,
+          message: `Deleted unpublished variation draft ${parentSku}.`,
+        });
+      } catch (err: any) {
+        return res.status(err?.statusCode || 500).json({ ok: false, error: err?.message || "Could not delete variation draft." });
+      }
+    }
+    if (target === "group_draft") {
+      const groupId = String(action.groupId || "").trim();
+      const groupKey = String(action.groupKey || "").trim();
+      const itemId = String(action.itemId || "").trim();
+      if (operation === "editTitle") {
+        const nextTitle = String(action.title || "").trim().slice(0, 80);
+        if (!nextTitle) return res.status(400).json({ ok: false, error: "Title cannot be empty." });
+        if (findBlockedListing({ title: nextTitle })) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        const draft = editGroupTitle(session.tenantId, groupId, nextTitle);
+        if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+        return res.status(200).json({ ok: true, draft, message: `Renamed variation group draft to “${draft.title}”. Nothing was posted.` });
+      }
+      if (operation === "removeVariation") {
+        const draft = removeVariation(session.tenantId, groupKey, itemId);
+        if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+        return res.status(200).json({ ok: true, draft, message: `Removed variation from “${draft.title}”. Nothing was posted.` });
+      }
+      if (operation === "splitToSolo") {
+        const draft = markSplitToSolo(session.tenantId, groupKey, itemId);
+        if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+        return res.status(200).json({ ok: true, draft, message: `Marked variation to split to solo in “${draft.title}”. Nothing was posted.` });
+      }
+      if (operation === "editPrice") {
+        const nextPrice = action.price === null || action.price === undefined ? null : Number(action.price);
+        if (nextPrice !== null && (!Number.isFinite(nextPrice) || nextPrice < 0 || nextPrice > 10000000)) {
+          return res.status(400).json({ ok: false, error: "Invalid price." });
+        }
+        const draft = editVariationPrice(session.tenantId, groupKey, itemId, nextPrice === null ? null : Math.round(nextPrice * 100) / 100);
+        if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+        return res.status(200).json({ ok: true, draft, message: `Updated private variation price in “${draft.title}”. Nothing was posted.` });
+      }
+      if (operation === "editLocation") {
+        const loc = action.location == null || String(action.location).trim() === "" ? null : String(action.location).trim().slice(0, 80);
+        const draft = editVariationLocation(session.tenantId, groupKey, itemId, loc);
+        if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+        return res.status(200).json({ ok: true, draft, message: `Updated variation location in “${draft.title}”.` });
+      }
+      return res.status(400).json({ ok: false, error: "Unknown group draft operation." });
+    }
+    return res.status(400).json({ ok: false, error: "Unknown variation draft edit target." });
+  }
+  if (action?.type === "approve_draft") {
+    const target = String(action.target || "");
+    if (target === "group_draft") {
+      const groupId = String(action.groupId || "").trim();
+      const existing = getGroupDraft(session.tenantId, groupId);
+      if (!existing) return res.status(404).json({ ok: false, error: "Group draft not found." });
+      if (
+        findBlockedListing({ title: existing.title, sku: existing.id }) ||
+        existing.variations.some((v) => findBlockedListing({ title: v.name, sku: v.itemId, metadata: v.attributes }))
+      ) {
+        return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+      }
+      const activeVariations = existing.variations.filter((v) => !v.splitToSolo);
+      if (activeVariations.length < 2) {
+        return res.status(400).json({ ok: false, error: "A variation group draft needs at least 2 active variations before approval." });
+      }
+      const draft = approveGroupDraft(session.tenantId, groupId);
+      if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
+      return res.status(200).json({
+        ok: true,
+        draft,
+        message: `Approved variation group draft “${draft.title}” as Ready. Nothing was posted.`,
+      });
+    }
+    if (target === "stock") {
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const sku = String(action.sku || "").trim();
+      const operation = String(action.operation || "approve").trim();
+      if (!SKU_RULE.test(sku) || !["approve", "unapprove", "archive", "restore"].includes(operation)) {
+        return res.status(400).json({ ok: false, error: "Invalid stock approval action." });
+      }
+      try {
+        const current = await getStockItem(owner.tenantId, sku);
+        if (!current) return res.status(404).json({ ok: false, error: "Item not found." });
+        if (operation === "approve" && findBlockedListing(current)) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        const out = await stockAct(owner, { action: operation, sku });
+        if (out.error) return res.status(out.status || 400).json({ ok: false, error: out.error });
+        const verbs: Record<string, string> = {
+          approve: "Approved",
+          unapprove: "Sent back for review",
+          archive: "Archived",
+          restore: "Restored",
+        };
+        return res.status(200).json({
+          ok: true,
+          item: out.item,
+          message: `${verbs[operation]} stock draft “${out.item?.title || sku}”. Nothing was posted.`,
+        });
+      } catch (err: any) {
+        return res.status(500).json({ ok: false, error: err?.message || "Could not update stock draft status." });
+      }
+    }
+    return res.status(400).json({ ok: false, error: "Unknown draft approval target." });
   }
   const sku = String(action?.sku || "");
   if (!action || !SKU_RULE.test(sku))

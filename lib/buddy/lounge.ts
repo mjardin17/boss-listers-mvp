@@ -1,6 +1,24 @@
 // Shared, tenant-scoped Buddy Lounge summaries, proposals, and confirmed mutations.
 // This adapts the existing intake queue; it never creates a second queue or publishes listings.
 import type { IntakeItem, IntakeStage } from "../intake/store";
+const { findBlockedListing } = require("../listingGuards");
+
+function isBlockedIntakeItem(item: IntakeItem): boolean {
+  return Boolean(
+    findBlockedListing({
+      title: item.draft?.title,
+      sku: item.sku || item.id,
+      description: item.draft?.description,
+      condition: item.draft?.condition,
+      metadata: {
+        brand: item.draft?.brand,
+        category: item.draft?.category,
+        card: item.draft?.card,
+        specifics: item.draft?.specifics,
+      },
+    }),
+  );
+}
 
 export type LoungeOperation = "approve" | "reject" | "move" | "price";
 export type LoungeProposal = {
@@ -44,6 +62,7 @@ export function proposeLoungeAction(item: IntakeItem | null, operation: unknown,
   const title = item.draft?.title || "Untitled item";
   if (TERMINAL.includes(item.status)) return { error: `${title} is already ${item.status}.` };
   if (op === "approve") {
+    if (isBlockedIntakeItem(item)) return { error: "This item can't be listed or posted from Boss Listers." };
     if (item.status !== "needs_ok") return { error: `${title} is not waiting for your OK.` };
     return { action: { type: "lounge_action", operation: op, intakeId: item.id, title, summary: item.stage === "review" ? `Approve “${title}” in the Lounge. This only approves its saved draft; it will not go live.` : `Approve the current step for “${title}” and send it back through the Lounge. It will not go live.` } };
   }
@@ -69,6 +88,7 @@ export function applyLoungeAction(item: IntakeItem | null, action: LoungeProposa
   if (TERMINAL.includes(item.status)) return { ok: false, message: "That Lounge item is already finished; nothing changed." };
   const title = item.draft?.title || "Untitled item";
   if (action.operation === "approve") {
+    if (isBlockedIntakeItem(item)) return { ok: false, message: "This item can't be listed or posted from Boss Listers." };
     if (item.status !== "needs_ok") return { ok: false, message: "That item is no longer waiting for your OK. Nothing changed." };
     const finished = item.stage === "review";
     const updated = update({ status: finished ? "approved" : "queued", error: null,

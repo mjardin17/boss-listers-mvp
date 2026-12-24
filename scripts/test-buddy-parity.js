@@ -93,10 +93,22 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   );
   assert.equal(result.ok, true);
 
-  // Explicit check that the three Lounge-to-eBay routes point at their Buddy tools.
+  // Explicit check that the Lounge-to-eBay and Step 2 items 1-4 routes point at their Buddy tools.
   assert.deepEqual(coveredByRoute["/api/intake/ebay-preview"], ["lounge_ebay_preview"]);
   assert.deepEqual(coveredByRoute["/api/intake/ebay-shipping"], ["ebay_shipping_policy"]);
   assert.deepEqual(coveredByRoute["/api/intake/ebay-post"], ["propose_lounge_ebay_post"]);
+  assert.deepEqual(coveredByRoute["/api/intake"], ["propose_add_draft_photos"]);
+  assert.deepEqual(coveredByRoute["/api/intake/bulk"], ["propose_add_draft_photos"]);
+  assert.deepEqual(coveredByRoute["/api/uploads/image"], ["propose_add_draft_photos"]);
+  assert.deepEqual(coveredByRoute["/api/intake/combine"], ["propose_group_variation"]);
+  assert.ok(coveredByRoute["/api/intake/matches"].includes("draft_ebay_matches"));
+  assert.ok(coveredByRoute["/api/intake/matches"].includes("propose_draft_edit"));
+  assert.ok(coveredByRoute["/api/intake/group-drafts"].includes("propose_approve_draft"));
+  assert.ok(coveredByRoute["/api/listings/variation-drafts"].includes("propose_group_variation"));
+  assert.ok(coveredByRoute["/api/stock"].includes("propose_add_draft_photos"));
+  assert.ok(coveredByRoute["/api/stock"].includes("propose_draft_edit"));
+  assert.ok(coveredByRoute["/api/stock"].includes("propose_approve_draft"));
+  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 148, "MAX_MISSING_ACTION_ROUTES must never rise");
   for (const [route, expectedTools] of Object.entries(parity.COVERED_READ_ROUTES)) {
     assert.deepEqual(coveredByRoute[route], expectedTools, `COVERED_READ_ROUTES mismatch for ${route}`);
   }
