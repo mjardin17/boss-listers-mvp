@@ -110,8 +110,13 @@ test("approved hand-grouped Lounge variations show each option and eBay rules; o
   const result = await dryRunEbayVariationDraft({ group: group(), items: items() }, ebay.client);
   assert.equal(result.ok, true);
   assert.deepEqual(result.problems, []);
-  assert.equal(result.payload, null);
-  assert.equal(result.send, null);
+  assert.ok(result.payload);
+  assert.strictEqual(result.send, result.payload);
+  assert.equal(result.send.marketplaceId, "EBAY_US");
+  assert.equal(result.send.group.inventoryItemGroupKey, result.send.groupKey);
+  assert.deepEqual(result.send.group.variantSKUs, ["IN-A", "IN-B"]);
+  assert.deepEqual(result.send.inventoryItems.map((o) => [o.sku, o.body.availability.shipToLocationAvailability.quantity, o.body.product.imageUrls[0]]), [["IN-A", 2, "https://img.test/a.jpg"], ["IN-B", 3, "https://img.test/b.jpg"]]);
+  assert.deepEqual(result.send.offers.map((o) => [o.sku, o.availableQuantity, o.pricingSummary.price.value]), [["IN-A", 2, "12.50"], ["IN-B", 3, "9.75"]]);
   assert.deepEqual(result.rules, { varyingAspect: "Type", varyingAspects: ["Type"], minVariations: 2, maxVariations: 250, photosPerOption: 1, optionNameMax: 65, aspectRule: "Use one varying aspect, such as Type or Style.", countRule: "2 to 250 options in one eBay listing.", photoRule: "At least one photo for each option." });
   assert.deepEqual(result.show.options.map((o) => [o.name, o.photoUrl, o.price, o.quantity]), [["Red Camaro", "https://img.test/a.jpg", "12.50", 2], ["Blue Mustang", "https://img.test/b.jpg", "9.75", 3]]);
   assert.equal(result.show.quantity, 5);
@@ -122,7 +127,8 @@ test("approved hand-grouped Lounge variations show each option and eBay rules; o
   const preview = variationPreviewOf(result);
   assert.equal(preview.kind, "variation");
   assert.equal(preview.ready, true);
-  assert.equal(preview.check, null);
+  assert.match(preview.check, /^[a-f0-9]{64}$/);
+  assert.equal(preview.check, variationPreviewOf(await dryRunEbayVariationDraft({ group: group(), items: items() }, ebay.client)).check);
   assert.deepEqual(preview.options, result.show.options);
   assert.equal(preview.payload, undefined);
 });
@@ -287,10 +293,11 @@ test("the existing GET route scopes group/stock previews to the account and neve
   assert.equal(groupRes.code, 200);
   assert.equal(groupRes.headers["Cache-Control"], "private, no-store, max-age=0");
   assert.equal(groupRes.body.preview.ready, true);
-  assert.equal(groupRes.body.preview.check, null);
+  assert.match(groupRes.body.preview.check, /^[a-f0-9]{64}$/);
   const stockRes = await invoke({ parentSku: "PARENT" });
   assert.equal(stockRes.code, 200);
   assert.equal(stockRes.body.preview.show.options.length, 2);
+  assert.match(stockRes.body.preview.check, /^[a-f0-9]{64}$/);
   assert.equal(fs.readFileSync(process.env.INTAKE_FILE, "utf8"), before);
   assert.equal(fs.readFileSync(groupPath, "utf8"), groupBefore);
   assert.equal(ebay.calls.length, 4);

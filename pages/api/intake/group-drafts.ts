@@ -34,6 +34,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const { id } = req.body || {};
       const current = getGroupDraft(tenantId, id);
       if (!current) return res.status(404).json({ ok: false, error: "Group draft not found." });
+      if (current.ebayListing) return res.status(409).json({ ok: false, error: "This variation draft is already listed on eBay." });
       if (!isHandGrouped(current)) return res.status(409).json({ ok: false, error: "Only items Joshua hand-groups can be approved as a variation listing." });
       const draft = approveGroupDraft(tenantId, id);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
@@ -41,18 +42,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     case "removeVariation": {
       const { groupKey, itemId } = req.body || {};
+      if (getGroupDraftByKey(tenantId, groupKey)?.ebayListing) return res.status(409).json({ ok: false, error: "This group is already listed on eBay. Use the confirmed pull-back action." });
       const draft = removeVariation(tenantId, groupKey, itemId);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({ ok: true, draft });
     }
     case "splitToSolo": {
       const { groupKey, itemId } = req.body || {};
+      if (getGroupDraftByKey(tenantId, groupKey)?.ebayListing) return res.status(409).json({ ok: false, error: "This group is already listed on eBay. Use the confirmed pull-back action." });
       const draft = markSplitToSolo(tenantId, groupKey, itemId);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({ ok: true, draft });
     }
     case "editPrice": {
       const { groupKey, itemId, price } = req.body || {};
+      const current = getGroupDraftByKey(tenantId, groupKey);
+      if (current?.ebayListing) return res.status(409).json({ ok: false, error: "This option is live on eBay. Use the confirmed option edit." });
       const draft = editVariationPrice(tenantId, groupKey, itemId, price);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({ ok: true, draft });
@@ -65,6 +70,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     case "editTitle": {
       const { id, title } = req.body || {};
+      if (getGroupDraft(tenantId, id)?.ebayListing) return res.status(409).json({ ok: false, error: "This group is already listed on eBay. Its title cannot be changed here." });
       const draft = editGroupTitle(tenantId, id, title);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({ ok: true, draft });

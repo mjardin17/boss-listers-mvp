@@ -1,6 +1,6 @@
 // components/EbayDraftPreview.js
 // "What eBay will show" for one approved Lounge draft (GET /api/intake/ebay-preview).
-// Also holds the shipping choice for all drafts and the one "Post to eBay" button, which asks first.
+// Also holds the shipping choice for solo drafts and confirmed eBay variation actions.
 
 import { useState } from "react";
 
@@ -62,8 +62,8 @@ function ShippingChoice({ shipping, onUse }) {
 
 const categoryText = (show) => (show.categoryId ? `${show.categoryName || "eBay category"} (${show.categoryId})` : "");
 
-/** Read-only variation screen. It deliberately has no posting or shipping-change control. */
-export function EbayVariationPreview({ data, error }) {
+/** Variation preview; Stock supplies the explicit Confirm action, while read-only callers do not. */
+export function EbayVariationPreview({ data, error, onPost }) {
   if (error) return <p role="alert" style={{ ...BOX, color: RED }}>{error}</p>;
   if (!data) return <p role="status" style={{ ...BOX, color: MUTED }}>Checking with eBay...</p>;
   const { ready, problems = [], notes = [], show = {}, rules = {} } = data;
@@ -74,7 +74,7 @@ export function EbayVariationPreview({ data, error }) {
   return (
     <section aria-label="What eBay will show for this variation listing" style={BOX}>
       <h4 style={{ margin: 0, fontSize: 16 }}>What eBay will show</h4>
-      <p style={{ margin: "2px 0 10px", color: MUTED, fontSize: 13 }}>Read-only preview. Not on eBay yet; nothing is posted.</p>
+      <p style={{ margin: "2px 0 10px", color: MUTED, fontSize: 13 }}>Not on eBay yet; nothing posts until you tap Confirm.</p>
       {ready ? <p style={{ margin: "0 0 10px", color: GREEN }}>No problems found.</p> : (
         <div style={{ margin: "0 0 10px" }}>
           <strong style={{ color: RED }}>Fix before eBay will take it</strong>
@@ -115,6 +115,111 @@ export function EbayVariationPreview({ data, error }) {
       ) : none("No options yet")}
       {show.inactiveOptions?.length > 0 && <p style={{ margin: "10px 0 0", color: MUTED, fontSize: 13 }}>Not shown to buyers: {show.inactiveOptions.map((o) => o.name || "Unnamed option").join(", ")}.</p>}
       {notes.length > 0 && <ul style={{ margin: "10px 0 0", paddingLeft: 20, color: MUTED, fontSize: 13 }}>{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+      {onPost && <VariationPostButton data={data} onPost={onPost} />}
+    </section>
+  );
+}
+
+function VariationPostButton({ data, onPost }) {
+  const [asking, setAsking] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function post() {
+    if (!asking?.check || busy) return;
+    setBusy(true); setError("");
+    const message = await onPost(asking.check);
+    setError(message || ""); setBusy(false); setAsking(null);
+  }
+  return (
+    <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 12, marginTop: 12 }}>
+      {error && <p role="alert" style={{ margin: "0 0 8px", color: RED }}>{error}</p>}
+      {asking ? (
+        <div role="group" aria-label="Confirm posting variation to eBay">
+          <strong>Post this as one eBay variation listing?</strong>
+          <p style={{ margin: "4px 0 8px", color: MUTED }}>{asking.show.title} · {asking.options?.length || asking.show.options?.length || 0} options, each with its own photo, price and quantity. eBay only.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" disabled={busy} onClick={post} style={button(true, busy)}>{busy ? "Posting..." : "Confirm"}</button>
+            <button type="button" disabled={busy} onClick={() => setAsking(null)} style={button(false, busy)}>Cancel</button>
+          </div>
+        </div>
+      ) : <button type="button" disabled={!data.ready || !data.check} onClick={() => { setError(""); setAsking(data); }} style={button(true, !data.ready || !data.check)}>Post to eBay</button>}
+    </div>
+  );
+}
+
+export function EbayVariationManage({ data, error, onPullBack, onEdit, onRetryStock }) {
+  const [asking, setAsking] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  if (error) return <p role="alert" style={{ ...BOX, color: RED }}>{error}</p>;
+  if (!data) return <p role="status" style={{ ...BOX, color: MUTED }}>Reading the eBay listing...</p>;
+  const listing = data.listing || {};
+  const field = { background: "#151e2d", color: INK, border: `1px solid ${MUTED}`, borderRadius: 6, padding: "6px 8px", width: 95 };
+  const td = { padding: "8px 10px", borderBottom: "1px solid rgba(255,255,255,0.08)" };
+  const changed = editing && (editing.price !== String(editing.option.price || "") || editing.quantity !== String(editing.option.quantity ?? ""));
+  const priceChanged = editing && editing.price !== String(editing.option.price || "");
+  const quantityChanged = editing && editing.quantity !== String(editing.option.quantity ?? "");
+  const valid = editing && (!priceChanged || (/^\d+(?:\.\d{1,2})?$/.test(editing.price) && Number(editing.price) > 0)) && (!quantityChanged || (/^\d+$/.test(editing.quantity) && Number.isSafeInteger(Number(editing.quantity))));
+  async function pullBack() {
+    if (!listing.check || busy) return;
+    setBusy(true); setMessage("");
+    const out = await onPullBack(listing.check);
+    setMessage(out || ""); setBusy(false); setAsking(false);
+  }
+  async function retryStock() {
+    if (!listing.check || busy) return;
+    setBusy(true); setMessage("");
+    const out = await onRetryStock(listing.check);
+    setMessage(out || ""); setBusy(false); setRetrying(false);
+  }
+  async function edit() {
+    if (!editing?.option.check || !changed || !valid || busy) return;
+    const o = editing.option;
+    const input = { ...(o.itemId ? { itemId: o.itemId } : { sku: o.sku }), check: o.check };
+    if (editing.price !== String(o.price || "")) input.price = editing.price;
+    if (editing.quantity !== String(o.quantity ?? "")) input.quantity = Number(editing.quantity);
+    setBusy(true); setMessage("");
+    const out = await onEdit(input);
+    setMessage(out || ""); setBusy(false); setEditing(null);
+  }
+  return (
+    <section aria-label="Manage eBay variation listing" style={BOX}>
+      <h4 style={{ margin: 0, fontSize: 16 }}>Manage eBay listing</h4>
+      <p style={{ margin: "4px 0 10px", color: data.live ? GREEN : MUTED }}>{data.live ? "Live on eBay only." : listing.endedAt ? "Ended on eBay." : "Not live on eBay."}{listing.id && <> Listing <a href={listing.url || `https://www.ebay.com/itm/${listing.id}`} target="_blank" rel="noopener noreferrer" style={{ color: AMBER }}>{listing.id}</a>.</>}</p>
+      {listing.stockError && <p role="alert" style={{ color: RED }}>Live on eBay, but stock needs attention: {listing.stockError}</p>}
+      {listing.inStock === false && data.live && data.manageable && onRetryStock && (retrying ? <div role="group" aria-label="Confirm retrying stock linkage" style={{ marginBottom: 10 }}><strong>Retry linking each option to stock? This does not post again.</strong><div style={{ display: "flex", gap: 8, marginTop: 6 }}><button type="button" disabled={busy} onClick={retryStock} style={button(true, busy)}>{busy ? "Linking..." : "Confirm"}</button><button type="button" disabled={busy} onClick={() => setRetrying(false)} style={button(false, busy)}>Cancel</button></div></div> : <button type="button" disabled={busy} onClick={() => { setMessage(""); setRetrying(true); }} style={button(false, busy)}>Retry stock link</button>)}
+      {message && <p role="alert" style={{ color: RED }}>{message}</p>}
+      {data.live && !data.manageable && <p style={{ color: MUTED }}>This older listing has no Inventory API group key, so it cannot be managed here.</p>}
+      {data.live && data.manageable && (asking ? (
+        <div role="group" aria-label="Confirm pulling back eBay listing" style={{ marginBottom: 10 }}>
+          <strong>End the whole eBay variation listing?</strong>
+          <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+            <button type="button" disabled={busy} onClick={pullBack} style={button(true, busy)}>{busy ? "Ending..." : "Confirm"}</button>
+            <button type="button" disabled={busy} onClick={() => setAsking(false)} style={button(false, busy)}>Cancel</button>
+          </div>
+        </div>
+      ) : <button type="button" disabled={busy} onClick={() => { setMessage(""); setAsking(true); }} style={button(false, busy)}>Pull back (end listing)</button>)}
+      {data.options?.length > 0 && <div style={{ overflowX: "auto", marginTop: 10 }}><table aria-label="Live variation options" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <thead><tr>{["Option", "Price", "Quantity", "Action"].map((label) => <th key={label} scope="col" style={{ ...td, color: MUTED, textAlign: "left" }}>{label}</th>)}</tr></thead>
+        <tbody>{data.options.map((o, i) => <tr key={o.itemId || o.sku || i}>
+          <td style={td}>{o.name || `Option ${i + 1}`}</td>
+          <td style={td}>{o.price ? `$${o.price}` : "—"}</td><td style={td}>{o.quantity ?? "—"}</td>
+          <td style={td}>{data.live && data.manageable && <button type="button" disabled={busy} onClick={() => { setMessage(""); setEditing({ option: o, price: o.price || "", quantity: String(o.quantity ?? "") }); }} style={button(false, busy)}>Edit option</button>}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      {editing && <div role="group" aria-label={`Confirm editing ${editing.option.name}`} style={{ marginTop: 10 }}>
+        <strong>Change {editing.option.name} on eBay only?</strong>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+          <label>Price <input type="number" min="0.01" step="0.01" aria-label="Option price" value={editing.price} onChange={(e) => setEditing({ ...editing, price: e.target.value })} style={field} /></label>
+          <label>Quantity <input type="number" min="0" step="1" aria-label="Option quantity" value={editing.quantity} onChange={(e) => setEditing({ ...editing, quantity: e.target.value })} style={field} /></label>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="button" disabled={busy || !changed || !valid} onClick={edit} style={button(true, busy || !changed || !valid)}>{busy ? "Changing..." : "Confirm"}</button>
+          <button type="button" disabled={busy} onClick={() => setEditing(null)} style={button(false, busy)}>Cancel</button>
+        </div>
+      </div>}
     </section>
   );
 }

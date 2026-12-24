@@ -9,6 +9,7 @@
 //      (a crash, a timeout) the live listing is found and used
 
 import { getItem, updateItem, withLog, type IntakeItem } from "./store";
+import { listGroupDrafts } from "./groupDrafts";
 import { linkDraftToStock } from "./ebayStockLink";
 import { dryRunEbayDraft, previewOf, type EbayReads, type EbaySend } from "./ebayDraft";
 
@@ -54,6 +55,7 @@ async function post(tenantId: string, id: string, check: string, client: EbayPos
   if (!item) return { status: 404, body: { ok: false, error: "No such draft." } };
   // Already live: never posted again. If its stock row is not tied yet, this is the "try again".
   if (item.ebayListing) return { status: 200, body: { ok: true, item: item.ebayListing.inStock ? item : await link(tenantId, item) } };
+  if (listGroupDrafts(tenantId).some((g) => g.ebayListing?.id && !g.ebayListing.endedAt && g.variations.some((v) => v.itemId === id && !v.splitToSolo))) return { status: 409, body: { ok: false, error: "This draft is already an option on a live eBay variation listing. Nothing else was posted." } };
   if (item.status !== "approved") return { status: 409, body: { ok: false, error: "Approve this draft first." } };
 
   const dry = await dryRunEbayDraft(item, client.reads);

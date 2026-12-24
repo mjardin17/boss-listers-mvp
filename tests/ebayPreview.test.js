@@ -179,7 +179,10 @@ test("one preview button on approved drafts, and no path from here to another si
   const page = read("components/BatchIntake.js");
   assert.equal(page.split("See what eBay will show").length, 2);
   assert.match(page, /item\.status === "approved" && !item\.ebayListing && <button[^\n]*See what eBay will show/);
-  assert.equal(read("components/EbayDraftPreview.js").split(">Post to eBay</button>").length, 2);
+  const preview = read("components/EbayDraftPreview.js");
+  assert.equal(preview.split(">Post to eBay</button>").length, 3); // one solo control and one variation control
+  assert.match(preview, /function VariationPostButton/);
+  assert.match(preview, /function PostToEbay/);
   for (const f of ["lib/intake/ebayDraft.ts", "lib/intake/ebayPost.ts", "pages/api/intake/ebay-preview.ts", "pages/api/intake/ebay-post.ts", "pages/api/intake/ebay-shipping.ts"]) {
     assert.doesNotMatch(read(f), /(require\(|from )"[^"]*(inventorySync|multiPlatformPoster|socialMediaPosters|loungeActivity|crossList)/i);
   }

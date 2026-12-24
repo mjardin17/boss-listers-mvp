@@ -16,10 +16,15 @@
 - `/command`, `/start` and `/stock`: HTTP 200 and rendered in Chromium; `/stock` opened the read-only variation preview and option table without a posting button or browser page errors. Browser API responses were faked; no live eBay call was made.
 - Added-line scan: no keys, emails or phone numbers; `git diff --check` clean.
 
-## NEXT
+## DONE — Step 5, part 2: one eBay Inventory API group, with per-option stock
 
-**Part 2: post as one eBay item group with per-option quantities.**
+- Stock and Buddy can post an approved, hand-grouped Lounge or saved stock draft as **one eBay US Inventory API item group**. The exact preview fingerprint and an explicit Confirm are rechecked before posting; no other site is called. A draft already carrying `ebayListing` is refused; overlapping taps are coalesced, and eBay offer/group lookups recover an already-published group without publishing it again.
+- Every active option keeps its own SKU, photos, price and quantity in its Inventory item and offer. All option stock rows share the eBay listing ID and keep their own `last_ebay_quantity`; an existing stock count is never raised, and an option with insufficient stock stops the post. A saved stock parent remains a zero-quantity shell with no eBay listing ID. The existing shared-ID and variation-column migrations remain prerequisites (`202612010001_group_listings.sql` and `202612010002_variation_listings.sql`).
+- Stock and Buddy expose read-only live status, whole-group pull-back and one-option price/quantity editing. Pull-back withdraws the whole eBay group; option editing calls eBay before local saves. The stock retry is a separate confirmed local action: it never reposts and can recover a failed option link without resetting the others. Live group split/remove/title and ordinary option price/quantity edits are guarded; Command remains private-only.
+- Added `lib/channels/ebayInventoryGroup.js`, `lib/intake/ebayVariationPost.ts`, `pages/api/intake/ebay-variation.ts` and `tests/variationPost.test.js`. The existing solo eBay route still works and also dispatches variation selectors. The Buddy parity and Checker inventories include the new route.
 
-- Post only after Joshua's Confirm; never post to another site.
-- Refuse drafts already carrying `ebayListing` and reuse the preview checks.
-- Tie each option's own stock row to the shared eBay listing ID, with that option's own `last_ebay_quantity`.
+## Part 2 verification
+
+- `npm test`: exit 0; **2,200 Node tests and 13 Python tests passed**, 0 failures or skipped. `npm run typecheck`: exit 0. Buddy parity: 5/5; missing-route ceiling remains **113**. The focused preview/action/parity run passed **27/27**.
+- Chromium: `/stock` confirmed preview → post, one-option edit, stock-link retry and whole-group pull-back with faked API responses; `/command` and `/start` rendered with HTTP 200. No browser page errors. No live eBay call was made.
+- `git diff --check` passed; added-line scan found no credentials, email addresses or phone numbers.

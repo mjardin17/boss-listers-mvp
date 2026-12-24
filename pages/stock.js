@@ -5,7 +5,7 @@ import { authedFetch } from "../lib/clientAuth";
 import StockAlertsPanel from "../components/StockAlertsPanel";
 import EbayListingVideoPanel from "../components/EbayListingVideoPanel";
 import StockCommercialChoice from "../components/StockCommercialChoice";
-import { EbayVariationPreview } from "../components/EbayDraftPreview";
+import { EbayVariationPreview, EbayVariationManage } from "../components/EbayDraftPreview";
 
 // In-house stock: everything Josh physically has, listed or not. Same operator console look
 // as Storefronts: deep slate, warm cream type, amber for the one primary action per row.
@@ -406,7 +406,8 @@ export default function StockPage() {
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupError, setGroupError] = useState("");
   const [stockVariationDrafts, setStockVariationDrafts] = useState([]);
-  const [variationPreview, setVariationPreview] = useState(null); // { id, data, error } — never posts
+  const [variationPreview, setVariationPreview] = useState(null); // { id, data, error } — read-only until Confirm
+  const [variationManage, setVariationManage] = useState(null); // { id, data, error } — saved eBay status
   const [editingTitle, setEditingTitle] = useState(null); // group draft id being title-edited
 
   // One mapping from a stock row to the draft-item shape every Make-video
@@ -510,7 +511,7 @@ export default function StockPage() {
   const loadStockVariationDrafts = () =>
     authedFetch("/api/listings/variation-drafts")
       .then((r) => r.json())
-      .then((j) => { if (j.ok && Array.isArray(j.drafts)) setStockVariationDrafts(j.drafts.filter((d) => d.kind === "variation" && d.handGrouped && !d.ebay_listing_id)); })
+      .then((j) => { if (j.ok && Array.isArray(j.drafts)) setStockVariationDrafts(j.drafts.filter((d) => d.kind === "variation" && d.handGrouped && (!d.ebay_listing_id || d.ebayListing))); })
       .catch(() => {}); // Lounge drafts still work when stock storage is unavailable.
 
   const previewSequence = useRef(0);
@@ -532,6 +533,44 @@ export default function StockPage() {
   function toggleVariationPreview(kind, value) {
     if (variationPreview?.id === `${kind}:${value}`) { previewSequence.current += 1; setVariationPreview(null); return; }
     openVariationPreview(kind, value);
+  }
+
+  const manageSequence = useRef(0);
+  async function openVariationManage(kind, value) {
+    const key = `${kind}:${value}`;
+    const sequence = ++manageSequence.current;
+    setVariationManage({ id: key, data: null, error: "" });
+    try {
+      const r = await authedFetch(`/api/intake/ebay-variation?${kind}=${encodeURIComponent(value)}`);
+      const j = await r.json().catch(() => ({}));
+      if (sequence !== manageSequence.current) return;
+      if (!r.ok || !j.ok) { setVariationManage({ id: key, data: null, error: j.error || "Could not read the eBay listing." }); return; }
+      setVariationManage({ id: key, data: j, error: "" });
+    } catch {
+      if (sequence === manageSequence.current) setVariationManage({ id: key, data: null, error: "Could not read the eBay listing. Nothing changed." });
+    }
+  }
+
+  function toggleVariationManage(kind, value) {
+    if (variationManage?.id === `${kind}:${value}`) { manageSequence.current += 1; setVariationManage(null); return; }
+    openVariationManage(kind, value);
+  }
+
+  async function runVariationAction(kind, value, operation, fields) {
+    setGroupError("");
+    try {
+      const r = await authedFetch("/api/intake/ebay-variation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [kind]: value, operation, confirm: "CONFIRM", ...fields }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) {
+        if (j.preview && operation === "post") setVariationPreview({ id: `${kind}:${value}`, data: j.preview, error: "" });
+        return j.error || "Nothing changed. Try again.";
+      }
+      if (operation === "post") { setVariationPreview(null); openVariationManage(kind, value); }
+      else openVariationManage(kind, value);
+      if (operation === "post" && j.warning) setGroupError(j.warning);
+      load(); loadGroupDrafts(); loadStockVariationDrafts();
+      return j.warning || "";
+    } catch { return "Could not finish. Check eBay before trying again."; }
   }
 
   useEffect(() => { load(); loadIntake(); loadGroupDrafts(); loadStockVariationDrafts(); }, []);
@@ -768,7 +807,7 @@ export default function StockPage() {
 
   function GroupDraftsPanel() {
     const itemsIn = groupDrafts.reduce((n, d) => n + d.itemCount, 0);
-    const listingsOut = groupDrafts.filter((d) => d.ebayListing).length;
+    const listingsOut = groupDrafts.filter((d) => d.ebayListing?.id && !d.ebayListing.endedAt).length;
     const isStockApproved = (d) => Boolean(d.approved_at || d.approved || d.status === "ready" || d.status === "approved");
     const draftsPending = groupDrafts.filter((d) => d.status === "draft").length + stockVariationDrafts.filter((d) => !isStockApproved(d)).length;
     const approved = groupDrafts.filter((d) => d.status === "ready" || d.status === "approved").length + stockVariationDrafts.filter(isStockApproved).length;
@@ -785,7 +824,7 @@ export default function StockPage() {
           <div className="st-gdcount"><b>{slotsLeft}</b><span>slots in largest Lounge group</span></div>
         </div>
         <div className="st-gd-summary">
-          <b>{itemsIn}</b> Lounge items in <b>{groupDrafts.length}</b> variation groups; <b>{stockVariationDrafts.length}</b> hand-grouped stock drafts. eBay allows 2–250 options per listing. Only items Joshua hand-groups are eligible. Nothing posts from this screen.
+          <b>{itemsIn}</b> Lounge items in <b>{groupDrafts.length}</b> variation groups; <b>{stockVariationDrafts.length}</b> hand-grouped stock drafts. eBay allows 2–250 options per listing. Only items Joshua hand-groups are eligible. eBay only; nothing changes until Confirm.
         </div>
         {groupError && <p className="st-err">{groupError}</p>}
         {groupDrafts.length === 0 && stockVariationDrafts.length === 0 && !groupBusy ? <p className="st-gd-empty">No variation listing drafts yet. Pick at least two Lounge drafts from the same brand by hand; approved groups appear here.</p> : (
@@ -812,7 +851,7 @@ export default function StockPage() {
                         <button className="st-btn quiet" onClick={() => setEditingTitle(null)} style={{ fontSize: "11px", padding: "4px 8px" }}>Cancel</button>
                       </div>
                     ) : (
-                      <div className="st-gdtitle" onClick={() => setEditingTitle(gd.id)} style={{ cursor: "pointer" }}>{gd.title}</div>
+                      <div className="st-gdtitle" onClick={() => { if (!gd.ebayListing) setEditingTitle(gd.id); }} style={{ cursor: gd.ebayListing ? "default" : "pointer" }}>{gd.title}</div>
                     )}
                     <div className="st-gdmeta">{gd.lane} &middot; {gd.itemCount} variation&{gd.itemCount !== 1 ? "s" : ""} &middot; {gd.status}</div>
                     <div className="st-gdacts">
@@ -825,12 +864,15 @@ export default function StockPage() {
                           <button className="st-btn quiet" onClick={() => setMakeVideoChoice({ items: groupDraftItems(gd), source: "group" })}>Make video</button>
                         </>
                       )}
-                      {gd.status === "ready" && <span className="st-gdsolo">Approved — nothing posted</span>}
+                      {gd.status === "ready" && !gd.ebayListing && <span className="st-gdsolo">Approved — nothing posted</span>}
+                      {gd.ebayListing && <span className="st-gdsolo">{gd.ebayListing.endedAt ? "Ended on eBay" : "Listed on eBay"}</span>}
                       {!handGrouped && <span className="st-gdmeta">Only hand-grouped drafts can be previewed.</span>}
                       {canPreview && <button type="button" className="st-btn quiet" aria-expanded={variationPreview?.id === previewKey} onClick={() => toggleVariationPreview("groupId", gd.id)}>See what eBay will show</button>}
+                      {gd.ebayListing && <button type="button" className="st-btn quiet" aria-expanded={variationManage?.id === previewKey} onClick={() => toggleVariationManage("groupId", gd.id)}>{gd.ebayListing.endedAt ? "View eBay listing" : "Manage eBay listing"}</button>}
                     </div>
                   </div>
-                {variationPreview?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationPreview data={variationPreview.data} error={variationPreview.error} /></div>}
+                {variationPreview?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationPreview data={variationPreview.data} error={variationPreview.error} onPost={(check) => runVariationAction("groupId", gd.id, "post", { check })} /></div>}
+                {variationManage?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationManage data={variationManage.data} error={variationManage.error} onPullBack={(check) => runVariationAction("groupId", gd.id, "pullBack", { check })} onEdit={(fields) => runVariationAction("groupId", gd.id, "editOption", fields)} onRetryStock={(check) => runVariationAction("groupId", gd.id, "linkStock", { check })} /></div>}
                 {gd.variations.map((v) => (
                   <div className="st-gdvar" key={v.itemId}>
                     <div className="st-gdthumb" title={v.name || ""}>
@@ -864,13 +906,15 @@ export default function StockPage() {
                   <div className="st-gdraft" key={previewKey}>
                     <div className="st-gdhead">
                       <div className="st-gdtitle">{draft.title || draft.parent_sku}</div>
-                      <div className="st-gdmeta">Hand-grouped stock draft · {approved ? "approved" : "waiting for approval"}</div>
+                      <div className="st-gdmeta">Hand-grouped stock draft · {draft.ebayListing ? draft.ebayListing.endedAt ? "ended on eBay" : "listed on eBay" : approved ? "approved" : "waiting for approval"}</div>
                       <div className="st-gdacts">
-                        {!approved && <button type="button" className="st-btn primary" disabled={groupBusy} onClick={() => approveStockVariationUI(draft.parent_sku)}>Approve listing</button>}
-                        {approved && <button type="button" className="st-btn quiet" aria-expanded={variationPreview?.id === previewKey} onClick={() => toggleVariationPreview("parentSku", draft.parent_sku)}>See what eBay will show</button>}
+                        {!approved && !draft.ebayListing && <button type="button" className="st-btn primary" disabled={groupBusy} onClick={() => approveStockVariationUI(draft.parent_sku)}>Approve listing</button>}
+                        {approved && !draft.ebayListing && <button type="button" className="st-btn quiet" aria-expanded={variationPreview?.id === previewKey} onClick={() => toggleVariationPreview("parentSku", draft.parent_sku)}>See what eBay will show</button>}
+                        {draft.ebayListing && <button type="button" className="st-btn quiet" aria-expanded={variationManage?.id === previewKey} onClick={() => toggleVariationManage("parentSku", draft.parent_sku)}>{draft.ebayListing.endedAt ? "View eBay listing" : "Manage eBay listing"}</button>}
                       </div>
                     </div>
-                    {variationPreview?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationPreview data={variationPreview.data} error={variationPreview.error} /></div>}
+                    {variationPreview?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationPreview data={variationPreview.data} error={variationPreview.error} onPost={(check) => runVariationAction("parentSku", draft.parent_sku, "post", { check })} /></div>}
+                    {variationManage?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationManage data={variationManage.data} error={variationManage.error} onPullBack={(check) => runVariationAction("parentSku", draft.parent_sku, "pullBack", { check })} onEdit={(fields) => runVariationAction("parentSku", draft.parent_sku, "editOption", fields)} onRetryStock={(check) => runVariationAction("parentSku", draft.parent_sku, "linkStock", { check })} /></div>}
                   </div>
                 );
               })}

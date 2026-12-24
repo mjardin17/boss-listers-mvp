@@ -4,6 +4,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getItem } from "../../../lib/intake/store";
 import { postDraftToEbay } from "../../../lib/intake/ebayPost";
+import { variationHandler } from "./ebay-variation";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
@@ -13,6 +14,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
+  if (req.body?.groupId || req.body?.parentSku) return variationHandler()(req, res);
   const session = await requireSession(req, res);
   if (!session) return;
   const id = String(req.body?.id || "");

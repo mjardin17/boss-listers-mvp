@@ -29,6 +29,7 @@ export type Product = {
 import { cleanPhotoUrls, MAX_PHOTOS_PER_ITEM, type IntakeItem } from "../intake/store";
 import type { GroupDraft } from "../intake/groupDrafts";
 import { dryRunEbayDraft, dryRunEbayVariationDraft, previewOf, variationPreviewOf, type EbayPolicies, type EbayReads } from "../intake/ebayDraft";
+import { variationChanges, variationStatus, type VariationTarget } from "../intake/ebayVariationPost";
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
@@ -209,6 +210,7 @@ function rejectedNonOwnerPrice(priceSource: unknown): string | null {
 }
 
 export type BuddyDeps = {
+  tenantId?: string;
   listProducts: () => Promise<Product[]>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
@@ -366,6 +368,12 @@ export type ProposedAction =
       category: string | null;
       shipping: string | null;
       summary: string;
+    }
+  | {
+      type: "variation_ebay_action";
+      operation: "post" | "pullBack" | "editOption" | "linkStock";
+      groupId?: string; parentSku?: string; itemId?: string; sku?: string;
+      check: string; title: string; price?: string; quantity?: number; summary: string;
     }
   | {
       type: "add_draft_photos";
@@ -554,6 +562,11 @@ export const BUDDY_TOOL_NAMES = [
   "lounge_ebay_preview",
   "ebay_shipping_policy",
   "propose_lounge_ebay_post",
+  "variation_ebay_status",
+  "propose_variation_ebay_post",
+  "propose_variation_ebay_pullback",
+  "propose_variation_ebay_edit",
+  "propose_variation_ebay_stock_link",
   "propose_add_draft_photos",
   "draft_ebay_matches",
   "propose_draft_edit",
@@ -634,6 +647,11 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   lounge_ebay_preview: ["/api/intake/ebay-preview"],
   ebay_shipping_policy: ["/api/intake/ebay-shipping"],
   propose_lounge_ebay_post: ["/api/intake/ebay-post"],
+  variation_ebay_status: ["/api/intake/ebay-variation"],
+  propose_variation_ebay_post: ["/api/intake/ebay-post", "/api/intake/ebay-variation"],
+  propose_variation_ebay_pullback: ["/api/intake/ebay-variation"],
+  propose_variation_ebay_edit: ["/api/intake/ebay-variation"],
+  propose_variation_ebay_stock_link: ["/api/intake/ebay-variation"],
   propose_add_draft_photos: ["/api/intake", "/api/intake/bulk", "/api/uploads/image", "/api/stock"],
   draft_ebay_matches: ["/api/intake/matches"],
   propose_draft_edit: ["/api/stock", "/api/intake/matches"],
@@ -736,6 +754,11 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - lounge_ebay_preview {"id":"optional exact Lounge solo item id","groupId":"optional approved hand-grouped Lounge group id or key","parentSku":"optional approved hand-grouped stock variation parent SKU"} : read-only See what eBay will show for one approved solo or hand-grouped variation draft; shows each option name/photo/price/quantity, eBay's one varying aspect (Type or Style), 2–250 options and photo-per-option rules, and plain problems. Never posts; refuses unapproved, automatic or already-listed variations.
 - ebay_shipping_policy {"policyId":"optional eBay shipping policy id"} : with no policyId, reads the saved shipping policy choice and available eBay shipping policies; with a policyId, saves that shipping policy locally for all Lounge drafts (eBay is not changed).
 - propose_lounge_ebay_post {"id":"exact Lounge item id"} : dry-run check and prepare ONE Confirm card to put an approved Lounge draft live on eBay only. Never auto-posts, never touches any other site, and never allows blocked items.
+- variation_ebay_status {"groupId":"optional Lounge group id or key","parentSku":"optional stock variation parent SKU"} : read-only live eBay variation status and options, including each option's price/quantity and the saved listing ID. No eBay writes.
+- propose_variation_ebay_post {"groupId":"optional approved hand-grouped Lounge group id or key","parentSku":"optional approved hand-grouped stock variation parent SKU"} : dry-run and prepare ONE Confirm card to post ONE eBay Inventory API multi-variation listing with each option's own photo/price/quantity. eBay only; refuses unapproved, automatic, already-listed and forbidden items. Never auto-posts or touches another site.
+- propose_variation_ebay_pullback {"groupId":"optional Lounge group id or key","parentSku":"optional stock variation parent SKU"} : prepare ONE Confirm card to end the whole live eBay inventory item group; nothing ends before Confirm and no other site is touched.
+- propose_variation_ebay_edit {"groupId":"optional Lounge group id or key","parentSku":"optional stock variation parent SKU","itemId":"optional Lounge option id","sku":"optional option SKU","price":12.50,"quantity":2} : prepare ONE Confirm card to change one live eBay option's exact owner-given price and/or whole quantity (0 is allowed). Never edits before Confirm or touches another site.
+- propose_variation_ebay_stock_link {"groupId":"optional Lounge group id or key","parentSku":"optional stock variation parent SKU"} : prepare ONE Confirm card to retry the local stock linkage for an already-live eBay group when it needs attention; never posts again or touches another site.
 - propose_add_draft_photos {"sku":"optional stock sku","intakeId":"optional Lounge draft id","photos":["https://..."],"photoSets":[{"photos":["https://..."]}],"photoDataUrl":"optional data:image/...","replace":false} : propose adding/uploading photos to a stock draft, adding photos to a Lounge draft, or queuing one/bulk photo sets into Lounge intake. Always waits for a Confirm card; nothing uploads or saves before Confirm.
 - draft_ebay_matches {"id":"optional Lounge draft id","sku":"optional stock sku","query":"optional search words"} : read-only lookup of live eBay listings matching a draft (title, category, condition, seller, and asking price as a suggestion only). Never changes a draft or sets a price.
 - propose_draft_edit {"sku":"optional stock sku","intakeId":"optional Lounge draft id","title":"...","price":12.50,"condition":"...","brand":"...","category":"...","description":"...","location":"...","quantity":1,"cost":5,"specifics":{"Brand":"Hot Wheels"},"matchItemId":"optional eBay itemId to copy setup only"} : propose editing title, specifics, condition, or Joshua's explicitly given price on a draft, or copying setup (title/category/condition/specifics, never photos/description/price) from an eBay match. Prices are suggest-never-set unless Joshua gave the exact number. Always waits for a Confirm card.
@@ -833,6 +856,23 @@ function orderTotal(o: any): number {
   );
 }
 
+async function buddyVariation(a: VariationTarget, deps: BuddyDeps): Promise<{ group: GroupDraft | null; stock: any; items: IntakeItem[]; tenantId: string; target: VariationTarget; error?: string }> {
+  const groupId = String(a.groupId || "").trim(), parentSku = String(a.parentSku || "").trim();
+  const blank = { group: null, stock: null, items: [], tenantId: deps.tenantId || "", target: {} };
+  if (Boolean(groupId) === Boolean(parentSku)) return { ...blank, error: "Pick one variation draft: groupId or parentSku." };
+  if (groupId) {
+    if (!deps.listGroupDrafts) return { ...blank, error: "Lounge group drafts are not available right now." };
+    const group = (await deps.listGroupDrafts()).find((g) => g.id === groupId || g.groupKey === groupId) || null;
+    if (!group) return { ...blank, error: "No such variation draft." };
+    const items = deps.listLoungeItems ? (await deps.listLoungeItems()).filter((i) => group.variations.some((v) => v.itemId === i.id)) : [];
+    return { group, stock: null, items, tenantId: deps.tenantId || group.tenantId || "", target: { groupId: group.id } };
+  }
+  if (!deps.loadVariationDraft) return { ...blank, error: "Variation draft storage is not available right now." };
+  const stock = await deps.loadVariationDraft(parentSku);
+  if (!stock) return { ...blank, error: "No such variation draft." };
+  return { group: null, stock, items: [], tenantId: deps.tenantId || stock.parent?.tenantId || "", target: { parentSku } };
+}
+
 export async function runTool(name: string, args: any, deps: BuddyDeps): Promise<ToolOutcome> {
   const a = args && typeof args === "object" ? args : {};
   if (name === "start_book_draft") {
@@ -886,7 +926,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         stock = await deps.loadVariationDraft(parentSku);
         if (!stock) return { result: { error: "No such variation draft." } };
       }
-      const dry = await dryRunEbayVariationDraft({ group, stock, items }, deps.ebayReads);
+      const dry = await dryRunEbayVariationDraft({ group, stock, items, tenantId: deps.tenantId || group?.tenantId || stock?.parent?.tenantId || "" }, deps.ebayReads);
       if (dry.gate) return { result: { error: dry.gate.error } };
       const preview = variationPreviewOf(dry);
       return { result: { ...(groupId ? { groupId: group!.id } : { parentSku }), preview, note: preview.ready ? "Read-only preview of what eBay will show. Nothing has been posted." : "Read-only preview of what eBay will show. Fix the listed problems before posting; nothing has been posted." } };
@@ -989,6 +1029,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         },
       };
     }
+    if (deps.listGroupDrafts && (await deps.listGroupDrafts()).some((g) => g.ebayListing?.id && !g.ebayListing.endedAt && g.variations.some((v) => v.itemId === id && !v.splitToSolo))) return { result: { error: "This draft is already an option on a live eBay variation listing. Nothing else was posted." } };
     if (item.status !== "approved") return { result: { error: "Approve this draft first." } };
     const sku = item.sku || `IN-${item.id.slice(0, 8).toUpperCase()}`;
     if (
@@ -1047,6 +1088,46 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         summary: `Post "${preview.show.title}" live on eBay only at $${preview.show.price} (${categoryLabel}; shipping: ${shippingLabel}). Buyers can buy it right away. It goes to eBay only.`,
       },
     };
+  }
+  if (["variation_ebay_status", "propose_variation_ebay_post", "propose_variation_ebay_pullback", "propose_variation_ebay_edit", "propose_variation_ebay_stock_link"].includes(name)) {
+    const found = await buddyVariation(a, deps);
+    if (found.error) return { result: { error: found.error } };
+    const { group, stock, items, tenantId, target } = found;
+    if (name === "propose_variation_ebay_post") {
+      const dry = await dryRunEbayVariationDraft({ group, stock, items, tenantId }, deps.ebayReads);
+      if (dry.gate) return { result: { error: dry.gate.error } };
+      const preview = variationPreviewOf(dry);
+      if (!preview.ready || !preview.check) return { result: { ok: false, ready: false, error: preview.problems[0]?.text || "Not posted. Fix the problems listed first.", preview } };
+      return { result: { ok: true, preview, note: "Confirm card shown. Nothing posts until Joshua taps Confirm; eBay only." }, action: { type: "variation_ebay_action", operation: "post", ...target, check: preview.check, title: preview.show.title, summary: `Post "${preview.show.title}" as ONE eBay variation listing with ${preview.options.length} options (each keeps its own photo, price and quantity). eBay only; nothing posts until Confirm.` } };
+    }
+    const status = await variationStatus(tenantId, target, {
+      group: (tenant, id) => group && (!group.tenantId || group.tenantId === tenant) && (group.id === id || group.groupKey === id) ? group : null,
+      loadStock: async (_tenant, sku) => stock && sku === target.parentSku ? stock : null,
+      item: (_tenant, id) => items.find((i) => i.id === id) || null,
+    });
+    if (!status.body.ok) return { result: { error: status.body.error } };
+    if (name === "variation_ebay_status") return { result: { ...status.body, note: "Read-only status. No eBay writes." } };
+    if (!status.body.live || !status.body.manageable) return { result: { error: status.body.listing?.endedAt ? "This eBay listing has already ended." : "This variation is not live on a managed eBay Inventory API group." } };
+    const title = status.body.title || "Variation listing";
+    if (name === "propose_variation_ebay_stock_link") {
+      if (status.body.listing?.inStock !== false || !status.body.listing?.check) return { result: { error: "There is no stock linkage to retry for this listing." } };
+      return { result: { ok: true, listing: status.body.listing, note: "Confirm card shown. No eBay call is made by this retry." }, action: { type: "variation_ebay_action", operation: "linkStock", ...target, check: status.body.listing.check, title, summary: `Retry linking each option in "${title}" to its own stock count. It is already live on eBay; nothing is posted again.` } };
+    }
+    if (name === "propose_variation_ebay_pullback") {
+      const check = status.body.listing?.check;
+      if (!check) return { result: { error: "Open the live listing again before pulling it back." } };
+      return { result: { ok: true, listing: status.body.listing, note: "Confirm card shown. The eBay listing is still live." }, action: { type: "variation_ebay_action", operation: "pullBack", ...target, check, title, summary: `End "${title}" on eBay only (the whole variation listing). Nothing ends until Confirm.` } };
+    }
+    const priceSourceErr = rejectedNonOwnerPrice(a.priceSource);
+    if (priceSourceErr) return { result: { error: priceSourceErr } };
+    const sku = String(a.sku || "").trim(), itemId = String(a.itemId || "").trim();
+    if (Boolean(sku) === Boolean(itemId)) return { result: { error: "Pick one option by itemId or SKU." } };
+    const option = status.body.options?.find((o: any) => sku ? o.sku === sku : o.itemId === itemId);
+    if (!option?.check) return { result: { error: "No such active option on this eBay listing." } };
+    const parsed = variationChanges({ price: a.price, quantity: a.quantity });
+    if (parsed.error) return { result: { error: parsed.error } };
+    const parts = [parsed.changes.price !== undefined ? `price $${parsed.changes.price}` : "", parsed.changes.quantity !== undefined ? `quantity ${parsed.changes.quantity}` : ""].filter(Boolean);
+    return { result: { ok: true, option, note: "Confirm card shown. The option has not changed on eBay." }, action: { type: "variation_ebay_action", operation: "editOption", ...target, ...(sku ? { sku } : { itemId }), ...parsed.changes, check: option.check, title: option.name, summary: `Change "${option.name}" in "${title}" on eBay only: ${parts.join(", ")}. Nothing changes until Confirm.` } };
   }
   if (name === "propose_add_draft_photos") {
     const sku = String(a.sku || "").trim();
@@ -1269,6 +1350,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       const item = (await deps.listProducts()).find((p) => p.sku === sku);
       if (!item) return { result: { error: "No saved stock item with that SKU. Search inventory first." } };
       const rawFields = a.fields && typeof a.fields === "object" && !Array.isArray(a.fields) ? a.fields : a;
+      if ((item.parent_sku || item.listing_config?.variationGroup) && item.ebay_listing_id && (rawFields.price !== undefined || rawFields.quantity !== undefined)) return { result: { error: "This option is live on eBay. Use propose_variation_ebay_edit with its parentSku or groupId and exact price or quantity, then Confirm." } };
       const picked: Record<string, unknown> = {};
       for (const key of ["title", "price", "quantity", "condition", "location", "description", "cost"]) {
         if (rawFields[key] !== undefined) picked[key] = rawFields[key];
@@ -1749,6 +1831,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     if (!draft) return { result: { error: "Group draft not found. List variation drafts first." } };
 
     if (operation === "editTitle") {
+      if (draft.ebayListing) return { result: { error: "This group is already listed on eBay. Its title cannot be changed here." } };
       const nextTitle = String(a.title || "").trim().slice(0, 80);
       if (!nextTitle) return { result: { error: "Give a new title (up to 80 characters)." } };
       if (isBlockedItem({ title: nextTitle })) {
@@ -1774,6 +1857,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       return { result: { error: "That variation item was not found in this group draft." } };
     }
     if (operation === "removeVariation" || operation === "splitToSolo") {
+      if (draft.ebayListing) return { result: { error: "This group is already listed on eBay. Use propose_variation_ebay_pullback and Confirm instead." } };
       const verb = operation === "removeVariation" ? "Remove" : "Mark to split to solo";
       return {
         result: { ok: true, groupKey: draft.groupKey, itemId, note: "Waiting for Josh to confirm. Nothing changed yet." },
@@ -1790,6 +1874,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       };
     }
     if (operation === "editPrice") {
+      if (draft.ebayListing) return { result: { error: "This option is live on eBay. Use propose_variation_ebay_edit and Confirm to change it there." } };
       let nextPrice: number | null = null;
       if (a.price !== null && a.price !== "" && a.price !== undefined) {
         const n = Number(a.price);
@@ -3756,6 +3841,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       return { result: { error: "The price must be a number above 0." } };
     const p = (await deps.listProducts()).find((x) => x.sku === String(a.sku));
     if (!p) return { result: { error: "No item with that sku. Search first." } };
+    if ((p.parent_sku || p.listing_config?.variationGroup) && p.ebay_listing_id) return { result: { error: "This option is live on eBay. Use propose_variation_ebay_edit with its parentSku or groupId and exact price, then Confirm." } };
     if (isBlockedItem(p)) {
       return { result: { error: "This item can't be listed or posted from Boss Listers." } };
     }

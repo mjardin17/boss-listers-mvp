@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 192 | 56 | — | 46 | 90 |
+| Action routes in `pages/api/` | 193 | 57 | — | 46 | 90 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **218** | **56** | — | **49** | **113** |
+| **Total action routes** | **219** | **57** | — | **49** | **113** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **70**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **75**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -89,7 +89,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities`, `make_video_draft` | COVERED (partial — see action routes) |
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
-| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `lounge_ebay_preview`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check`, `ebay_sold_link` | COVERED (partial — see action routes) |
+| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `lounge_ebay_preview`, `variation_ebay_status`, `propose_variation_ebay_post`, `propose_variation_ebay_pullback`, `propose_variation_ebay_edit`, `propose_variation_ebay_stock_link`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check`, `ebay_sold_link` | COVERED (partial — see action routes) |
 | `/store-return` | `pages/store-return.js` | MISSING | MISSING |
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
@@ -131,7 +131,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 ---
 
-## 3. Action Routes in `pages/api/` (192)
+## 3. Action Routes in `pages/api/` (193)
 
 | Action Route | Methods | File | Buddy Tool / Status |
 | --- | --- | --- | --- |
@@ -245,8 +245,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/intake/bulk` | POST | `pages/api/intake/bulk.ts` | `propose_add_draft_photos` |
 | `/api/intake/combine` | POST | `pages/api/intake/combine.ts` | `propose_group_variation` |
 | `/api/intake/decide` | POST | `pages/api/intake/decide.ts` | `propose_lounge_action`, `propose_approve_draft` |
-| `/api/intake/ebay-post` | POST | `pages/api/intake/ebay-post.ts` | `propose_lounge_ebay_post` |
+| `/api/intake/ebay-post` | POST | `pages/api/intake/ebay-post.ts` | `propose_lounge_ebay_post`, `propose_variation_ebay_post` (variation groupId/parentSku also routes here) |
 | `/api/intake/ebay-shipping` | POST | `pages/api/intake/ebay-shipping.ts` | `ebay_shipping_policy` |
+| `/api/intake/ebay-variation` | GET, POST | `pages/api/intake/ebay-variation.ts` | `variation_ebay_status`, `propose_variation_ebay_post`, `propose_variation_ebay_pullback`, `propose_variation_ebay_edit`, `propose_variation_ebay_stock_link` — eBay-only Inventory API group and options; POST requires Confirm. |
 | `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | `variation_drafts_list`, `propose_variation_draft_edit`, `propose_approve_draft` |
 | `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | `draft_ebay_matches`, `propose_draft_edit` |
 | `/api/intake/run` | POST | `pages/api/intake/run.ts` | MISSING (Step 2) — Advance queued Lounge items through intake pipeline. |
@@ -444,6 +445,11 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `lounge_ebay_preview` -> covers `/api/intake/ebay-preview` (read-only; solo `id` or approved hand-grouped `groupId`/`parentSku`)
 - `ebay_shipping_policy` -> covers `/api/intake/ebay-shipping`
 - `propose_lounge_ebay_post` -> covers `/api/intake/ebay-post`
+- `variation_ebay_status` -> covers `/api/intake/ebay-variation` (read-only, groupId/parentSku)
+- `propose_variation_ebay_post` -> covers `/api/intake/ebay-post`, `/api/intake/ebay-variation` (eBay-only one group after Confirm)
+- `propose_variation_ebay_pullback` -> covers `/api/intake/ebay-variation` (end one eBay group after Confirm)
+- `propose_variation_ebay_edit` -> covers `/api/intake/ebay-variation` (one live option price/quantity after Confirm)
+- `propose_variation_ebay_stock_link` -> covers `/api/intake/ebay-variation` (retry local stock linkage after Confirm; never posts again)
 - `inventory_summary` (read-only / advisory / navigation / confirm-card helper)
 - `inventory_search` (read-only / advisory / navigation / confirm-card helper)
 - `broken_listings` (read-only / advisory / navigation / confirm-card helper)
