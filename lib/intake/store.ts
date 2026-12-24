@@ -17,6 +17,7 @@ export type IntakeDraft = {
   brand?: string | null;
   category?: string | null;
   condition?: string | null;
+  quantity?: number | null;
   /** Damage or wear seen in the photos, e.g. a cracked box edge. Must appear in the listing. */
   flaws?: string[];
   description?: string;
@@ -52,6 +53,8 @@ export type IntakeItem = {
   price: IntakePrice | null;
   /** Explicit owner-entered Lounge price, preserved over automated price lookup. */
   manualPrice?: number | null;
+  /** Optional physical count when Joshua supplied it; default for a photo item is 1. */
+  quantity?: number | null;
   sku: string | null;
   /** Set once this draft is live on eBay. A draft that has it is never posted again. */
   ebayListing?: {

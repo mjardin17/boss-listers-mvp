@@ -5,6 +5,7 @@ import { authedFetch } from "../lib/clientAuth";
 import StockAlertsPanel from "../components/StockAlertsPanel";
 import EbayListingVideoPanel from "../components/EbayListingVideoPanel";
 import StockCommercialChoice from "../components/StockCommercialChoice";
+import { EbayVariationPreview } from "../components/EbayDraftPreview";
 
 // In-house stock: everything Josh physically has, listed or not. Same operator console look
 // as Storefronts: deep slate, warm cream type, amber for the one primary action per row.
@@ -105,10 +106,10 @@ dialog.st-dlg h3{margin:0 0 14px;font-size:16px}
 .st-gdcount b{display:block;font-size:18px;font-weight:650}
 .st-gdcount span{font-size:12px;color:#8e9db3}
 .st-gdraft{border:1px solid #1f2a3b;border-radius:10px;background:#0c121c;margin-bottom:10px;overflow:hidden}
-.st-gdhead{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #161f2e;background:#151e2d}
+.st-gdhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid #161f2e;background:#151e2d}
 .st-gdtitle{font-weight:650;flex:1}
 .st-gdmeta{font-size:11px;color:#8e9db3;white-space:nowrap}
-.st-gdacts{display:flex;gap:6px;min-width:170px;justify-content:flex-end}
+.st-gdacts{display:flex;gap:6px;min-width:170px;justify-content:flex-end;flex-wrap:wrap}
 .st-gdvar{border-bottom:1px solid #161f2e;padding:8px 12px;display:grid;grid-template-columns:56px 1fr auto auto auto 150px;gap:10px;align-items:center}
 .st-gdvar:last-child{border-bottom:0}
 .st-gdthumb{width:56px;height:56px;border-radius:8px;object-fit:cover;background:#151e2d;border:1px solid #1f2a3b;display:grid;place-items:center;color:#4a5a72;font-size:11px;text-align:center}
@@ -404,6 +405,8 @@ export default function StockPage() {
   const [groupDrafts, setGroupDrafts] = useState([]);
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupError, setGroupError] = useState("");
+  const [stockVariationDrafts, setStockVariationDrafts] = useState([]);
+  const [variationPreview, setVariationPreview] = useState(null); // { id, data, error } — never posts
   const [editingTitle, setEditingTitle] = useState(null); // group draft id being title-edited
 
   // One mapping from a stock row to the draft-item shape every Make-video
@@ -504,7 +507,34 @@ export default function StockPage() {
       })
       .catch(() => setGroupError("Could not load the group drafts."));
 
-  useEffect(() => { load(); loadIntake(); loadGroupDrafts(); }, []);
+  const loadStockVariationDrafts = () =>
+    authedFetch("/api/listings/variation-drafts")
+      .then((r) => r.json())
+      .then((j) => { if (j.ok && Array.isArray(j.drafts)) setStockVariationDrafts(j.drafts.filter((d) => d.kind === "variation" && d.handGrouped && !d.ebay_listing_id)); })
+      .catch(() => {}); // Lounge drafts still work when stock storage is unavailable.
+
+  const previewSequence = useRef(0);
+  async function openVariationPreview(kind, value) {
+    const key = `${kind}:${value}`;
+    const sequence = ++previewSequence.current;
+    setVariationPreview({ id: key, data: null, error: "" });
+    try {
+      const r = await authedFetch(`/api/intake/ebay-preview?${kind}=${encodeURIComponent(value)}`);
+      const j = await r.json().catch(() => ({}));
+      if (sequence !== previewSequence.current) return;
+      if (!r.ok || !j.ok) { setVariationPreview({ id: key, data: null, error: j.error || "Could not load the eBay preview." }); return; }
+      setVariationPreview({ id: key, data: j.preview, error: "" });
+    } catch {
+      if (sequence === previewSequence.current) setVariationPreview({ id: key, data: null, error: "Could not load the eBay preview. Nothing was posted." });
+    }
+  }
+
+  function toggleVariationPreview(kind, value) {
+    if (variationPreview?.id === `${kind}:${value}`) { previewSequence.current += 1; setVariationPreview(null); return; }
+    openVariationPreview(kind, value);
+  }
+
+  useEffect(() => { load(); loadIntake(); loadGroupDrafts(); loadStockVariationDrafts(); }, []);
   // Open on the first stage that has something in it, starting with what needs Josh.
   const pickedStage = useRef(false);
   useEffect(() => {
@@ -633,6 +663,18 @@ export default function StockPage() {
     } finally { setGroupBusy(false); }
   }
 
+  async function approveStockVariationUI(sku) {
+    setGroupBusy(true); setGroupError("");
+    try {
+      const r = await authedFetch("/api/stock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "approve", sku }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { setGroupError(j.error || "Could not approve the variation draft."); return; }
+      setNotice("Stock variation draft approved. Nothing is posted live.");
+      await Promise.all([load(), loadStockVariationDrafts()]);
+    } catch { setGroupError("The request did not reach the server."); }
+    finally { setGroupBusy(false); }
+  }
+
   async function removeVariationUI(groupKey, itemId) {
     setGroupBusy(true);
     try {
@@ -726,29 +768,35 @@ export default function StockPage() {
 
   function GroupDraftsPanel() {
     const itemsIn = groupDrafts.reduce((n, d) => n + d.itemCount, 0);
-    const listingsOut = groupDrafts.filter((d) => d.status === "approved").length;
-    const draftsPending = groupDrafts.filter((d) => d.status === "draft").length;
-    const slotsLeft = 250 - itemsIn; // eBay max variations per listing
+    const listingsOut = groupDrafts.filter((d) => d.ebayListing).length;
+    const isStockApproved = (d) => Boolean(d.approved_at || d.approved || d.status === "ready" || d.status === "approved");
+    const draftsPending = groupDrafts.filter((d) => d.status === "draft").length + stockVariationDrafts.filter((d) => !isStockApproved(d)).length;
+    const approved = groupDrafts.filter((d) => d.status === "ready" || d.status === "approved").length + stockVariationDrafts.filter(isStockApproved).length;
+    const slotsLeft = 250 - Math.max(0, ...groupDrafts.map((d) => (d.variations || []).filter((v) => !v.splitToSolo).length)); // eBay max per listing
 
     return (
       <section className="st-gdcap">
         <h2>Variation listing drafts</h2>
         <div className="st-gdcounts">
-          <div className="st-gdcount"><b>{itemsIn}</b><span>items grouped</span></div>
-          <div className="st-gdcount"><b>{listingsOut}</b><span>listings out</span></div>
+          <div className="st-gdcount"><b>{itemsIn}</b><span>Lounge items grouped</span></div>
+          <div className="st-gdcount"><b>{approved}</b><span>approved drafts</span></div>
+          <div className="st-gdcount"><b>{listingsOut}</b><span>Lounge listings out</span></div>
           <div className="st-gdcount"><b>{draftsPending}</b><span>drafts pending</span></div>
-          <div className="st-gdcount"><b>{slotsLeft}</b><span>eBay slots left</span></div>
+          <div className="st-gdcount"><b>{slotsLeft}</b><span>slots in largest Lounge group</span></div>
         </div>
         <div className="st-gd-summary">
-          <b>{itemsIn}</b> items in &rarr; <b>{groupDrafts.length}</b> variation listings &rarr; <b>{slotsLeft}</b> eBay variation slots left (250 max per listing). Nothing posts live until you approve in the Lounge.
+          <b>{itemsIn}</b> Lounge items in <b>{groupDrafts.length}</b> variation groups; <b>{stockVariationDrafts.length}</b> hand-grouped stock drafts. eBay allows 2–250 options per listing. Only items Joshua hand-groups are eligible. Nothing posts from this screen.
         </div>
         {groupError && <p className="st-err">{groupError}</p>}
-        {groupDrafts.length === 0 && !groupBusy ? <p className="st-gd-empty">No variation listing drafts yet. Grouped intake items (same series, set, scent or style) collect here automatically.</p> : (
+        {groupDrafts.length === 0 && stockVariationDrafts.length === 0 && !groupBusy ? <p className="st-gd-empty">No variation listing drafts yet. Pick at least two Lounge drafts from the same brand by hand; approved groups appear here.</p> : (
           <>
             {groupDrafts.map((gd) => {
               const titleLen = gd.title.length;
               const overLimit = titleLen > 80;
               const isEditingTitle = editingTitle === gd.id;
+              const handGrouped = gd.handGrouped !== false && !/^(?:(?:auto|automatic)(?:[:_-]|$)|(?:cards|diecast|comics|hygiene|apparel|figures|group|unknown|other):)/i.test(gd.groupKey || "") && !/:part-\d+$/i.test(gd.groupKey || "") && (gd.handGrouped === true || /^pick:/i.test(gd.groupKey || ""));
+              const canPreview = handGrouped && (gd.status === "ready" || gd.status === "approved") && !gd.ebayListing;
+              const previewKey = `groupId:${gd.id}`;
               return (
                 <div className="st-gdraft" key={gd.id}>
                   <div className="st-gdhead">
@@ -770,16 +818,19 @@ export default function StockPage() {
                     <div className="st-gdacts">
                       {gd.status === "draft" && (
                         <>
-                          <button className="st-btn primary" disabled={groupBusy} onClick={() => approveGroupDraftUI(gd.id)}>
+                          {handGrouped && <button className="st-btn primary" disabled={groupBusy} onClick={() => approveGroupDraftUI(gd.id)}>
                             Approve listing
-                          </button>
+                          </button>}
                           <button className="st-btn quiet" onClick={() => setEditingTitle(gd.id)}>Edit title</button>
                           <button className="st-btn quiet" onClick={() => setMakeVideoChoice({ items: groupDraftItems(gd), source: "group" })}>Make video</button>
                         </>
                       )}
-                      {gd.status === "ready" && <span className="st-gdsolo">Ready for Lounge OK</span>}
+                      {gd.status === "ready" && <span className="st-gdsolo">Approved — nothing posted</span>}
+                      {!handGrouped && <span className="st-gdmeta">Only hand-grouped drafts can be previewed.</span>}
+                      {canPreview && <button type="button" className="st-btn quiet" aria-expanded={variationPreview?.id === previewKey} onClick={() => toggleVariationPreview("groupId", gd.id)}>See what eBay will show</button>}
                     </div>
                   </div>
+                {variationPreview?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationPreview data={variationPreview.data} error={variationPreview.error} /></div>}
                 {gd.variations.map((v) => (
                   <div className="st-gdvar" key={v.itemId}>
                     <div className="st-gdthumb" title={v.name || ""}>
@@ -788,8 +839,8 @@ export default function StockPage() {
                     <div className="st-gdname" title={v.name || ""} style={{ cursor: "pointer" }} onClick={() => setViewer(v)}>{v.name || "(unnamed)"}</div>
                     {v.splitToSolo && <div className="st-gdsolo">SPLIT TO SOLO</div>}
                     <div className="st-gdprice">
-                      {v.priceSuggested != null ? `$${v.priceSuggested.toFixed(2)}` : "—"}
-                      {v.priceBasis === "none" && <span style={{ color: "#8e9db3", fontSize: "11px", marginLeft: "6px" }}>you set</span>}
+                      {v.priceSuggested != null ? `$${Number(v.priceSuggested).toFixed(2)}` : "—"}
+                      {v.priceSource === "suggested" || (!v.priceSource && v.priceBasis === "real-data") ? <span style={{ color: "#8e9db3", fontSize: "11px", marginLeft: "6px" }}>suggested</span> : v.priceSuggested != null && <span style={{ color: "#8e9db3", fontSize: "11px", marginLeft: "6px" }}>you set</span>}
                     </div>
                     <div className="st-gdloc">{v.location || "no bin set"}</div>
                     <div className="st-gd-acts">
@@ -806,6 +857,23 @@ export default function StockPage() {
                 ))}
               </div>
               )})}
+              {stockVariationDrafts.map((draft) => {
+                const previewKey = `parentSku:${draft.parent_sku}`;
+                const approved = isStockApproved(draft);
+                return (
+                  <div className="st-gdraft" key={previewKey}>
+                    <div className="st-gdhead">
+                      <div className="st-gdtitle">{draft.title || draft.parent_sku}</div>
+                      <div className="st-gdmeta">Hand-grouped stock draft · {approved ? "approved" : "waiting for approval"}</div>
+                      <div className="st-gdacts">
+                        {!approved && <button type="button" className="st-btn primary" disabled={groupBusy} onClick={() => approveStockVariationUI(draft.parent_sku)}>Approve listing</button>}
+                        {approved && <button type="button" className="st-btn quiet" aria-expanded={variationPreview?.id === previewKey} onClick={() => toggleVariationPreview("parentSku", draft.parent_sku)}>See what eBay will show</button>}
+                      </div>
+                    </div>
+                    {variationPreview?.id === previewKey && <div style={{ padding: "10px 12px" }}><EbayVariationPreview data={variationPreview.data} error={variationPreview.error} /></div>}
+                  </div>
+                );
+              })}
             </>
           )}
       </section>
@@ -829,8 +897,8 @@ export default function StockPage() {
     </div>
   ) : null;
   const shell = (children) => <main className="st-root"><style dangerouslySetInnerHTML={{ __html: CSS }} />{children}{viewerPanel}</main>;
-  if (!data && error) return shell(<div className="st-body"><p className="st-err">{error}</p></div>);
-  if (!data) return shell(<div className="st-body"><p className="st-note">Loading your stock…</p></div>);
+  if (!data && error) return shell(<div className="st-body"><p className="st-err">{error}</p><GroupDraftsPanel /></div>);
+  if (!data) return shell(<div className="st-body"><p className="st-note">Loading your stock…</p><GroupDraftsPanel /></div>);
 
   const total = Object.values(data.summary).reduce((n, s) => n + s.items, 0);
   const onHand = ["intake", "needs_review", "ready", "listed"].reduce((n, k) => n + data.summary[k].units, 0);

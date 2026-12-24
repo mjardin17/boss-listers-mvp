@@ -17,6 +17,9 @@ export type Product = {
   description?: string | null;
   condition?: string | null;
   cost?: number | string | null;
+  ebay_listing_id?: string | null;
+  parent_sku?: string | null;
+  listing_config?: { kind?: string; handGrouped?: boolean; groupKey?: string; [key: string]: any } | null;
   approved_at?: string | null;
   updated_at?: string;
   created_at?: string;
@@ -25,7 +28,7 @@ export type Product = {
 
 import { cleanPhotoUrls, MAX_PHOTOS_PER_ITEM, type IntakeItem } from "../intake/store";
 import type { GroupDraft } from "../intake/groupDrafts";
-import { dryRunEbayDraft, previewOf, type EbayPolicies, type EbayReads } from "../intake/ebayDraft";
+import { dryRunEbayDraft, dryRunEbayVariationDraft, previewOf, variationPreviewOf, type EbayPolicies, type EbayReads } from "../intake/ebayDraft";
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
@@ -58,8 +61,8 @@ const {
   buildPriceChartingLink,
   buildCardGradeSoldLinks,
 } = require("./moneySync");
-const { stockStage, missingForApproval, editableFields, canBringBack, photoChanges, MAX_PHOTOS } = require("../stockList");
-const { prepareDraft } = require("../variationDrafts");
+const { stockStage, missingForApproval, editableFields, canBringBack, photoChanges, MAX_PHOTOS, isVariationParent } = require("../stockList");
+const { prepareDraft, variationBrand, isHandGrouped } = require("../variationDrafts");
 const { buildCardItem, buildLotItem } = require("../ebayCardDraft");
 const {
   CATEGORIES: STOCK_CATEGORIES,
@@ -406,6 +409,10 @@ export type ProposedAction =
         condition?: string;
         category_id?: string | null;
         category?: string | null;
+        handGrouped?: boolean;
+        brand?: string | null;
+        variationAspect?: string | null;
+        specifics?: Record<string, string>;
       };
       variations: Array<{
         sku?: string;
@@ -623,6 +630,7 @@ export type BuddyToolName = (typeof BUDDY_TOOL_NAMES)[number];
  */
 export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>> = {
   propose_lounge_action: ["/api/intake/decide"],
+  // Solo id plus hand-grouped groupId/parentSku use this same read-only route.
   lounge_ebay_preview: ["/api/intake/ebay-preview"],
   ebay_shipping_policy: ["/api/intake/ebay-shipping"],
   propose_lounge_ebay_post: ["/api/intake/ebay-post"],
@@ -725,7 +733,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - lounge_activity {"limit":25} : read recent Buddy Lounge activity and AI notes (answers "what did the other AIs do today?").
 - send_to_lounge {"who":"any builder"} : hand this to the other AIs when Josh wants something you have no tool for, such as building or fixing an app, research, or checking a website. His exact words are sent. Never use it for stock, sales, prices, orders or listings.
 - propose_lounge_action {"id":"exact Lounge item id","operation":"approve|reject|move|price","stage":"identify|listing|price|draft","price":12.50} : propose one change to a named Lounge item. Josh must press Confirm; nothing changes before then. Never use this to post a listing.
-- lounge_ebay_preview {"id":"exact Lounge item id"} : read-only preview of what eBay will show for one approved Lounge draft (title, price, category, condition, specifics, photos, shipping policy, and any problems eBay would refuse). Creates or posts nothing.
+- lounge_ebay_preview {"id":"optional exact Lounge solo item id","groupId":"optional approved hand-grouped Lounge group id or key","parentSku":"optional approved hand-grouped stock variation parent SKU"} : read-only See what eBay will show for one approved solo or hand-grouped variation draft; shows each option name/photo/price/quantity, eBay's one varying aspect (Type or Style), 2–250 options and photo-per-option rules, and plain problems. Never posts; refuses unapproved, automatic or already-listed variations.
 - ebay_shipping_policy {"policyId":"optional eBay shipping policy id"} : with no policyId, reads the saved shipping policy choice and available eBay shipping policies; with a policyId, saves that shipping policy locally for all Lounge drafts (eBay is not changed).
 - propose_lounge_ebay_post {"id":"exact Lounge item id"} : dry-run check and prepare ONE Confirm card to put an approved Lounge draft live on eBay only. Never auto-posts, never touches any other site, and never allows blocked items.
 - propose_add_draft_photos {"sku":"optional stock sku","intakeId":"optional Lounge draft id","photos":["https://..."],"photoSets":[{"photos":["https://..."]}],"photoDataUrl":"optional data:image/...","replace":false} : propose adding/uploading photos to a stock draft, adding photos to a Lounge draft, or queuing one/bulk photo sets into Lounge intake. Always waits for a Confirm card; nothing uploads or saves before Confirm.
@@ -860,8 +868,30 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       : { result: { error: proposed.error } };
   }
   if (name === "lounge_ebay_preview") {
-    if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
+    const groupId = String(a.groupId || "").trim();
+    const parentSku = String(a.parentSku || "").trim();
     const id = String(a.id || "").trim();
+    if ([groupId, parentSku, id].filter(Boolean).length > 1) return { result: { error: "Give one draft to preview: id, groupId, or parentSku." } };
+    if (groupId || parentSku) {
+      let group: GroupDraft | null = null;
+      let stock: any = null;
+      let items: IntakeItem[] | undefined;
+      if (groupId) {
+        if (!deps.listGroupDrafts) return { result: { error: "Lounge group drafts are not available right now." } };
+        group = (await deps.listGroupDrafts()).find((g) => g.id === groupId || g.groupKey === groupId) || null;
+        if (!group) return { result: { error: "No such variation draft." } };
+        if (deps.listLoungeItems) items = (await deps.listLoungeItems()).filter((i) => group!.variations.some((v) => v.itemId === i.id));
+      } else {
+        if (!deps.loadVariationDraft) return { result: { error: "Variation draft storage is not available right now." } };
+        stock = await deps.loadVariationDraft(parentSku);
+        if (!stock) return { result: { error: "No such variation draft." } };
+      }
+      const dry = await dryRunEbayVariationDraft({ group, stock, items }, deps.ebayReads);
+      if (dry.gate) return { result: { error: dry.gate.error } };
+      const preview = variationPreviewOf(dry);
+      return { result: { ...(groupId ? { groupId: group!.id } : { parentSku }), preview, note: preview.ready ? "Read-only preview of what eBay will show. Nothing has been posted." : "Read-only preview of what eBay will show. Fix the listed problems before posting; nothing has been posted." } };
+    }
+    if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
     const item = (await deps.listLoungeItems()).find((entry) => entry.id === id) || null;
     if (!item) return { result: { error: "No such draft. Search the Lounge first." } };
     if (item.status !== "approved") return { result: { error: "Approve this draft first." } };
@@ -1481,10 +1511,13 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       if (items.some((i) => i.status === "rejected")) {
         return { result: { error: "One of those named drafts was rejected and cannot be grouped." } };
       }
+      if (uniqueIds.length > 250) return { result: { error: "eBay allows 2 to 250 options in one listing. Pick 250 or fewer by hand." } };
       const customTitle = typeof a.title === "string" && a.title.trim() ? a.title.trim().slice(0, 80) : undefined;
       if ((customTitle && isBlockedItem({ title: customTitle })) || items.some((i) => isBlockedIntake(i))) {
         return { result: { error: "This item can't be listed or posted from Boss Listers." } };
       }
+      const brand = variationBrand(items);
+      if (!brand.ok) return { result: { error: brand.reason === "different" ? "A variation listing can only contain products of the same brand. Pick items from one brand." : "Add the brand to these drafts first. A variation listing can only contain products of the same brand." } };
       if (deps.listGroupDrafts) {
         const taken = new Set<string>();
         for (const g of await deps.listGroupDrafts()) {
@@ -1563,6 +1596,8 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           image_urls: imgs,
           condition: p.condition || null,
           description: p.description || null,
+          ...(p as any).brand ? { brand: (p as any).brand } : {},
+          ...(p as any).card_details?.brand ? { brand: (p as any).card_details.brand } : {},
         };
       });
     } else {
@@ -1575,6 +1610,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         condition: v?.condition ?? null,
         description: v?.description ?? null,
         attributes: v?.attributes ?? null,
+        brand: v?.brand,
         active: v?.active !== false,
       }));
     }
@@ -1592,6 +1628,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         condition: String(parentIn.condition ?? a.condition ?? defaultCondition).trim(),
         category_id: parentIn.category_id ?? a.categoryId ?? null,
         category: parentIn.category ?? a.category ?? (defaultCategory || null),
+        handGrouped: true,
+        brand: parentIn.brand ?? a.brand ?? null,
+        variationAspect: parentIn.variationAspect ?? a.variationAspect ?? null,
+        specifics: parentIn.specifics ?? a.specifics ?? {},
       },
       variations: variationsInput,
       buying: a.buying && typeof a.buying === "object" ? a.buying : { multiPick: false, bundles: [], lotSwitch: true },
@@ -1639,6 +1679,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           condition: prepared.parent.condition,
           category_id: prepared.parent.category_id,
           category: prepared.parent.category,
+          handGrouped: true,
+          ...(prepared.parent.brand ? { brand: prepared.parent.brand } : {}),
+          ...(prepared.parent.variationAspect ? { variationAspect: prepared.parent.variationAspect } : {}),
+          ...(prepared.parent.specifics ? { specifics: prepared.parent.specifics } : {}),
         },
         variations: prepared.variations.map((v: any) => ({
           sku: v.sku,
@@ -1820,6 +1864,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       if (!deps.listGroupDrafts) return { result: { error: "Lounge group drafts are not available right now." } };
       const draft = (await deps.listGroupDrafts()).find((g) => g.id === groupId || g.groupKey === groupId) || null;
       if (!draft) return { result: { error: "Group draft not found. List variation drafts first." } };
+      if (!isHandGrouped(draft)) return { result: { error: "Only items Joshua hand-groups can be approved as a variation listing." } };
       if (
         isBlockedItem({ title: draft.title, sku: draft.id }) ||
         draft.variations.some((v) => isBlockedItem({ title: v.name, sku: v.itemId, metadata: v.attributes }))
@@ -1862,6 +1907,17 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const stage = stockStage(item);
     const label = item.title || item.sku;
     if (operation === "approve") {
+      if (isVariationParent(item)) {
+        if (!isHandGrouped(item)) return { result: { error: "Only items Joshua hand-groups can be approved as a variation listing." } };
+        if (item.ebay_listing_id) return { result: { error: "This variation draft is already listed on eBay." } };
+        if (deps.loadVariationDraft) {
+          const draft = await deps.loadVariationDraft(sku);
+          if (!draft) return { result: { error: "Variation draft not found." } };
+          if ((draft.variations || []).some((v: any) => isBlockedItem({ title: v.name, sku: v.sku, description: v.description, metadata: v.attributes }))) return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+          if ((draft.variations || []).some((v: any) => v.ebay_listing_id)) return { result: { error: "This variation draft is already listed on eBay." } };
+          if ((draft.variations || []).filter((v: any) => v.active !== false && !v.splitToSolo).length < 2) return { result: { error: "A variation group draft needs at least 2 active variations before approval." } };
+        }
+      }
       if (isBlockedItem(item)) {
         return { result: { error: "This item can't be listed or posted from Boss Listers." } };
       }

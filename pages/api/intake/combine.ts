@@ -13,6 +13,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await requireSession(req, res);
   if (!session) return;
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-  const out = combineItems(session.tenantId, ids);
+  const out = combineItems(session.tenantId, ids, { auto: req.body?.auto === true, autoGroup: req.body?.autoGroup === true, handGrouped: req.body?.handGrouped });
   return res.status(out.ok ? 200 : 422).json(out);
 }

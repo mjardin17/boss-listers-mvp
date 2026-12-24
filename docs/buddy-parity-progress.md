@@ -94,8 +94,13 @@ Branch: `feat/card-showcase-mode`
   - Secret/PII scan across all added/modified files: clean.
   - Live routes loaded on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200).
 
+## DONE — Variation Preview Parity (Step 5, Part 1)
+
+- Extended the existing `lounge_ebay_preview` tool and `TOOL_HELP` for approved hand-grouped Lounge `groupId` and stock `parentSku`; the same `/api/intake/ebay-preview` read-only route backs `/stock` and Buddy. It shows option names/photos/prices/quantities, eBay rules and plain problems, and never posts. The missing-action ceiling remains `113`.
+- Fake-eBay tests: `tests/variationPreview.test.js`. Details: `docs/variations-progress.md`.
+
 ## NEXT — Remaining Parity Steps
 
 - **Photo Studio tools**: remove background (`/api/omni-lister/remove-bg`), pick background, crop & brighten (`/api/omni-lister/styleframe`).
-- **Remaining Step 2 / Step 6 routes**: variation posting (when Arena finishes), Best Offers (`/api/buddy/offers`, `/api/channels/ebay/best-offers`), Sell-API eBay sync, CSV cost import, Meta catalog refresh, Post Checker (`/api/post-check/run`, `/api/post-check/retry`).
+- **Remaining Step 2 / Step 6 routes**: variation posting (part 2, when requested), Best Offers (`/api/buddy/offers`, `/api/channels/ebay/best-offers`), Sell-API eBay sync, CSV cost import, Meta catalog refresh, Post Checker (`/api/post-check/run`, `/api/post-check/retry`).
 - **Voice + Upgrade**: voice read-aloud friendly replies (no code blocks) across all tools, plus a `"What can you do?"` answer generated directly from `lib/buddy/tools.ts`.

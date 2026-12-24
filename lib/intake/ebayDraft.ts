@@ -8,28 +8,31 @@
 
 import crypto from "node:crypto";
 import type { IntakeDraft, IntakeItem } from "./store";
+import type { GroupDraft } from "./groupDrafts";
 
 const { EbayConnector } = require("../channels/apiConnectors");
-const { tradingConditionId } = require("../channels/ebayGroupListing");
+const { variationBrand, isHandGrouped, variationOptionProblems } = require("../variationDrafts");
+const { tradingConditionId, money } = require("../channels/ebayGroupListing");
 const { conditionFromId } = require("../ebayCondition");
 const { findBlockedListing } = require("../listingGuards");
 const { checkBlockedItem } = require("../blockedItems");
 const { bannedWords } = require("../listofa/vero");
 const { savedShippingPolicyId } = require("../ebaySettings");
 const { categoryRules, resolvePolicies } = require("../ebayPublishInputs");
-const { TITLE_MAX_CHARS, MAX_PICTURES_PER_LISTING } = require("./ebayLimits");
+const { TITLE_MAX_CHARS, MAX_PICTURES_PER_LISTING, MIN_GROUP_ITEMS, MAX_VARIATIONS_PER_LISTING, CHOICE_VALUE_MAX_CHARS } = require("./ebayLimits");
 
 export type EbayProblem = {
   /** Which part of the draft to fix. */
-  field: "approval" | "blocked" | "words" | "photos" | "title" | "description" | "price" | "category" | "condition" | "details" | "shipping" | "ebay";
+  field: "approval" | "blocked" | "words" | "photos" | "title" | "description" | "price" | "category" | "condition" | "details" | "shipping" | "ebay" | "group" | "brand" | "options" | "quantity" | "aspect" | "listed";
   /** The one item detail this is about, e.g. "Brand". */
   detail?: string;
+  option?: string;
   text: string;
 };
 
 type Option = { id: string; name: string };
 export type EbayRules = {
-  aspects: { name: string; required: boolean; multi: boolean; listOnly: boolean; values: string[] }[];
+  aspects: { name: string; required: boolean; multi: boolean; listOnly: boolean; values: string[]; variation?: boolean; variationEnabled?: boolean }[];
   conditions: { id: string; name: string; needs: { id: string; name: string; values: Option[] }[] }[];
 };
 export type EbayPolicies = {
@@ -221,6 +224,7 @@ function aboutShipping(policies: EbayPolicies | null): string[] {
 export async function buildEbayDryRun(
   item: IntakeItem,
   facts: { rules?: EbayRules | null; rulesError?: any; policies?: EbayPolicies | null; policiesError?: any } = {},
+  withPayload = true,
 ): Promise<EbayDryRun> {
   const { draft } = item;
   const problems: EbayProblem[] = [];
@@ -280,6 +284,7 @@ export async function buildEbayDryRun(
   }
 
   if (problems.length) return { ok: false, problems, notes, show, payload: null, send: null };
+  if (!withPayload) return { ok: true, problems, notes, show, payload: null, send: null };
   const product = {
     sku, title, description, price, quantity: 1, category_id: categoryId, image_urls: photos, aspects,
     condition: CONDITION_ENUM[condition.id as string], condition_descriptors: condition.descriptors,
@@ -322,4 +327,204 @@ export async function dryRunEbayDraft(item: IntakeItem, reads: EbayReads = {}): 
     policies: policies.status === "fulfilled" ? policies.value : null,
     policiesError: policies.status === "rejected" ? policies.reason : null,
   });
+}
+
+export type VariationPreviewInput = { group?: GroupDraft | null; items?: IntakeItem[]; stock?: any; tenantId?: string };
+export type VariationPreviewGate = { status: number; field: "approval" | "group" | "listed" | "blocked"; error: string };
+export type VariationPreviewOption = {
+  itemId: string | null; sku: string | null; name: string; photoUrl: string | null; photos: string[];
+  price: string | null; priceSource: "owner" | "suggested" | "none"; quantity: number | null; active: boolean;
+};
+export type VariationEbayRules = {
+  varyingAspect: string; varyingAspects: string[]; minVariations: number; maxVariations: number;
+  photosPerOption: number; optionNameMax: number; aspectRule: string; countRule: string; photoRule: string;
+};
+export type VariationEbayDryRun = {
+  ok: boolean; kind: "variation"; problems: EbayProblem[]; notes: string[]; gate?: VariationPreviewGate;
+  rules: VariationEbayRules; show: Omit<EbayDryRun["show"], "quantity"> & { quantity: number; brand: string | null; options: VariationPreviewOption[]; variations: VariationPreviewOption[]; inactiveOptions: VariationPreviewOption[]; rules: VariationEbayRules };
+  payload: null; send: null;
+};
+
+const photoUrls = (value: unknown): string[] => [...new Set((Array.isArray(value) ? value : []).map((u) => String(u || "").trim()).filter((u) => /^https:\/\/[^\s]+$/i.test(u)))];
+const amount = (value: unknown): string | null => {
+  if (value == null || value === "" || !Number.isFinite(Number(value)) || !(Number(value) > 0)) return null;
+  const rounded = money(value);
+  return Number(rounded) > 0 ? rounded : null;
+};
+const quantityOf = (value: unknown): number | null => value == null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
+const fieldOf = (value: any, field: string): string => {
+  if (!value || typeof value !== "object") return "";
+  const key = Object.keys(value).find((k) => same(k, field));
+  return key ? clean(value[key]) : "";
+};
+
+function blockedVariation(input: VariationPreviewInput): boolean {
+  if (input.group) {
+    const g = input.group;
+    if (findBlockedListing({ title: g.title, sku: g.id, description: g.description, metadata: { brand: g.brand, category: g.category, specifics: g.specifics } }) || checkBlockedItem({ title: g.title, sku: g.id, description: g.description, aspects: g.specifics }).blocked) return true;
+    if (g.variations.some((v) => findBlockedListing({ title: v.name, sku: v.itemId, metadata: v.attributes }) || checkBlockedItem({ title: v.name, sku: v.itemId, aspects: v.attributes }).blocked)) return true;
+    if ((input.items || []).some((item) => isBlocked(item, item.sku || item.id))) return true;
+  }
+  if (input.stock) {
+    const p = input.stock.parent || {};
+    if (findBlockedListing({ title: p.title, sku: p.sku, description: p.description, condition: p.condition, metadata: { brand: p.brand, category: p.category, specifics: p.specifics } }) || checkBlockedItem({ title: p.title, sku: p.sku, description: p.description, aspects: p.specifics }).blocked) return true;
+    if ((input.stock.variations || []).some((v: any) => findBlockedListing({ title: v.name || v.variation_name, sku: v.sku, description: v.description, condition: v.condition, metadata: v.attributes }) || checkBlockedItem({ title: v.name || v.variation_name, sku: v.sku, description: v.description, aspects: v.attributes }).blocked)) return true;
+  }
+  return false;
+}
+
+/** A preview is only for an unpublished, approved, hand-grouped draft. No eBay calls happen for a gate failure. */
+export function variationPreviewGate(input: VariationPreviewInput): VariationPreviewGate | null {
+  if (blockedVariation(input)) return { status: 403, field: "blocked", error: "This item is on your never-list. It can't be posted." };
+  if (input.group) {
+    const g = input.group;
+    if (g.ebayListing || (input.items || []).some((i) => i.ebayListing)) return { status: 409, field: "listed", error: "This variation draft is already listed on eBay. Nothing else was posted." };
+    if (!isHandGrouped(g)) return { status: 409, field: "group", error: "Only items Joshua hand-groups can use this preview. Nothing is grouped automatically." };
+    if (!["ready", "approved"].includes(g.status)) return { status: 409, field: "approval", error: "Approve this variation draft first." };
+  } else if (input.stock) {
+    const p = input.stock.parent || {};
+    const rows = input.stock.variations || [];
+    if (p.ebay_listing_id || p.ebayListing || rows.some((v: any) => v.ebay_listing_id || v.ebayListing) || ["active", "listed", "published"].includes(input.stock.status)) return { status: 409, field: "listed", error: "This variation draft is already listed on eBay. Nothing else was posted." };
+    if (!isHandGrouped({ ...p, handGrouped: p.handGrouped ?? input.stock.handGrouped, listing_config: p.listing_config || input.stock.listing_config })) return { status: 409, field: "group", error: "Only items Joshua hand-groups can use this preview. Nothing is grouped automatically." };
+    if (!(p.approved_at || p.approved || p.listing_config?.approved || ["ready", "approved"].includes(input.stock.status) || ["ready", "approved"].includes(p.status))) return { status: 409, field: "approval", error: "Approve this variation draft first." };
+  } else return { status: 404, field: "group", error: "No such variation draft." };
+  return null;
+}
+
+function variationOptions(input: VariationPreviewInput): { options: VariationPreviewOption[]; rows: any[]; products: any[]; missing: string[] } {
+  const missing: string[] = [];
+  if (input.group) {
+    const byId = new Map((input.items || []).map((i) => [i.id, i]));
+    const rows = input.group.variations || [];
+    const products = rows.map((v) => byId.get(v.itemId) || { title: v.name, brand: input.group?.brand, attributes: v.attributes });
+    const options = rows.map((v, index): VariationPreviewOption => {
+      const item = byId.get(v.itemId);
+      if (!item && !v.splitToSolo && input.items !== undefined) missing.push(`${v.name || `Option ${index + 1}`}: its original draft is missing. Add it back before posting.`);
+      const photos = photoUrls([v.photoUrl, ...(v.photos || []), ...(item?.photos || [])]);
+      const price = amount(v.priceSuggested);
+      const source = v.priceSource || (item?.manualPrice != null ? "owner" : v.priceBasis === "real-data" ? "suggested" : price ? "owner" : "none");
+      return { itemId: v.itemId, sku: item?.sku || `IN-${v.itemId.slice(0, 8).toUpperCase()}`, name: clean(v.name), photoUrl: photos[0] || null, photos, price, priceSource: source, quantity: quantityOf(v.quantity !== undefined ? v.quantity : item?.quantity ?? item?.draft?.quantity ?? 1), active: !v.splitToSolo };
+    });
+    return { options, rows: rows.map((v, i) => ({ ...v, ...options[i], image_urls: options[i].photos, attributes: v.attributes, description: byId.get(v.itemId)?.draft?.description, condition: byId.get(v.itemId)?.draft?.condition, categoryId: byId.get(v.itemId)?.draft?.ebayCategoryId, category: byId.get(v.itemId)?.draft?.category, specifics: byId.get(v.itemId)?.draft?.specifics })), products, missing };
+  }
+  const rows = input.stock?.variations || [];
+  const options = rows.map((v: any): VariationPreviewOption => {
+    const photos = photoUrls([v.photoUrl, v.image_url, ...(v.image_urls || v.photos || [])]);
+    const price = amount(v.price);
+    return { itemId: v.itemId || null, sku: clean(v.sku) || null, name: clean(v.name || v.variation_name), photoUrl: photos[0] || null, photos, price, priceSource: price ? (v.priceSource || "owner") : "none", quantity: quantityOf(v.quantity), active: v.active !== false && !v.splitToSolo };
+  });
+  return { options, rows: rows.map((v: any, i: number) => ({ ...v, ...options[i], image_urls: options[i].photos, attributes: v.attributes || v.variation_attributes || {} })), products: rows, missing };
+}
+
+function distinct(values: unknown[]): string[] {
+  return [...new Set(values.map(clean).filter(Boolean).map((v) => v.toLowerCase()))];
+}
+
+function sharedValue(rows: any[], key: string, explicit?: unknown): { value: string; conflict: boolean } {
+  const values = rows.filter((v) => v.active !== false && !v.splitToSolo).map((v) => clean(v[key]));
+  const unique = distinct(values);
+  return { value: clean(explicit) || values.find(Boolean) || "", conflict: unique.length > 1 };
+}
+
+function commonSpecifics(rows: any[], brand: string): Record<string, string> {
+  const active = rows.filter((v) => v.active !== false && !v.splitToSolo);
+  const first = active.find((v) => v.specifics && Object.keys(v.specifics).length)?.specifics || {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(first)) {
+    if (same(key, "Brand") || !clean(value)) continue;
+    if (active.every((v) => !v.specifics || !Object.keys(v.specifics).length || same(fieldOf(v.specifics, key), value))) out[key] = clean(value);
+  }
+  if (brand) out.Brand = brand;
+  return out;
+}
+
+function variationAspect(rules: EbayRules | null, explicit: unknown, rows: any[]): { name: string; problem?: EbayProblem } {
+  const aspects = rules?.aspects || [];
+  const explicitList = Array.isArray(explicit) ? explicit.map(clean).filter(Boolean) : clean(explicit) ? [clean(explicit)] : [];
+  if (explicitList.length > 1) return { name: explicitList[0], problem: { field: "aspect", text: "eBay allows only one varying aspect. Pick one, such as Type or Style." } };
+  const enabled = (a: any) => a.variation === true || a.variationEnabled === true;
+  const disabled = (a: any) => a.variation === false || a.variationEnabled === false;
+  const find = (name: string) => aspects.find((a) => same(a.name, name));
+  const type = find("Type"); const style = find("Style");
+  const axes = new Map<string, Set<string>>();
+  for (const row of rows.filter((v) => v.active !== false && !v.splitToSolo)) {
+    for (const [key, value] of Object.entries(row.attributes || {})) {
+      if (same(key, "Brand") || !clean(key)) continue;
+      if (!axes.has(clean(key))) axes.set(clean(key), new Set());
+      axes.get(clean(key))!.add(clean(value).toLowerCase());
+    }
+  }
+  for (const row of rows.filter((v) => v.active !== false && !v.splitToSolo)) for (const [key, values] of axes) if (!fieldOf(row.attributes, key)) values.add("");
+  const varying = [...axes].filter(([, values]) => values.size > 1).map(([key]) => key);
+  const optionAxis = varying.length === 1 ? find(varying[0]) : null;
+  const chosen = explicitList[0] || (optionAxis && !disabled(optionAxis) ? optionAxis.name : type && enabled(type) ? type.name : style && enabled(style) ? style.name : aspects.find(enabled)?.name || (type && !disabled(type) ? type.name : style && !disabled(style) ? style.name : "Type"));
+  const rule = find(chosen);
+  if (rule && disabled(rule)) return { name: chosen, problem: { field: "aspect", text: `eBay does not let "${rule.name}" vary in this category. Pick one varying aspect eBay allows, such as Type or Style.` } };
+  if (!explicitList.length && type && style && disabled(type) && disabled(style) && !aspects.some(enabled)) return { name: chosen, problem: { field: "aspect", text: "eBay did not allow Type or Style to vary in this category. Pick one varying aspect eBay allows." } };
+  if (varying.length > 1) return { name: chosen, problem: { field: "aspect", text: `The options vary by ${varying.join(" and ")}. eBay allows only one varying aspect; use one, such as Type or Style.` } };
+  if (explicitList.length && varying.length === 1 && !same(explicitList[0], varying[0])) return { name: chosen, problem: { field: "aspect", text: `The options vary by "${varying[0]}", but the draft says "${chosen}". eBay allows only one varying aspect; pick the same one for every option.` } };
+  return { name: chosen };
+}
+
+function variationRules(aspect: string): VariationEbayRules {
+  return { varyingAspect: aspect, varyingAspects: [aspect], minVariations: MIN_GROUP_ITEMS, maxVariations: MAX_VARIATIONS_PER_LISTING, photosPerOption: 1, optionNameMax: CHOICE_VALUE_MAX_CHARS, aspectRule: "Use one varying aspect, such as Type or Style.", countRule: `${MIN_GROUP_ITEMS} to ${MAX_VARIATIONS_PER_LISTING} options in one eBay listing.`, photoRule: "At least one photo for each option." };
+}
+
+function variationDescription(rows: any[], explicit?: unknown): string {
+  if (clean(explicit)) return clean(explicit);
+  const descriptions = rows.filter((v) => v.active !== false && !v.splitToSolo).map((v) => clean(v.description));
+  const known = [...new Set(descriptions.filter(Boolean))];
+  if (known.length === 1) return known[0];
+  if (!known.length) return "";
+  return `Choose one option below. ${rows.filter((v) => v.active !== false && !v.splitToSolo && clean(v.description)).map((v) => `${clean(v.name) || "Option"}: ${clean(v.description)}`).join("\n")}`;
+}
+
+/** Read-only preview of a hand-grouped variation draft. It never calls a posting connector. */
+export async function dryRunEbayVariationDraft(input: VariationPreviewInput, reads: EbayReads = {}): Promise<VariationEbayDryRun> {
+  const group = input.group || null;
+  const stock = input.stock || null;
+  const parent = group || stock?.parent || {};
+  const { options, rows, products, missing } = variationOptions(input);
+  const active = options.filter((o) => o.active);
+  const brand = variationBrand(products.filter((_, i) => rows[i]?.active !== false && !rows[i]?.splitToSolo), parent);
+  const category = sharedValue(rows, "categoryId", group?.categoryId || (group as any)?.ebayCategoryId || parent.category_id);
+  const categoryName = sharedValue(rows, "category", parent.category);
+  const condition = sharedValue(rows, "condition", parent.condition);
+  const description = variationDescription(rows, parent.description);
+  const gallery = [...new Set(active.flatMap((o) => o.photos))].slice(0, MAX_PICTURES_PER_LISTING);
+  const minPrice = active.map((o) => o.price).filter(Boolean).map(Number).sort((a, b) => a - b)[0];
+  const title = clean(parent.title);
+  const rules = variationRules(variationAspect(null, parent.variationAspect || (parent as any).variationAspects, rows).name);
+  const baseShow: VariationEbayDryRun["show"] = { title, description, price: minPrice != null ? minPrice.toFixed(2) : null, quantity: active.reduce((n, o) => n + (Number.isInteger(o.quantity) ? Number(o.quantity) : 0), 0), photos: gallery, categoryId: category.value || null, categoryName: categoryName.value || null, condition: condition.value || null, details: brand.brand ? [{ name: "Brand", value: brand.brand }] : [], policies: null, shippingNotes: [], shipping: { options: [], id: null, saved: false }, brand: brand.brand || null, options: active, variations: options, inactiveOptions: options.filter((o) => !o.active), rules };
+  const gate = variationPreviewGate(input);
+  if (gate) return { ok: false, kind: "variation", problems: [{ field: gate.field, text: gate.error }], notes: [], gate, rules, show: baseShow, payload: null, send: null };
+
+  const [categoryRead, policiesRead] = await Promise.allSettled([
+    category.value ? (reads.rules || categoryRules)(category.value) : Promise.resolve(null),
+    (reads.policies || readEbayPolicies)(input.tenantId || group?.tenantId || ""),
+  ]);
+  const facts = { rules: categoryRead.status === "fulfilled" ? categoryRead.value : null, rulesError: categoryRead.status === "rejected" ? categoryRead.reason : null, policies: policiesRead.status === "fulfilled" ? policiesRead.value : null, policiesError: policiesRead.status === "rejected" ? policiesRead.reason : null };
+  const aspect = variationAspect(facts.rules, parent.variationAspect || (parent as any).variationAspects, rows);
+  const ebayRules = variationRules(aspect.name);
+  const specifics = { ...commonSpecifics(rows, brand.brand), ...(parent.specifics || {}), ...(brand.brand ? { Brand: brand.brand } : {}) };
+  const synthetic: IntakeItem = { id: group?.id || parent.sku || "variation", tenantId: input.tenantId || group?.tenantId || "", photos: gallery, stage: "review", status: "approved", draft: { title, description, condition: condition.value, brand: brand.brand, category: categoryName.value, ebayCategoryId: category.value, specifics }, price: minPrice != null ? { suggested: minPrice, basis: "none", note: "Lowest option price; each option has its own price." } : null, sku: parent.sku || group?.id || null, log: [], error: null, createdAt: "", updatedAt: "" };
+  const inspected = await buildEbayDryRun(synthetic, facts, false);
+  const problems: EbayProblem[] = [];
+  for (const text of missing) problems.push({ field: "options", text });
+  if (!brand.ok) problems.push({ field: "brand", text: brand.reason === "different" ? "A variation listing can only contain products of the same brand. Pick items from one brand." : "Add the brand to these items. A variation listing can only contain products of the same brand." });
+  if (category.conflict) problems.push({ field: "category", text: "The options have different eBay categories. Pick items that belong in one category." });
+  if (condition.conflict) problems.push({ field: "condition", text: "The options have different conditions. eBay needs one condition for the whole variation listing." });
+  if (aspect.problem) problems.push(aspect.problem);
+  problems.push(...variationOptionProblems(rows));
+  problems.push(...inspected.problems.filter((p) => !["photos", "price", "approval"].includes(p.field) && !(p.field === "details" && same(p.detail, aspect.name) && active.length && active.every((o) => o.name))).map((p) => p.field === "category" && !category.value ? { ...p, text: "No eBay category yet. Pick one eBay category for the whole variation listing." } : p));
+  const unique = [...new Map(problems.map((p) => [`${p.field}:${p.option || ""}:${p.text}`, p])).values()];
+  const notes = [...inspected.notes];
+  if (options.some((o) => !o.active)) notes.push(`${options.length - active.length} option${options.length - active.length === 1 ? " is" : "s are"} switched off or split to solo and will not be shown to buyers.`);
+  if (active.some((o) => o.priceSource === "suggested")) notes.push("Prices marked suggested are asking-price suggestions, not prices set by Buddy.");
+  return { ok: !unique.length, kind: "variation", problems: unique, notes, rules: ebayRules, show: { ...inspected.show, price: baseShow.price, quantity: baseShow.quantity, photos: gallery, brand: brand.brand || null, options: active, variations: options, inactiveOptions: baseShow.inactiveOptions, rules: ebayRules }, payload: null, send: null };
+}
+
+/** The exact read-only screen response. No check or posting payload is produced in part 1. */
+export function variationPreviewOf({ ok, kind, problems, notes, rules, show }: VariationEbayDryRun) {
+  return { kind, ready: ok, problems, notes, rules, options: show.options, show, check: null };
 }
