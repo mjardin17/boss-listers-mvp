@@ -132,8 +132,38 @@ claimed as verified that wasn't.
   canvas, identity edit lossless, alpha channel pixel-identical after
   brightness+contrast on a real-fixture cutout.
 
-## NEXT — Step 4 (only if small): studio on Lounge draft modal + Capture
+## DONE — Step 4: studio on Lounge draft modal + Capture (small, shipped)
 
-One "Edit photo" button per photo (no other new buttons) opening this
-studio in the Lounge draft modal and on Capture, plus "apply this
-background to all photos in this draft".
+- ONE **"Edit photo"** button per photo (no other new buttons anywhere):
+  - `pages/capture.js`: button on each capture thumbnail toggles the studio
+    (`BackgroundRemovalTool`, compact) for that photo; applying replaces
+    that photo's file/preview/dataUrl in the capture draft and persists it.
+    Original files stay in place until an explicit apply.
+  - `components/BatchIntake.js` (Lounge draft modal): button under each
+    draft photo toggles the studio for that photo; applying uploads the
+    edited copy (`editedFile`/`backgroundFile`/`cutoutFile`) and saves it
+    over that draft photo (see PATCH below).
+- **"Apply this background to all photos in this draft"**: a checkbox in
+  the studio picker, rendered only when the host surface provides
+  `onApplyBackgroundToAll`. When ticked, applying (Use cutout / Save edit)
+  also runs every photo in the draft through free local cutout + the
+  chosen background (Capture: from each kept `File`; Lounge: from each
+  draft photo URL, uploaded back and saved per photo, sequentially).
+  Errors surface in the studio instead of failing silently.
+- Saving a Lounge photo back: `PATCH /api/intake`
+  `{id, photoIndex, photoUrl}` on the **existing** route (no new route;
+  route already Buddy-covered by `propose_add_draft_photos`), validated
+  with `cleanPhotoUrls` + bounds check, applied via the store's
+  `updateItem`. The Edit photo buttons need no new Buddy tool — they open
+  the same studio whose actions are the existing
+  `photo_background_remove` tool (cutout/background/edit). Parity ceiling
+  unchanged.
+- Tests: `scripts/test-photo-studio-surfaces.js` (in `npm test`) asserts
+  the single Edit photo wiring in both surfaces, the apply-to-all control
+  gating, and the PATCH replace-photo route.
+
+## NEXT — none specified (job steps 1–4 complete)
+
+Future candidates if asked: polish pass on the studio layout, remembering
+the last-used background/edit per surface, or applying edits (not just
+backgrounds) to all photos in a draft.

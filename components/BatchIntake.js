@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import imageCompression from "browser-image-compression";
 import { authedFetch } from "../lib/clientAuth";
 import EbayDraftPreview, { ListedOnEbay } from "./EbayDraftPreview";
+import BackgroundRemovalTool from "./BackgroundRemovalTool";
 
 const INK = "#f1e9d6";
 const MUTED = "#8e9db3";
@@ -54,6 +55,7 @@ export default function BatchIntake() {
   const [open, setOpen] = useState(null);
   const [matches, setMatches] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [editingPhoto, setEditingPhoto] = useState(null);
   const fileRef = useRef(null);
 
   async function load() {
@@ -121,7 +123,7 @@ export default function BatchIntake() {
   }
 
   async function openDraft(item) {
-    setOpen(item); setMatches(null); setPreview(null);
+    setOpen(item); setMatches(null); setPreview(null); setEditingPhoto(null);
     const res = await authedFetch(`/api/intake/matches?id=${encodeURIComponent(item.id)}`).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) : {};
     setMatches(data.ok ? data.matches : []);
@@ -173,6 +175,56 @@ export default function BatchIntake() {
     const data = res ? await res.json().catch(() => ({})) : {};
     if (data.ok) { setOpen(data.item); setNotice(`Draft now starts from that listing: title, category, condition and ${data.copied} item details copied. Your photos stay.`); if (preview) loadPreview(data.item.id); await load(); }
     else setError(data.error || "Could not start from that one.");
+  }
+
+  // Photo Studio Step 4: save a studio result back over one draft photo.
+  async function saveEditedDraftPhoto(index, studioResult) {
+    const file = studioResult?.editedFile || studioResult?.backgroundFile || studioResult?.cutoutFile || studioResult?.whiteSquareFile;
+    if (!file || !open) return;
+    const url = await uploadPhoto(file);
+    const res = await authedFetch("/api/intake", {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: open.id, photoIndex: index, photoUrl: url }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not save the edited photo to this draft.");
+    setOpen(data.item);
+    setNotice("Photo updated in this draft. Your original uploads are untouched.");
+    setEditingPhoto(null);
+    await load();
+  }
+
+  // "Apply this background to all photos in this draft": every kept draft
+  // photo goes through the same free local cutout + background route.
+  async function applyBackgroundToAllDraft(backgroundId) {
+    if (!open) return;
+    let current = open;
+    for (let n = 0; n < current.photos.length; n += 1) {
+      const blob = await (await fetch(current.photos[n])).blob();
+      const full = await toBase64(blob);
+      const imageBase64 = String(full).split(",")[1] || "";
+      const res = await authedFetch("/api/omni-lister/remove-bg", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageBase64, imageMediaType: blob.type || "image/jpeg", backgroundId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.backgroundDataUrl) {
+        throw new Error(data.error || "Could not apply this background to all photos.");
+      }
+      const editedBlob = await (await fetch(data.backgroundDataUrl)).blob();
+      const file = new File([editedBlob], `photo-${n + 1}-${backgroundId}.png`, { type: "image/png" });
+      const url = await uploadPhoto(file);
+      const patch = await authedFetch("/api/intake", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: current.id, photoIndex: n, photoUrl: url }),
+      });
+      const patched = await patch.json().catch(() => ({}));
+      if (!patch.ok || !patched.ok) throw new Error(patched.error || "Could not save a background photo to this draft.");
+      current = patched.item;
+      setOpen(current);
+    }
+    setNotice(`Background applied to all ${current.photos.length} photos in this draft.`);
+    await load();
   }
 
   const waiting = items.filter((i) => i.status === "queued").length;
@@ -258,7 +310,29 @@ export default function BatchIntake() {
               ? <div style={{ margin: "0 0 14px" }}><ListedOnEbay listing={open.ebayListing} onAddToStock={() => addToStock(open.id)} /></div>
               : preview && <EbayDraftPreview key={open.id} data={preview.data} error={preview.error} onUseShipping={(policyId) => saveShipping(open.id, policyId)} onPost={(check) => postToEbay(open.id, check)} />}
             <div style={{ display: "grid", gap: 10 }}>
-              {open.photos.map((src, n) => <img key={src + n} src={src} alt={`${open.draft.title || "Item"} photo ${n + 1}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />)}
+              {open.photos.map((src, n) => (
+                <div key={`${src}-${n}`}>
+                  <img src={src} alt={`${open.draft.title || "Item"} photo ${n + 1}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />
+                  <button
+                    type="button"
+                    onClick={() => setEditingPhoto(editingPhoto === n ? null : n)}
+                    aria-pressed={editingPhoto === n}
+                    style={{ background: RAISED, color: INK, border: `1px solid ${MUTED}`, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontWeight: 700, fontSize: 12, marginTop: 6 }}
+                  >
+                    Edit photo
+                  </button>
+                  {editingPhoto === n && (
+                    <BackgroundRemovalTool
+                      key={src}
+                      imageUrl={src}
+                      compact
+                      onApply={(studioResult) => saveEditedDraftPhoto(n, studioResult).catch((e) => setError(e.message || "Could not save the edited photo."))}
+                      onUndo={() => {}}
+                      onApplyBackgroundToAll={applyBackgroundToAllDraft}
+                    />
+                  )}
+                </div>
+              ))}
             </div>
             {open.draft.description && <p style={{ fontSize: 14, lineHeight: 1.5, margin: "14px 0 0", whiteSpace: "pre-wrap" }}>{open.draft.description}</p>}
             {open.draft.condition && <p style={{ fontSize: 13, color: MUTED, margin: "8px 0 0" }}>Condition: {open.draft.condition}</p>}

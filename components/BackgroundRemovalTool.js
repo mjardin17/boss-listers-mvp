@@ -54,6 +54,7 @@ export default function BackgroundRemovalTool({
   imageUrl = "",
   onApply,
   onUndo,
+  onApplyBackgroundToAll = null,
   disabled = false,
   compact = false,
 }) {
@@ -70,6 +71,7 @@ export default function BackgroundRemovalTool({
   const [editCrop, setEditCrop] = useState("free");
   const [editSaved, setEditSaved] = useState(false);
   const [editError, setEditError] = useState("");
+  const [applyBgToAll, setApplyBgToAll] = useState(false);
   const sourceIdentity = file ? `${file.name}:${file.size}:${file.lastModified}` : imageUrl;
 
   useEffect(() => {
@@ -82,6 +84,7 @@ export default function BackgroundRemovalTool({
     setEditCrop("free");
     setEditSaved(false);
     setEditError("");
+    setApplyBgToAll(false);
   }, [sourceIdentity]);
 
   // Before-preview of the untouched original photo (file or URL).
@@ -136,10 +139,20 @@ export default function BackgroundRemovalTool({
     }
   }
 
-  function applyCutout() {
+  async function applyBackgroundToAll() {
+    if (!applyBgToAll || !onApplyBackgroundToAll || backgroundId === "original") return;
+    try {
+      await onApplyBackgroundToAll(backgroundId);
+    } catch (err) {
+      setError(err.message || "Could not apply this background to all photos.");
+    }
+  }
+
+  async function applyCutout() {
     if (!output) return;
     setApplied(true);
     onApply?.(output);
+    await applyBackgroundToAll();
   }
 
   function undo() {
@@ -215,6 +228,7 @@ export default function BackgroundRemovalTool({
         editedDataUrl,
         edit: { brightness: editBrightness, contrast: editContrast, rotate: editRotate, cropAspect: editCrop },
       });
+      await applyBackgroundToAll();
     } catch (err) {
       setEditError(err.message || "Save edit failed.");
     }
@@ -272,6 +286,17 @@ export default function BackgroundRemovalTool({
           </button>
         ))}
         <span style={{ fontSize: 11, opacity: 0.75 }}>Soft contact shadow included. Your original photo is always kept.</span>
+        {onApplyBackgroundToAll && (
+          <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, marginLeft: 6 }}>
+            <input
+              type="checkbox"
+              checked={applyBgToAll}
+              disabled={disabled || processing || backgroundId === "original"}
+              onChange={(e) => setApplyBgToAll(e.target.checked)}
+            />
+            Apply this background to all photos in this draft
+          </label>
+        )}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <button type="button" onClick={handleRemove} disabled={processing || disabled || (!file && !imageUrl)} style={buttonStyle}>
