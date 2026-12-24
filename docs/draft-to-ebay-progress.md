@@ -63,8 +63,13 @@ sync (`scripts/inventory-count-sync.js`) can create any new eBay listing on othe
 `channelCreateNewItems` and `whatnotCreateNewItems` are true in `config/inventory-sync.json`. That was there before
 this feature and works from eBay's live list, linked or not.
 
+**Step 5, part 1: read-only variation preview**
+- Approved, hand-grouped Lounge and saved stock variation drafts can show what eBay will show on `/stock` and through Buddy (`lounge_ebay_preview`). It shows each active option's name, photo, price and quantity, eBay's rules, and plain problems. No posting is implemented here.
+- The preview refuses unapproved, automatic and already-listed drafts, mixed brands, and Base Set 2 Charizard 4/130. The solo preview and posting flow are unchanged.
+- Details and remaining work: `docs/variations-progress.md`.
+
 ## NEXT
 
-**Step 5: variation listings**
+**Step 5, part 2: post as one eBay item group with per-option quantities**
 - It must refuse drafts that already have `ebayListing`.
 - Each choice needs its own stock row tied to the shared listing id, with its own `last_ebay_quantity`.

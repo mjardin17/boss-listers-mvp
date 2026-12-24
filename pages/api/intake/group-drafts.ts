@@ -6,10 +6,11 @@
 //   { action: "editPrice", groupKey, itemId, price } -> set price suggestion
 //   { action: "editLocation", groupKey, itemId, location } -> set shelf/bin/box
 import type { NextApiRequest, NextApiResponse } from "next";
-import { listGroupDrafts, getGroupDraftByKey, approveGroupDraft, removeVariation, markSplitToSolo, editVariationPrice, editVariationLocation, editGroupTitle } from "../../../lib/intake/groupDrafts";
+import { listGroupDrafts, getGroupDraft, getGroupDraftByKey, approveGroupDraft, removeVariation, markSplitToSolo, editVariationPrice, editVariationLocation, editGroupTitle } from "../../../lib/intake/groupDrafts";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
+const { isHandGrouped } = require("../../../lib/variationDrafts");
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const session = await requireSession(req, res);
@@ -31,6 +32,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   switch (action) {
     case "approve": {
       const { id } = req.body || {};
+      const current = getGroupDraft(tenantId, id);
+      if (!current) return res.status(404).json({ ok: false, error: "Group draft not found." });
+      if (!isHandGrouped(current)) return res.status(409).json({ ok: false, error: "Only items Joshua hand-groups can be approved as a variation listing." });
       const draft = approveGroupDraft(tenantId, id);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({ ok: true, draft });

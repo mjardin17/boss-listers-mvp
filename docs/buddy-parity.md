@@ -89,7 +89,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities`, `make_video_draft` | COVERED (partial — see action routes) |
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
-| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check`, `ebay_sold_link` | COVERED (partial — see action routes) |
+| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `lounge_ebay_preview`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check`, `ebay_sold_link` | COVERED (partial — see action routes) |
 | `/store-return` | `pages/store-return.js` | MISSING | MISSING |
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
@@ -441,7 +441,7 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `lounge_activity` (read-only / advisory / navigation / confirm-card helper)
 - `send_to_lounge` (read-only / advisory / navigation / confirm-card helper)
 - `propose_lounge_action` -> covers `/api/intake/decide`
-- `lounge_ebay_preview` -> covers `/api/intake/ebay-preview` (read-only)
+- `lounge_ebay_preview` -> covers `/api/intake/ebay-preview` (read-only; solo `id` or approved hand-grouped `groupId`/`parentSku`)
 - `ebay_shipping_policy` -> covers `/api/intake/ebay-shipping`
 - `propose_lounge_ebay_post` -> covers `/api/intake/ebay-post`
 - `inventory_summary` (read-only / advisory / navigation / confirm-card helper)

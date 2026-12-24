@@ -62,6 +62,63 @@ function ShippingChoice({ shipping, onUse }) {
 
 const categoryText = (show) => (show.categoryId ? `${show.categoryName || "eBay category"} (${show.categoryId})` : "");
 
+/** Read-only variation screen. It deliberately has no posting or shipping-change control. */
+export function EbayVariationPreview({ data, error }) {
+  if (error) return <p role="alert" style={{ ...BOX, color: RED }}>{error}</p>;
+  if (!data) return <p role="status" style={{ ...BOX, color: MUTED }}>Checking with eBay...</p>;
+  const { ready, problems = [], notes = [], show = {}, rules = {} } = data;
+  const options = show.options || show.variations || [];
+  const none = (text) => <span style={{ color: MUTED }}>{text}</span>;
+  const th = { textAlign: "left", padding: "8px 10px", borderBottom: "1px solid #33425a", color: MUTED, whiteSpace: "nowrap" };
+  const td = { padding: "8px 10px", borderBottom: "1px solid rgba(255,255,255,0.08)", verticalAlign: "middle" };
+  return (
+    <section aria-label="What eBay will show for this variation listing" style={BOX}>
+      <h4 style={{ margin: 0, fontSize: 16 }}>What eBay will show</h4>
+      <p style={{ margin: "2px 0 10px", color: MUTED, fontSize: 13 }}>Read-only preview. Not on eBay yet; nothing is posted.</p>
+      {ready ? <p style={{ margin: "0 0 10px", color: GREEN }}>No problems found.</p> : (
+        <div style={{ margin: "0 0 10px" }}>
+          <strong style={{ color: RED }}>Fix before eBay will take it</strong>
+          <ul aria-label="Problems to fix" style={{ margin: "4px 0 0", paddingLeft: 20 }}>{problems.map((p, i) => <li key={`${p.field}-${i}`}>{p.text}</li>)}</ul>
+        </div>
+      )}
+      <dl style={{ margin: 0 }}>
+        <Row label="Title">{show.title || none("None yet")}</Row>
+        <Row label="Brand">{show.brand || none("No brand yet")}</Row>
+        <Row label="Price">{show.price ? <>From ${show.price} (lowest option price)</> : none("No option price yet")}</Row>
+        <Row label="Condition">{show.condition || none("Not settled yet")}</Row>
+        <Row label="Category">{categoryText(show) || none("No eBay category yet")}</Row>
+        <Row label="Item specifics">{show.details?.length ? show.details.map((d) => <div key={d.name}><span style={{ color: MUTED }}>{d.name}:</span> {d.value}</div>) : none("None yet")}</Row>
+        <Row label="Shipping">{show.policies?.shipping || none("Could not be read")}{(show.shippingNotes || []).map((n) => <div key={n} style={{ color: MUTED, fontSize: 13 }}>{n}</div>)}</Row>
+        <Row label="Returns">{show.policies?.returns || none("Could not be read")}</Row>
+      </dl>
+      <h5 style={{ margin: "14px 0 6px", fontSize: 14 }}>eBay rules for variations</h5>
+      <ul aria-label="eBay variation rules" style={{ margin: "0 0 12px", paddingLeft: 20 }}>
+        <li>{rules.aspectRule || "Use one varying aspect, such as Type or Style."} This preview uses <strong>{rules.varyingAspect || "Type"}</strong>.</li>
+        <li>{rules.countRule || "2 to 250 options in one eBay listing."}</li>
+        <li>{rules.photoRule || "At least one photo for each option."}</li>
+      </ul>
+      <h5 style={{ margin: "14px 0 6px", fontSize: 14 }}>Options buyers can choose</h5>
+      {options.length ? (
+        <div style={{ overflowX: "auto" }}>
+          <table aria-label="Variation options" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead><tr><th scope="col" style={th}>Option name</th><th scope="col" style={th}>Photo</th><th scope="col" style={th}>Price</th><th scope="col" style={th}>Quantity</th></tr></thead>
+            <tbody>{options.map((o, i) => (
+              <tr key={o.itemId || o.sku || i} style={o.active === false ? { color: MUTED } : undefined}>
+                <td style={td}><strong>{o.name || `Option ${i + 1}`}</strong>{o.active === false && <div style={{ color: RED, fontSize: 12 }}>Switched off or split to solo</div>}</td>
+                <td style={td}>{o.photoUrl ? <img src={o.photoUrl} alt={`${o.name || `Option ${i + 1}`} photo`} width={56} height={56} style={{ display: "block", objectFit: "cover", borderRadius: 6 }} /> : none("No photo yet")}</td>
+                <td style={td}>{o.price ? <>${o.price}{o.priceSource === "suggested" && <div style={{ color: MUTED, fontSize: 11 }}>suggested</div>}</> : none("No price yet")}</td>
+                <td style={td}>{o.quantity != null ? o.quantity : none("Not set")}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : none("No options yet")}
+      {show.inactiveOptions?.length > 0 && <p style={{ margin: "10px 0 0", color: MUTED, fontSize: 13 }}>Not shown to buyers: {show.inactiveOptions.map((o) => o.name || "Unnamed option").join(", ")}.</p>}
+      {notes.length > 0 && <ul style={{ margin: "10px 0 0", paddingLeft: 20, color: MUTED, fontSize: 13 }}>{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+    </section>
+  );
+}
+
 function PostToEbay({ data, onPost }) {
   const [asking, setAsking] = useState(null); // the exact preview being confirmed
   const [posting, setPosting] = useState(false);

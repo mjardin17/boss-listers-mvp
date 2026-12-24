@@ -320,7 +320,7 @@ export async function advanceItem(tenantId: string, id: string, deps: IntakeDeps
       change = { price: r.price }; note = r.note; boss = "Price boss";
       // Step 2: write the real price suggestion back into the group draft variation.
       if (item.draft.groupKey && !item.draft.solo && r.price?.suggested != null) {
-        editVariationPrice(tenantId, item.draft.groupKey, id, r.price.suggested);
+        editVariationPrice(tenantId, item.draft.groupKey, id, r.price.suggested, "suggested");
       }
     } else if (item.stage === "draft") {
       // Saving again would turn a live item's stock row back into an uncounted draft.

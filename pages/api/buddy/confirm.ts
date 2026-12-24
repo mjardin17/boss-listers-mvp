@@ -45,7 +45,7 @@ const { validateOrderUpdate, OUTBOUND_SYNC_SITES } = require("../../../lib/buddy
 const { editableFields, photoChanges, stockStage, MAX_PHOTOS } = require("../../../lib/stockList");
 const { act: stockAct } = require("../../../lib/stockActions");
 const { ebayItemSetup } = require("../../../lib/itemPriceSearch");
-const { saveDraft: saveVariationDraft, deleteDraft: deleteVariationDraft, createDraftsDb } = require("../../../lib/variationDrafts");
+const { saveDraft: saveVariationDraft, deleteDraft: deleteVariationDraft, createDraftsDb, isHandGrouped } = require("../../../lib/variationDrafts");
 const { MultiPlatformPoster } = require("../../../lib/multiPlatformPoster");
 const { postSavedProduct } = require("../../../lib/postSavedProduct");
 const { LIVE_CONFIRM } = require("../../../lib/liveConfirm");
@@ -1219,9 +1219,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       const db = createDraftsDb(session.tenantId);
       const result = await saveVariationDraft(db, {
-        parent: action.parent || {},
+        parent: { ...(action.parent || {}), handGrouped: true },
         variations,
         buying: action.buying || {},
+        ...(Array.isArray(action.sourceSkus) ? { sourceSkus: action.sourceSkus } : {}),
       });
       return res.status(200).json({
         ok: true,
@@ -1313,6 +1314,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (activeVariations.length < 2) {
         return res.status(400).json({ ok: false, error: "A variation group draft needs at least 2 active variations before approval." });
       }
+      const current = getGroupDraft(session.tenantId, groupId);
+      if (!current) return res.status(404).json({ ok: false, error: "Group draft not found." });
+      if (!isHandGrouped(current)) return res.status(409).json({ ok: false, error: "Only items Joshua hand-groups can be approved as a variation listing." });
       const draft = approveGroupDraft(session.tenantId, groupId);
       if (!draft) return res.status(404).json({ ok: false, error: "Group draft not found." });
       return res.status(200).json({

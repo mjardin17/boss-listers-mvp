@@ -213,6 +213,7 @@ export default function CreateListingPage() {
   const [buying, setBuying] = useState({ multiPick: false, bundles: [], lotSwitch: true });
   const [drafts, setDrafts] = useState([]);
   const [activeDraft, setActiveDraft] = useState(""); // parent SKU currently open
+  const [variationHandGrouped, setVariationHandGrouped] = useState(true); // options in this builder are entered by Joshua
 
   // Opens a saved variation draft into the form (used by the "Reopen a draft" menu and by
   // ?variation=<parent sku> links, e.g. from the Buddy).
@@ -225,6 +226,7 @@ export default function CreateListingPage() {
       if (!res.ok || !data.ok) throw new Error(data.error || "Could not open that draft");
       const d = data.draft;
       setActiveDraft(d.parent.sku);
+      setVariationHandGrouped(d.parent.handGrouped === true || (!d.parent.groupKey && d.parent.handGrouped !== false));
       setListingKind("variation");
       setFormData((prev) => ({
         ...prev,
@@ -554,6 +556,7 @@ export default function CreateListingPage() {
       condition: formData.condition,
       category_id: formData.category || null,
       category: null,
+      handGrouped: variationHandGrouped,
     };
     const res = await authedFetch("/api/listings/variation-drafts", {
       method: "POST",
@@ -589,7 +592,7 @@ export default function CreateListingPage() {
       })));
     }
     return data;
-  }, [activeDraft, formData, variations, buying]);
+  }, [activeDraft, formData, variations, buying, variationHandGrouped]);
 
   /** Client check of the option rows before a preview (the server checks stock too). */
   const validateVariationClient = useCallback(() => {
@@ -736,6 +739,7 @@ export default function CreateListingPage() {
       if (listingKind === "variation") {
         setVariations([]);
         setActiveDraft("");
+        setVariationHandGrouped(true);
         setBuying({ multiPick: false, bundles: [], lotSwitch: true });
         setDraftState("Published — the draft is now live.");
         const list = await authedFetch("/api/listings/variation-drafts");
@@ -1186,6 +1190,7 @@ export default function CreateListingPage() {
                           const data = await res.json().catch(() => ({}));
                           if (!res.ok || !data.ok) throw new Error(data.error || "Delete failed");
                           setActiveDraft("");
+                          setVariationHandGrouped(true);
                           setVariations([]);
                           setGroupPreview(null);
                           setDraftState("Draft deleted.");
