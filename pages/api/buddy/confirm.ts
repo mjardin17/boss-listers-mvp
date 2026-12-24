@@ -55,6 +55,14 @@ const { getTikTokAccessToken } = require("../../../lib/tiktokAccount");
 const { getProductForCommercial } = require("../../../lib/supabaseInventory");
 const { buildLowContentBook } = require("../../../lib/kdp/bookEngine");
 const { completeListing } = require("../../../lib/buddy/photo");
+const { getDraft: getVideoDraft, updateDraftStatus: updateVideoDraftStatus } = require("../../../lib/videoDraft");
+const { postDraft: postShelflineDraft, loadStoredSettingsIntoEnv: loadShelflineSettings } = require("../../../lib/shelflineClient");
+const {
+  SEND_VIDEO_CONFIRM,
+  createVideoJobStore,
+  previewListingVideo,
+  sendVideoToEbayListing,
+} = require("../../../lib/ebayListingVideo");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const ALLOWED_UPLOAD_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
@@ -1335,6 +1343,145 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
     return res.status(400).json({ ok: false, error: "Unknown draft approval target." });
+  }
+  if (action?.type === "send_video_to_shelfline") {
+    const draftId = String(action.draftId || "").trim();
+    const channelId = String(action.channelId || "").trim();
+    if (!draftId || !channelId) {
+      return res.status(400).json({ ok: false, error: "draftId and channelId are required." });
+    }
+    try {
+      const draft = await getVideoDraft(draftId);
+      if (!draft) return res.status(404).json({ ok: false, error: "Video draft not found." });
+      if (draft.tenantId !== session.tenantId) return res.status(403).json({ ok: false, error: "Not your draft." });
+      if (
+        (draft.items || []).some((it: any) => findBlockedListing(it)) ||
+        findBlockedListing({ title: draft.title })
+      ) {
+        return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+      }
+      if (!["ready_for_review", "approved"].includes(String(draft.status || ""))) {
+        return res.status(409).json({ ok: false, error: "Approve this video draft first before sending to Shelfline." });
+      }
+      const env = { ...process.env };
+      await loadShelflineSettings(env);
+      const sent = await postShelflineDraft(
+        {
+          id: draft.id,
+          channelId,
+          channel: draft.channel,
+          title: draft.title,
+          description: draft.description,
+          tags: draft.tags,
+          thumbnailFrame: draft.thumbnailFrame,
+          videoFilePath: draft.videoFilePath,
+          items: draft.items,
+          scripts: [],
+        },
+        fetch,
+        env,
+      );
+      if (sent.offline) {
+        return res.status(200).json({
+          ok: false,
+          offline: true,
+          reason: sent.reason,
+          message: `Shelfline is unreachable (${sent.reason}). Draft is saved locally.`,
+        });
+      }
+      if (!sent.ok) {
+        return res.status(400).json({ ok: false, error: sent.error || "Shelfline rejected the draft." });
+      }
+      const updated = await updateVideoDraftStatus(draft.id, {
+        shelflineDraftId: sent.draftId || null,
+        shelflineStatus: sent.status || "sent",
+        shelflineError: null,
+      });
+      return res.status(200).json({
+        ok: true,
+        draftId: sent.draftId,
+        draft: updated,
+        message: `Sent video draft “${draft.title}” to Shelfline (${action.channelName || channelId}) for review.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Could not send video draft to Shelfline." });
+    }
+  }
+  if (action?.type === "ebay_listing_video_send") {
+    const owner = await requireOwnerSession(req, res);
+    if (!owner) return;
+    const listing = action.listing && typeof action.listing === "object" ? action.listing : {};
+    const videoPath = String(action.videoPath || "").trim();
+    const expectedSha = String(action.videoSha256 || "").trim();
+    if (!videoPath || !expectedSha) {
+      return res.status(400).json({ ok: false, error: "Preview the listing video first before sending to eBay." });
+    }
+    if (findBlockedListing(listing)) {
+      return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+    }
+    try {
+      const preview = await previewListingVideo({
+        listing,
+        videoPath,
+        tenantId: owner.tenantId,
+        isOwner: true,
+      });
+      if (!preview?.ok || !preview?.approval?.approvalToken) {
+        const status = preview?.code === "blocked_item" ? 403 : 400;
+        return res.status(status).json({
+          ok: false,
+          code: preview?.code,
+          error: preview?.error || "Video preview check failed.",
+        });
+      }
+      if (preview.video?.sha256 !== expectedSha) {
+        return res.status(409).json({
+          ok: false,
+          code: "video_changed",
+          error: "The video file changed after you previewed it. Preview it again before sending to eBay.",
+        });
+      }
+      const store = createVideoJobStore();
+      const approval = {
+        ...preview.approval,
+        approved: true,
+        confirm: SEND_VIDEO_CONFIRM,
+        approvedBy: owner.userId || "owner",
+        approvedTenantId: owner.tenantId,
+      };
+      const result = await sendVideoToEbayListing({
+        tenantId: owner.tenantId,
+        listing,
+        videoPath,
+        approval,
+        isOwner: true,
+        store,
+        maxPollAttempts: 2,
+        pollDelayMs: 2000,
+      });
+      const status = result.ok
+        ? 200
+        : result.code === "blocked_item" || result.code === "missing_permission"
+          ? 403
+          : result.code === "job_already_running"
+            ? 409
+            : result.code === "approval_required" ||
+                result.code === "listing_sold_or_ended" ||
+                result.code === "unsupported_listing_type" ||
+                result.code === "video_not_eligible" ||
+                result.code === "fake_video_file" ||
+                result.code === "video_too_large"
+              ? 400
+              : 502;
+      const message = result.ok
+        ? result.attached
+          ? `Attached video to live eBay listing (${result.videoId || listing.listingId || listing.sku}).`
+          : `Uploaded video to eBay (${result.videoId || "processing"}). Poll status if eBay is still processing it.`
+        : result.error || "Could not send video to eBay.";
+      return res.status(status).json({ ...result, message });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Could not attach video to eBay listing." });
+    }
   }
   const sku = String(action?.sku || "");
   if (!action || !SKU_RULE.test(sku))

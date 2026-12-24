@@ -7,10 +7,34 @@ import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
 
 const { createClient } = require("@supabase/supabase-js");
-const { listStock } = require("../supabaseInventory");
+const { listStock, getProductForCommercial } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
-const { listDrafts } = require("../videoDraft");
+const {
+  listDrafts,
+  createDraft,
+  getDraft,
+  markReadyForReview,
+  markDeclined,
+  scheduleDraft,
+  updateDraftStatus,
+} = require("../videoDraft");
 const { listVideoLinks } = require("../videoTracking");
+const { listChannels, getCategoryMapping } = require("../channelVideos");
+const { probeBackgrounds } = require("../stockCommercialRegistry");
+const { readBannerSettings, saveBannerSettings } = require("../stockBannerSettings");
+const { listStyles, saveStyle, deleteStyle } = require("../stockStyleSettings");
+const { resolveSiteConnections, previewSiteVariantPost } = require("../videoSiteVariants");
+const { makeCommercial } = require("../commercialMaker");
+const { getSavedWeeklyCalendar, buildWeeklyCalendarDrafts } = require("../weeklyVideoCalendar");
+const {
+  isOwnerTenant,
+  makeListingKey,
+  listVideosForListing,
+  createVideoJobStore,
+  presentJob,
+  previewListingVideo,
+  pollEbayListingVideoJob,
+} = require("../ebayListingVideo");
 const shelfline = require("../shelflineClient");
 const { generateWeeklyMissionForTenant } = require("../weeklyMission");
 const { getMissionRecord } = require("../weeklyMissionStore");
@@ -22,7 +46,9 @@ const {
   createDraftsDb,
 } = require("../variationDrafts");
 
-export function depsForTenant(tenantId: string): BuddyDeps {
+export function depsForTenant(tenantId: string, options: { userId?: string } = {}): BuddyDeps {
+  const userId = options.userId || null;
+  const isOwner = isOwnerTenant(tenantId, process.env);
   return {
     listProducts: () => listStock(tenantId),
     listLoungeItems: async () => listItems(tenantId),
@@ -48,6 +74,70 @@ export function depsForTenant(tenantId: string): BuddyDeps {
     readEbayPolicies: () => readEbayPolicies(tenantId),
     listVideoDrafts: async () => listDrafts(tenantId, 200),
     listVideoLinks: async () => listVideoLinks({ tenantId }),
+    probeStockBackgrounds: () => probeBackgrounds(),
+    readStockBanner: () => readBannerSettings(tenantId),
+    saveStockBanner: (banner: any) => saveBannerSettings(tenantId, banner),
+    listStockStyles: () => listStyles(tenantId),
+    saveStockStyle: (style: any) => saveStyle(tenantId, style),
+    deleteStockStyle: (styleId: string) => deleteStyle(tenantId, styleId),
+    listVideoChannels: () => listChannels(),
+    getVideoCategoryMapping: () => getCategoryMapping(),
+    createVideoDraft: (input: any) =>
+      createDraft({
+        ...input,
+        tenantId,
+        ownerUserId: userId,
+      }),
+    getVideoDraft: async (id: string) => {
+      const draft = await getDraft(id);
+      return draft && draft.tenantId === tenantId ? draft : null;
+    },
+    approveVideoDraft: async (id: string) => {
+      const draft = await getDraft(id);
+      if (!draft || draft.tenantId !== tenantId) return null;
+      return markReadyForReview(id);
+    },
+    declineVideoDraft: async (id: string, reason?: string) => {
+      const draft = await getDraft(id);
+      if (!draft || draft.tenantId !== tenantId) return null;
+      return markDeclined(id, reason);
+    },
+    scheduleVideoDraft: async (id: string, scheduledFor: string | null) => {
+      const draft = await getDraft(id);
+      if (!draft || draft.tenantId !== tenantId) return null;
+      return scheduleDraft(id, scheduledFor);
+    },
+    updateVideoDraft: async (id: string, updates: Record<string, any>) => {
+      const draft = await getDraft(id);
+      if (!draft || draft.tenantId !== tenantId) return null;
+      return updateDraftStatus(id, updates);
+    },
+    resolveVideoSiteConnections: (draft: any) =>
+      resolveSiteConnections({ userId, isOwner, draft, env: process.env }),
+    previewVideoSiteVariant: (variant: any, draft: any) =>
+      previewSiteVariantPost(variant, draft, { env: process.env }),
+    makeLocalCommercial: async (sku: string) => {
+      const product = await getProductForCommercial(tenantId, sku);
+      return makeCommercial(product);
+    },
+    getSavedVideoCalendar: (weekStart: string) => getSavedWeeklyCalendar(tenantId, weekStart),
+    buildWeeklyVideoCalendar: (input: any) =>
+      buildWeeklyCalendarDrafts({
+        ...input,
+        tenantId,
+        ownerUserId: userId,
+      }),
+    listEbayListingVideos: async (listing: any) => {
+      const store = createVideoJobStore();
+      const listingKey = makeListingKey(listing);
+      const videos = listVideosForListing(listing, { tenantId, isOwner });
+      const latestJob = listingKey ? await store.getLatestForListing(tenantId, listingKey, listing) : null;
+      return { listingKey, videos, job: presentJob(latestJob) };
+    },
+    previewEbayListingVideo: ({ listing, videoPath }: { listing: any; videoPath: string }) =>
+      previewListingVideo({ listing, videoPath, tenantId, isOwner }),
+    pollEbayListingVideo: ({ listing, idempotencyKey }: { listing: any; idempotencyKey?: string }) =>
+      pollEbayListingVideoJob({ tenantId, listing, idempotencyKey, store: createVideoJobStore() }),
     listShelflineStats: async () => {
       try {
         await shelfline.loadStoredSettingsIntoEnv();

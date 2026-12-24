@@ -108,7 +108,21 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.ok(coveredByRoute["/api/stock"].includes("propose_add_draft_photos"));
   assert.ok(coveredByRoute["/api/stock"].includes("propose_draft_edit"));
   assert.ok(coveredByRoute["/api/stock"].includes("propose_approve_draft"));
-  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 148, "MAX_MISSING_ACTION_ROUTES must never rise");
+  // Step 2 item 5 (card-draft-preview) and Step 3 (video, stock commercials, calendar, eBay listing video)
+  assert.deepEqual(coveredByRoute["/api/channels/ebay/card-draft-preview"], ["card_draft_preview"]);
+  assert.ok(coveredByRoute["/api/stock-commercials"].includes("stock_commercial_options"));
+  assert.ok(coveredByRoute["/api/stock-commercials"].includes("stock_commercial_banner"));
+  assert.ok(coveredByRoute["/api/stock-commercials"].includes("stock_commercial_styles"));
+  assert.ok(coveredByRoute["/api/video-drafts"].includes("make_video_draft"));
+  assert.ok(coveredByRoute["/api/video-drafts"].includes("video_drafts_list"));
+  assert.ok(coveredByRoute["/api/video-drafts/[id]"].includes("video_draft_manage"));
+  assert.ok(coveredByRoute["/api/video-drafts/[id]/variants"].includes("video_draft_manage"));
+  assert.deepEqual(coveredByRoute["/api/video-calendar"], ["video_calendar"]);
+  assert.deepEqual(coveredByRoute["/api/social/make-commercial"], ["make_video_draft"]);
+  assert.deepEqual(coveredByRoute["/api/shelfline/drafts"], ["propose_send_video_to_shelfline"]);
+  assert.ok(coveredByRoute["/api/channels/ebay/listing-video"].includes("ebay_listing_video"));
+  assert.ok(coveredByRoute["/api/channels/ebay/listing-video"].includes("propose_ebay_listing_video"));
+  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 139, "MAX_MISSING_ACTION_ROUTES must never rise");
   for (const [route, expectedTools] of Object.entries(parity.COVERED_READ_ROUTES)) {
     assert.deepEqual(coveredByRoute[route], expectedTools, `COVERED_READ_ROUTES mismatch for ${route}`);
   }

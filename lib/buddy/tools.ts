@@ -37,6 +37,36 @@ const { buildWeeklyMission } = require("../weeklyMission");
 const { findBlockedListing } = require("../listingGuards");
 const { stockStage, missingForApproval, editableFields, canBringBack, photoChanges, MAX_PHOTOS } = require("../stockList");
 const { prepareDraft } = require("../variationDrafts");
+const { buildCardItem, buildLotItem } = require("../ebayCardDraft");
+const {
+  CATEGORIES: STOCK_CATEGORIES,
+  CATEGORY_IDS: STOCK_CATEGORY_IDS,
+  BACKGROUNDS: STOCK_BACKGROUNDS,
+  BANNER_MODES: STOCK_BANNER_MODES,
+  DEFAULT_BANNER_TEXTS: STOCK_DEFAULT_BANNER_TEXTS,
+  FONT_SIZES: STOCK_FONT_SIZES,
+  SPEEDS: STOCK_SPEEDS,
+  READY_STYLES: STOCK_READY_STYLES,
+  normalizeCategoryValue: normalizeStockCategory,
+  detectCategory: detectStockCategory,
+  defaultBackgroundForCategory,
+  findBackground: findStockBackground,
+  normalizeBannerSettings,
+  normalizeStyle: normalizeStockStyle,
+} = require("../stockCommercials");
+const {
+  buildStockCommercialProps,
+  ROUNDUP_MIN: STOCK_ROUNDUP_MIN,
+  ROUNDUP_MAX: STOCK_ROUNDUP_MAX,
+} = require("../stockCommercialPlacement");
+const {
+  isDraftApprovedForVariants,
+  buildSiteVariants,
+  approveSiteVariant,
+  hydrateVariantConnections,
+  SIGNIN_HUB_URL,
+} = require("../videoSiteVariants");
+const { getMondayWeekStart, stockCommercialDraftEntries } = require("../weeklyVideoCalendar");
 
 const ALLOWED_PHOTO_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
@@ -149,6 +179,37 @@ export type BuddyDeps = {
   listVideoLinks?: () => Promise<any[]>;
   /** Real per-post video stats from Shelfline (views, likes, comments, watch time). */
   listShelflineStats?: () => Promise<any[]>;
+  /** Stock commercials catalogue, buy banner settings, and My Styles (same store as /api/stock-commercials). */
+  probeStockBackgrounds?: () => any[];
+  readStockBanner?: () => any;
+  saveStockBanner?: (banner: any) => any;
+  listStockStyles?: () => any[];
+  saveStockStyle?: (style: any) => any;
+  deleteStockStyle?: (styleId: string) => boolean;
+  /** Video drafts, channels, local commercials, weekly video calendar, and eBay listing videos. */
+  listVideoChannels?: () => Promise<any[]>;
+  getVideoCategoryMapping?: () => Promise<Record<string, string>>;
+  createVideoDraft?: (input: any) => Promise<any>;
+  getVideoDraft?: (id: string) => Promise<any | null>;
+  approveVideoDraft?: (id: string) => Promise<any | null>;
+  declineVideoDraft?: (id: string, reason?: string) => Promise<any | null>;
+  scheduleVideoDraft?: (id: string, scheduledFor: string | null) => Promise<any | null>;
+  updateVideoDraft?: (id: string, updates: Record<string, any>) => Promise<any | null>;
+  resolveVideoSiteConnections?: (draft: any) => Promise<Record<string, any>>;
+  previewVideoSiteVariant?: (variant: any, draft: any) => Promise<any>;
+  makeLocalCommercial?: (sku: string) => Promise<any>;
+  getSavedVideoCalendar?: (weekStart: string) => Promise<any | null>;
+  buildWeeklyVideoCalendar?: (input: {
+    products: any[];
+    orders: any[];
+    channels: any[];
+    categoryMapping: Record<string, string>;
+    learnLoop: any;
+    weekStart: string;
+  }) => Promise<any>;
+  listEbayListingVideos?: (listing: any) => Promise<{ listingKey: string; videos: any[]; job: any }>;
+  previewEbayListingVideo?: (input: { listing: any; videoPath: string }) => Promise<any>;
+  pollEbayListingVideo?: (input: { listing: any; idempotencyKey?: string }) => Promise<any>;
   /** Current proposed weekly mission + stored approval status. */
   getWeeklyMission?: () => Promise<{ mission: any; record?: any }>;
   now?: () => number;
@@ -272,6 +333,30 @@ export type ProposedAction =
       title: string;
       summary: string;
     }
+  | {
+      type: "send_video_to_shelfline";
+      draftId: string;
+      channelId: string;
+      channelName: string;
+      title: string;
+      summary: string;
+    }
+  | {
+      type: "ebay_listing_video_send";
+      listing: {
+        listingId?: string | null;
+        sku?: string | null;
+        offerId?: string | null;
+        title?: string | null;
+        slug?: string | null;
+        listedOnEbay?: boolean;
+      };
+      listingKey: string;
+      videoPath: string;
+      videoName: string;
+      videoSha256: string;
+      summary: string;
+    }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = {
@@ -321,6 +406,17 @@ export const BUDDY_TOOL_NAMES = [
   "propose_group_variation",
   "propose_variation_draft_edit",
   "propose_approve_draft",
+  "card_draft_preview",
+  "stock_commercial_options",
+  "stock_commercial_banner",
+  "stock_commercial_styles",
+  "make_video_draft",
+  "video_drafts_list",
+  "video_draft_manage",
+  "propose_send_video_to_shelfline",
+  "video_calendar",
+  "ebay_listing_video",
+  "propose_ebay_listing_video",
   "inventory_summary",
   "inventory_search",
   "broken_listings",
@@ -368,6 +464,17 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_group_variation: ["/api/intake/combine", "/api/listings/variation-drafts"],
   propose_variation_draft_edit: ["/api/intake/group-drafts", "/api/listings/variation-drafts"],
   propose_approve_draft: ["/api/stock", "/api/intake/group-drafts", "/api/intake/decide"],
+  card_draft_preview: ["/api/channels/ebay/card-draft-preview"],
+  stock_commercial_options: ["/api/stock-commercials"],
+  stock_commercial_banner: ["/api/stock-commercials"],
+  stock_commercial_styles: ["/api/stock-commercials"],
+  make_video_draft: ["/api/video-drafts", "/api/social/make-commercial"],
+  video_drafts_list: ["/api/video-drafts", "/api/video-drafts/[id]"],
+  video_draft_manage: ["/api/video-drafts/[id]", "/api/video-drafts/[id]/variants"],
+  propose_send_video_to_shelfline: ["/api/shelfline/drafts"],
+  video_calendar: ["/api/video-calendar"],
+  ebay_listing_video: ["/api/channels/ebay/listing-video"],
+  propose_ebay_listing_video: ["/api/channels/ebay/listing-video"],
   propose_price: ["/api/stock"],
   set_parcel: ["/api/stock"],
   propose_post: [
@@ -419,6 +526,17 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_group_variation {"intakeIds":["id1","id2"],"skus":["SKU1","SKU2"],"title":"optional group title","variations":[{"name":"...","quantity":1,"price":null}]} : group ONLY the specific items Joshua explicitly named (at least 2) into ONE private variation listing draft. Never auto-groups. Prices stay suggestions unless Joshua gave exact numbers. Always waits for a Confirm card and never posts live.
 - propose_variation_draft_edit {"groupId":"optional Lounge group id","groupKey":"optional group key","parentSku":"optional variation parent_sku","operation":"editTitle|removeVariation|splitToSolo|editPrice|editLocation|deleteVariationDraft","itemId":"optional variation item id","title":"...","price":null,"location":"..."} : propose editing a Lounge group draft (title, remove/split option, suggested price, location) or deleting an unpublished variation draft. Always waits for a Confirm card; never posts live.
 - propose_approve_draft {"sku":"optional stock sku","groupId":"optional Lounge group id","intakeId":"optional Lounge item id","operation":"approve|unapprove|archive|restore"} : propose approving (or unapproving/archiving/restoring) a stock draft, Lounge group draft, or Lounge solo draft. Marks private draft status only — never posts live, always waits for a Confirm card, and blocks forbidden items.
+- card_draft_preview {"kind":"single|lot","card":{...},"cards":[{...}]} : read-only preview of what eBay will show for a single trading card or raw card lot draft (title, category, condition descriptors, offer payload, fee estimate, and missing/blocked errors). Makes no eBay calls and never posts.
+- stock_commercial_options {"category":"optional cards|comics|diecast|figures|other","sku":"optional stock sku","skus":["optional skus"]} : read-only view of the two Make video options ("Just this item" vs "Stock commercial"), categories, backgrounds and render status, current buy banner ("We buy cards") settings, My Styles, and optional placement preview check.
+- stock_commercial_banner {"action":"read|save","mode":"off|start-end|whole","category":"optional cards|comics|diecast|figures|other","text":"optional banner text like WE BUY CARDS","texts":{"cards":"WE BUY CARDS"},"contactLine":"optional contact line"} : read or save the "We buy cards" buy banner toggle and wording for stock commercials. Local draft setting only; never posts or spends.
+- stock_commercial_styles {"action":"list|save|delete","category":"optional category","styleId":"optional style id","name":"style name","backgroundId":"cards-holo-sweep-1","introText":"...","outroText":"...","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"..."} : list, save, or delete reusable My Styles presets for Stock commercials. Local setup only; never posts or spends.
+- make_video_draft {"option":"just|stock|local_commercial","sku":"optional single stock sku","skus":["optional 1 or 3-6 skus"],"groupId":"optional Lounge group id","format":"short|walkthrough","channel":"optional Cards|Diecast|Main","category":"optional cards|comics|diecast|figures|other","backgroundId":"optional background id","styleId":"optional style id","styleName":"optional style name","introText":"optional","outroText":"optional","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"optional","scheduledFor":"optional YYYY-MM-DD"} : create a draft video using the exact Make video options ("just" = Just this item/these items, "stock" = Stock commercial single or 3-6 item roundup, or "local_commercial" = local MP4 commercial file). Draft/local only — does not need a Confirm card, never publishes, and blocks forbidden items.
+- video_drafts_list {"draftId":"optional exact draft id","status":"optional drafting|ready_for_review|approved|declined|published|failed","kind":"optional stock-commercial","limit":20} : read-only list or inspect of video drafts in the queue (including stock commercials, tracked links, schedules, and per-site variants).
+- video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|generate_variants|approve_variant|preview_variant","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
+- propose_send_video_to_shelfline {"draftId":"exact approved/ready video draft id","channelId":"optional Shelfline channel id override"} : prepare ONE Confirm card to hand a ready video draft to Shelfline for review. Waits for Confirm before calling Shelfline.
+- video_calendar {"action":"read|build","weekStart":"optional YYYY-MM-DD Monday"} : read this week's saved video calendar + stock commercial drafts + learn-loop best days, or run "Build my week" (action:"build") to generate draft-only video slots from real stock. Never publishes.
+- ebay_listing_video {"action":"list|preview|poll","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"optional commercial/upload video path for preview","idempotencyKey":"optional job key for poll"} : read-only list of commercials/videos for an eBay listing, dry-run preview check (zero eBay calls), or poll status of an uploaded video job.
+- propose_ebay_listing_video {"sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"video path to attach"} : dry-run check and prepare ONE Confirm card to upload and attach a video to a LIVE eBay listing. Always waits for Confirm and blocks forbidden items.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
@@ -1556,6 +1674,1016 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         sku: item.sku,
         title: label,
         summary: summaryByOp[operation],
+      },
+    };
+  }
+  if (name === "card_draft_preview") {
+    const kind = a.kind === "lot" || (Array.isArray(a.cards) && a.cards.length > 0 && !a.card) ? "lot" : "single";
+    const draft = kind === "lot" ? buildLotItem(a.cards) : buildCardItem(a.card && typeof a.card === "object" ? a.card : a);
+    const errors = draft.ok ? [] : [...(draft.missing || []), ...(draft.errors || [])];
+    return {
+      result: {
+        ok: Boolean(draft.ok),
+        kind,
+        preview: draft,
+        errors,
+        note: draft.ok
+          ? `Read-only eBay ${kind} card preview: "${draft.title}" at $${draft.ownerPrice} (category ${draft.categoryId}). No eBay call was made and nothing was posted.`
+          : `Read-only eBay ${kind} card preview is not ready yet: ${errors.join(" ")}`,
+      },
+    };
+  }
+  if (name === "stock_commercial_options") {
+    const requestedCategory = a.category ? normalizeStockCategory(a.category) : null;
+    if (a.category && !requestedCategory) {
+      return { result: { error: `Unknown category. Pick one of: ${STOCK_CATEGORY_IDS.join(", ")}.` } };
+    }
+    const backgrounds = deps.probeStockBackgrounds
+      ? deps.probeStockBackgrounds()
+      : STOCK_BACKGROUNDS.map((b: any) => ({ ...b, rendered: false, preview: null }));
+    const banner = deps.readStockBanner ? deps.readStockBanner() : normalizeBannerSettings();
+    const styles = deps.listStockStyles ? deps.listStockStyles() : [...STOCK_READY_STYLES];
+    const filteredBackgrounds = requestedCategory
+      ? backgrounds.filter((b: any) => b.category === requestedCategory)
+      : backgrounds;
+    const filteredStyles = requestedCategory
+      ? styles.filter((s: any) => s.category === requestedCategory)
+      : styles;
+
+    let placementPreview: any = null;
+    const rawSkus: string[] = Array.isArray(a.skus)
+      ? a.skus.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+      : a.sku
+        ? [String(a.sku).trim()]
+        : [];
+    if (rawSkus.length) {
+      const products = await deps.listProducts();
+      const matched = rawSkus
+        .map((sku) => products.find((p) => p.sku === sku))
+        .filter((p): p is Product => Boolean(p));
+      if (matched.length !== rawSkus.length) {
+        const missingSkus = rawSkus.filter((sku) => !matched.some((p) => p.sku === sku));
+        placementPreview = { ok: false, error: `Could not find stock SKU(s): ${missingSkus.join(", ")}.` };
+      } else {
+        try {
+          const items = matched.map((row: any) => ({
+            id: row.sku,
+            sku: row.sku,
+            title: row.title,
+            condition: row.condition || null,
+            price: row.price,
+            stockCategory: requestedCategory || undefined,
+            category: row.category || row.lane || null,
+            imageUrl: row.image_url || (Array.isArray(row.image_urls) ? row.image_urls[0] : "") || "",
+          }));
+          const props = buildStockCommercialProps({
+            items,
+            backgroundId: a.backgroundId || null,
+            banner: banner.mode === "off" ? null : banner,
+          });
+          placementPreview = {
+            ok: true,
+            mode: props.mode,
+            category: props.category,
+            backgroundId: props.backgroundId,
+            backgroundLabel: props.backgroundLabel,
+            segmentSeconds: props.segmentSeconds,
+            totalSeconds: props.totalSeconds,
+            introText: props.introText,
+            outroText: props.outroText,
+            banner: props.banner ? { mode: props.banner.mode, text: props.banner.text } : null,
+          };
+        } catch (err: any) {
+          placementPreview = { ok: false, error: err?.message || "Could not preview placement." };
+        }
+      }
+    }
+
+    return {
+      result: {
+        makeVideoOptions: [
+          { id: "just", label: "Just this item / Just these items", description: "Current video draft maker (short or walkthrough), no stock background." },
+          {
+            id: "stock",
+            label: "Stock commercial",
+            description: `Real item photo(s) dropped into a reusable generic category background (1 item for single, or ${STOCK_ROUNDUP_MIN}–${STOCK_ROUNDUP_MAX} items of one category for a roundup).`,
+          },
+        ],
+        categories: STOCK_CATEGORY_IDS.map((id: string) => ({
+          id,
+          label: STOCK_CATEGORIES[id].label,
+          introText: STOCK_CATEGORIES[id].introText,
+          outroText: STOCK_CATEGORIES[id].outroText,
+          defaultBannerText: STOCK_DEFAULT_BANNER_TEXTS[id],
+        })),
+        backgrounds: filteredBackgrounds.map((b: any) => ({
+          id: b.id,
+          category: b.category,
+          label: b.label,
+          seconds: b.seconds,
+          rendered: Boolean(b.rendered),
+        })),
+        renderedCount: backgrounds.filter((b: any) => b.rendered).length,
+        totalCount: backgrounds.length,
+        banner,
+        bannerModes: STOCK_BANNER_MODES,
+        fontSizes: Object.keys(STOCK_FONT_SIZES),
+        speeds: Object.keys(STOCK_SPEEDS),
+        styles: filteredStyles.map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          category: s.category,
+          ready: Boolean(s.ready),
+          backgroundId: s.backgroundId,
+          fontSize: s.fontSize,
+          speed: s.speed,
+          bannerMode: s.bannerMode,
+          bannerText: s.bannerText,
+        })),
+        ...(placementPreview ? { placementPreview } : {}),
+      },
+      links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+    };
+  }
+  if (name === "stock_commercial_banner") {
+    const current = deps.readStockBanner ? deps.readStockBanner() : normalizeBannerSettings();
+    const wantsSave =
+      a.action === "save" ||
+      a.mode !== undefined ||
+      a.enabled !== undefined ||
+      a.text !== undefined ||
+      a.texts !== undefined ||
+      a.contactLine !== undefined;
+    if (!wantsSave) {
+      return {
+        result: {
+          ok: true,
+          banner: current,
+          modes: STOCK_BANNER_MODES,
+          note: "Read-only buy banner settings. Pass mode (off, start-end, or whole), text/texts, or contactLine to update.",
+        },
+      };
+    }
+    if (!deps.saveStockBanner) {
+      return { result: { error: "Stock commercial banner settings are not available right now." } };
+    }
+    let nextMode = current.mode;
+    if (a.mode !== undefined) {
+      nextMode = String(a.mode).trim().toLowerCase();
+    } else if (a.enabled === false) {
+      nextMode = "off";
+    } else if (a.enabled === true) {
+      nextMode = current.mode === "off" ? "start-end" : current.mode;
+    }
+    const nextTexts = { ...(current.texts || {}) };
+    if (a.texts && typeof a.texts === "object") {
+      for (const [k, v] of Object.entries(a.texts)) {
+        const cat = normalizeStockCategory(k);
+        if (cat) nextTexts[cat] = String(v ?? "");
+      }
+    }
+    if (a.text !== undefined) {
+      const targetCat = a.category ? normalizeStockCategory(a.category) : "cards";
+      if (!targetCat) {
+        return { result: { error: `Unknown banner category. Pick one of: ${STOCK_CATEGORY_IDS.join(", ")}.` } };
+      }
+      nextTexts[targetCat] = String(a.text ?? "");
+    }
+    const nextContactLine = a.contactLine !== undefined ? String(a.contactLine ?? "") : current.contactLine;
+    try {
+      const validated = normalizeBannerSettings({
+        mode: nextMode,
+        texts: nextTexts,
+        contactLine: nextContactLine,
+      });
+      const saved = deps.saveStockBanner(validated);
+      return {
+        result: {
+          ok: true,
+          banner: saved,
+          note:
+            saved.mode === "off"
+              ? "Buy banner turned off for future stock commercials. Nothing was posted."
+              : `Buy banner saved (${saved.mode}): "${saved.texts.cards}" for cards. Nothing was posted.`,
+        },
+      };
+    } catch (err: any) {
+      return { result: { error: err?.message || "Could not save the banner settings." } };
+    }
+  }
+  if (name === "stock_commercial_styles") {
+    const action = String(a.action || (a.name && a.backgroundId ? "save" : "list")).trim().toLowerCase();
+    if (!["list", "save", "delete"].includes(action)) {
+      return { result: { error: "Choose action: list, save, or delete." } };
+    }
+    if (action === "list") {
+      const cat = a.category ? normalizeStockCategory(a.category) : null;
+      if (a.category && !cat) {
+        return { result: { error: `Unknown category. Pick one of: ${STOCK_CATEGORY_IDS.join(", ")}.` } };
+      }
+      const all = deps.listStockStyles ? deps.listStockStyles() : [...STOCK_READY_STYLES];
+      const styles = cat ? all.filter((s: any) => s.category === cat) : all;
+      return {
+        result: {
+          ok: true,
+          count: styles.length,
+          styles,
+          note: "My Styles presets fill in the Make video stock commercial setup. They never post or schedule anything.",
+        },
+      };
+    }
+    if (action === "save") {
+      if (!deps.saveStockStyle) {
+        return { result: { error: "My Styles storage is not available right now." } };
+      }
+      const cat = a.category ? normalizeStockCategory(a.category) : null;
+      const bgId = a.backgroundId || (cat ? defaultBackgroundForCategory(cat).id : "");
+      try {
+        const clean = normalizeStockStyle({
+          name: a.name,
+          backgroundId: bgId,
+          introText: a.introText,
+          outroText: a.outroText,
+          fontSize: a.fontSize,
+          speed: a.speed,
+          bannerMode: a.bannerMode,
+          bannerText: a.bannerText,
+        });
+        const style = deps.saveStockStyle(clean);
+        const styles = deps.listStockStyles ? deps.listStockStyles() : [style];
+        return {
+          result: {
+            ok: true,
+            style,
+            totalStyles: styles.length,
+            note: `Saved "${style.name}" to My Styles (${style.category}). Nothing was posted or scheduled.`,
+          },
+        };
+      } catch (err: any) {
+        return { result: { error: err?.message || "Could not save the style." } };
+      }
+    }
+    // delete
+    if (!deps.deleteStockStyle) {
+      return { result: { error: "My Styles storage is not available right now." } };
+    }
+    const all = deps.listStockStyles ? deps.listStockStyles() : [];
+    const wantedId = String(a.styleId || a.id || "").trim();
+    const wantedName = String(a.name || "").trim().toLowerCase();
+    const match = all.find(
+      (s: any) =>
+        (wantedId && s.id === wantedId) ||
+        (wantedName && String(s.name || "").toLowerCase() === wantedName),
+    );
+    if (!match) {
+      return { result: { error: "No saved style matched that id or name." } };
+    }
+    if (match.ready) {
+      return { result: { error: `"${match.name}" is a built-in ready-made style and cannot be deleted.` } };
+    }
+    const deleted = deps.deleteStockStyle(match.id);
+    if (!deleted) {
+      return { result: { error: `Could not delete style "${match.name}".` } };
+    }
+    return {
+      result: {
+        ok: true,
+        deletedId: match.id,
+        deletedName: match.name,
+        note: `Deleted saved style "${match.name}".`,
+      },
+    };
+  }
+  if (name === "make_video_draft") {
+    const rawOption = String(a.option || (a.stockCommercial === true || a.backgroundId || a.styleId || a.styleName ? "stock" : "just"))
+      .trim()
+      .toLowerCase();
+    const option =
+      rawOption === "stock_commercial" || rawOption === "stock-commercial"
+        ? "stock"
+        : rawOption === "just_this_item" || rawOption === "item"
+          ? "just"
+          : rawOption;
+    if (!["just", "stock", "local_commercial"].includes(option)) {
+      return { result: { error: 'Choose option: "just" (Just this item/these items), "stock" (Stock commercial), or "local_commercial".' } };
+    }
+
+    if (option === "local_commercial") {
+      const sku = String(a.sku || (Array.isArray(a.skus) ? a.skus[0] : "") || "").trim();
+      if (!sku) return { result: { error: "Give a stock SKU to render a local commercial." } };
+      const products = await deps.listProducts();
+      const product = products.find((p) => p.sku === sku);
+      if (!product) return { result: { error: "No saved stock item with that SKU. Search inventory first." } };
+      if (isBlockedItem(product)) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      if (!deps.makeLocalCommercial) {
+        return { result: { error: "The local commercial maker is not available right now." } };
+      }
+      const made = await deps.makeLocalCommercial(sku);
+      if (!made?.ok) return { result: { error: made?.error || "The local commercial could not be made." } };
+      return {
+        result: {
+          ok: true,
+          option: "local_commercial",
+          sku,
+          commercial: { name: made.name, bytes: made.bytes, thumbnail: made.thumbnail || null },
+          posted: false,
+          note: `Made local commercial ${made.name} for "${product.title || sku}". Saved locally only; nothing was posted.`,
+        },
+        links: [{ label: "Open Social and videos", path: "/social" }],
+      };
+    }
+
+    if (!deps.createVideoDraft) {
+      return { result: { error: "Video draft creation is not available right now." } };
+    }
+
+    // Resolve real items from skus / sku, Lounge groupId, or explicit items array.
+    const draftItems: any[] = [];
+    const skuList: string[] = Array.isArray(a.skus)
+      ? [...new Set<string>(a.skus.map((s: unknown) => String(s || "").trim()).filter(Boolean))]
+      : a.sku
+        ? [String(a.sku).trim()]
+        : [];
+    if (skuList.length) {
+      const products = await deps.listProducts();
+      const missing: string[] = [];
+      for (const sku of skuList) {
+        const row: any = products.find((p) => p.sku === sku);
+        if (!row) {
+          missing.push(sku);
+          continue;
+        }
+        if (isBlockedItem(row)) {
+          return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+        }
+        draftItems.push({
+          id: row.sku,
+          sku: row.sku,
+          title: row.title || row.sku,
+          set: row.set || row.card_details?.set || null,
+          cardNumber: row.cardNumber || row.card_details?.cardNumber || null,
+          variant: row.variant || row.card_details?.variant || null,
+          condition: row.condition || null,
+          priceMedian: Number(row.price) > 0 ? Number(row.price) : null,
+          priceSource: "listing price",
+          lane: row.lane || row.category || null,
+          category: row.category || row.lane || null,
+          imageUrl: row.image_url || (Array.isArray(row.image_urls) ? row.image_urls[0] : "") || "",
+          storeUrl: row.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "",
+          description: row.description || "",
+        });
+      }
+      if (missing.length) {
+        return { result: { error: `Could not find stock item(s): ${missing.join(", ")}. Search inventory first.` } };
+      }
+    } else if (a.groupId) {
+      if (!deps.listGroupDrafts) return { result: { error: "Lounge group drafts are not available right now." } };
+      const group = (await deps.listGroupDrafts()).find((g) => g.id === String(a.groupId) || g.groupKey === String(a.groupId));
+      if (!group) return { result: { error: "Group draft not found. List variation drafts first." } };
+      if (isBlockedItem({ title: group.title, sku: group.id })) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      for (const v of group.variations || []) {
+        if (isBlockedItem({ title: v.name, sku: v.itemId, metadata: v.attributes })) {
+          return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+        }
+        draftItems.push({
+          id: v.itemId,
+          title: v.name || "(unnamed)",
+          set: null,
+          cardNumber: null,
+          variant: null,
+          condition: null,
+          priceMedian: v.priceSuggested || null,
+          priceSource: "suggested",
+          lane: group.lane || null,
+          category: group.lane || null,
+          imageUrl: v.photoUrl || "",
+          storeUrl: "",
+          description: "",
+        });
+      }
+    } else if (Array.isArray(a.items) && a.items.length) {
+      for (const it of a.items) {
+        if (isBlockedItem(it)) {
+          return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+        }
+        draftItems.push(it);
+      }
+    }
+
+    if (!draftItems.length) {
+      return { result: { error: "Pick at least one real item (sku, skus, or groupId) to make a video draft." } };
+    }
+
+    let scheduledFor: string | null = null;
+    if (a.scheduledFor !== undefined && a.scheduledFor !== null && String(a.scheduledFor).trim() !== "") {
+      const cleanDate = String(a.scheduledFor).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !Number.isFinite(Date.parse(`${cleanDate}T12:00:00Z`))) {
+        return { result: { error: "scheduledFor must be a real date in YYYY-MM-DD format." } };
+      }
+      scheduledFor = cleanDate;
+    }
+
+    const format = option === "stock" ? "short" : a.format === "walkthrough" ? "walkthrough" : "short";
+    const channels = deps.listVideoChannels ? await deps.listVideoChannels() : [];
+    const requestedChannel = typeof a.channel === "string" ? a.channel.trim() : a.channel?.name ? String(a.channel.name).trim() : "";
+    let chosenChannel: any = null;
+    if (requestedChannel) {
+      chosenChannel =
+        channels.find(
+          (c: any) =>
+            String(c.name || "").toLowerCase() === requestedChannel.toLowerCase() ||
+            String(c.group || "").toLowerCase() === requestedChannel.toLowerCase() ||
+            String(c.id || "") === requestedChannel,
+        ) || { name: requestedChannel, niche: requestedChannel.toLowerCase(), group: requestedChannel, status: "not_connected" };
+    } else {
+      const firstCat = detectStockCategory(draftItems[0]);
+      if (firstCat === "cards") {
+        chosenChannel = channels.find((c: any) => c.niche === "cards" || c.name === "Cards") || { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" };
+      } else if (firstCat === "diecast") {
+        chosenChannel = channels.find((c: any) => c.niche === "diecast" || c.name === "Diecast") || { name: "Diecast", niche: "diecast", group: "Diecast", status: "not_connected" };
+      } else {
+        chosenChannel = channels[0] || { name: "Main", niche: "general", group: "Main", status: "not_connected" };
+      }
+    }
+
+    let stockCommercialPayload: any = null;
+    if (option === "stock") {
+      const styles = deps.listStockStyles ? deps.listStockStyles() : [...STOCK_READY_STYLES];
+      let matchedStyle: any = null;
+      if (a.styleId || a.styleName) {
+        const wantId = String(a.styleId || "").trim();
+        const wantName = String(a.styleName || "").trim().toLowerCase();
+        matchedStyle =
+          styles.find(
+            (s: any) =>
+              (wantId && s.id === wantId) ||
+              (wantName && String(s.name || "").toLowerCase() === wantName),
+          ) || null;
+        if (!matchedStyle) {
+          return { result: { error: `Style "${a.styleName || a.styleId}" was not found in My Styles.` } };
+        }
+      }
+
+      const explicitCategory = a.category ? normalizeStockCategory(a.category) : null;
+      if (a.category && !explicitCategory) {
+        return { result: { error: `Unknown stock commercial category. Pick one of: ${STOCK_CATEGORY_IDS.join(", ")}.` } };
+      }
+      const styleBg = matchedStyle ? findStockBackground(matchedStyle.backgroundId) : null;
+      const requestedBg = a.backgroundId ? findStockBackground(a.backgroundId) : null;
+      if (a.backgroundId && !requestedBg) {
+        return { result: { error: `Unknown stock commercial background "${a.backgroundId}".` } };
+      }
+
+      const resolvedCategory = explicitCategory || requestedBg?.category || styleBg?.category || detectStockCategory(draftItems[0]);
+      const resolvedBackgroundId = requestedBg?.id || (styleBg?.category === resolvedCategory ? styleBg.id : defaultBackgroundForCategory(resolvedCategory).id);
+      const savedBanner = deps.readStockBanner ? deps.readStockBanner() : normalizeBannerSettings();
+      const resolvedBannerMode =
+        a.bannerMode !== undefined
+          ? String(a.bannerMode).trim().toLowerCase()
+          : matchedStyle
+            ? matchedStyle.bannerMode
+            : savedBanner.mode;
+      const resolvedBannerText =
+        a.bannerText !== undefined
+          ? String(a.bannerText)
+          : matchedStyle
+            ? matchedStyle.bannerText
+            : savedBanner.texts?.[resolvedCategory];
+      const stockMode = draftItems.length > 1 ? "roundup" : "single";
+
+      // Tag stockCategory only when explicitly requested so mixed-category roundups still get caught when unspecified.
+      const itemsForStock = explicitCategory
+        ? draftItems.map((it) => ({ ...it, stockCategory: explicitCategory }))
+        : draftItems;
+
+      stockCommercialPayload = {
+        mode: stockMode,
+        category: resolvedCategory,
+        backgroundId: resolvedBackgroundId,
+        introText: a.introText !== undefined ? a.introText : matchedStyle?.introText,
+        outroText: a.outroText !== undefined ? a.outroText : matchedStyle?.outroText,
+        fontSize: a.fontSize || matchedStyle?.fontSize || "medium",
+        speed: a.speed || matchedStyle?.speed || "normal",
+        bannerMode: resolvedBannerMode,
+        bannerText: resolvedBannerText,
+      };
+
+      // Validate through the exact same placement builder before creating the draft.
+      try {
+        buildStockCommercialProps({
+          items: itemsForStock,
+          backgroundId: stockCommercialPayload.backgroundId,
+          mode: stockCommercialPayload.mode,
+          banner:
+            stockCommercialPayload.bannerMode === "off"
+              ? null
+              : { ...savedBanner, mode: stockCommercialPayload.bannerMode },
+          look: stockCommercialPayload,
+        });
+      } catch (err: any) {
+        return { result: { error: err?.message || "Could not build the stock commercial." } };
+      }
+
+      try {
+        const draft = await deps.createVideoDraft({
+          items: itemsForStock,
+          channel: chosenChannel,
+          format: "short",
+          scheduledFor,
+          stockCommercial: stockCommercialPayload,
+        });
+        return {
+          result: {
+            ok: true,
+            option: "stock",
+            mode: stockMode,
+            styleUsed: matchedStyle ? matchedStyle.name : null,
+            draft: {
+              id: draft.id,
+              title: draft.title,
+              status: draft.status,
+              format: draft.format,
+              channel: draft.channel?.name || chosenChannel.name,
+              scheduledFor: draft.scheduledFor || null,
+              trackedUrl: draft.trackedLink?.shortUrl || null,
+              stockCommercial: draft.stockCommercial || null,
+            },
+            note: `Created ${stockMode === "roundup" ? `roundup (${draftItems.length} items)` : "single"} stock commercial draft "${draft.title}". It is draft-only in Video Drafts — nothing was posted.`,
+          },
+          links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+        };
+      } catch (err: any) {
+        return { result: { error: err?.message || "Failed to create stock commercial draft." } };
+      }
+    }
+
+    // Option "just": Just this item / Just these items
+    try {
+      const draft = await deps.createVideoDraft({
+        items: draftItems,
+        channel: chosenChannel,
+        format,
+        scheduledFor,
+        stockCommercial: null,
+      });
+      return {
+        result: {
+          ok: true,
+          option: "just",
+          draft: {
+            id: draft.id,
+            title: draft.title,
+            status: draft.status,
+            format: draft.format,
+            formatLabel: draft.formatLabel,
+            channel: draft.channel?.name || chosenChannel.name,
+            itemCount: draft.items?.length || draftItems.length,
+            scheduledFor: draft.scheduledFor || null,
+            trackedUrl: draft.trackedLink?.shortUrl || null,
+          },
+          note: `Created video draft "${draft.title}" (${draft.formatLabel || format}). It is draft-only in Video Drafts — nothing was posted.`,
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    } catch (err: any) {
+      return { result: { error: err?.message || "Failed to create video draft." } };
+    }
+  }
+  if (name === "video_drafts_list") {
+    const draftId = String(a.draftId || a.id || "").trim();
+    if (draftId) {
+      const draft = deps.getVideoDraft
+        ? await deps.getVideoDraft(draftId)
+        : deps.listVideoDrafts
+          ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
+          : null;
+      if (!draft) return { result: { error: "Video draft not found." } };
+      return {
+        result: {
+          ok: true,
+          draft: {
+            id: draft.id,
+            title: draft.title,
+            status: draft.status,
+            kind: draft.kind || "item-video",
+            format: draft.format,
+            formatLabel: draft.formatLabel,
+            channel: draft.channel?.name || null,
+            itemCount: Array.isArray(draft.items) ? draft.items.length : 0,
+            items: (draft.items || []).map((it: any) => ({ id: it.id, sku: it.sku || null, title: it.title })),
+            scheduledFor: draft.scheduledFor || null,
+            trackedUrl: draft.trackedLink?.shortUrl || null,
+            stockCommercial: draft.stockCommercial || null,
+            siteVariants: (draft.siteVariants || []).map((v: any) => ({
+              site: v.site,
+              siteLabel: v.siteLabel,
+              status: v.status,
+              approved: Boolean(v.approved),
+              connected: Boolean(v.connected),
+            })),
+            createdAt: draft.createdAt || null,
+          },
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    }
+    if (!deps.listVideoDrafts) {
+      return { result: { error: "Video drafts are not available right now." } };
+    }
+    const all = await deps.listVideoDrafts();
+    const statusFilter = a.status ? String(a.status).trim().toLowerCase() : "";
+    const kindFilter = a.kind ? String(a.kind).trim().toLowerCase() : "";
+    const filtered = all.filter((d: any) => {
+      if (statusFilter && String(d.status || "").toLowerCase() !== statusFilter) return false;
+      if (kindFilter && String(d.kind || "item-video").toLowerCase() !== kindFilter) return false;
+      return true;
+    });
+    const limit = Math.min(Math.max(Number(a.limit) || 20, 1), 50);
+    return {
+      result: {
+        ok: true,
+        total: filtered.length,
+        drafts: filtered.slice(0, limit).map((d: any) => ({
+          id: d.id,
+          title: d.title,
+          status: d.status,
+          kind: d.kind || "item-video",
+          channel: d.channel?.name || null,
+          itemCount: Array.isArray(d.items) ? d.items.length : 0,
+          scheduledFor: d.scheduledFor || null,
+          trackedUrl: d.trackedLink?.shortUrl || null,
+          backgroundLabel: d.stockCommercial?.backgroundLabel || null,
+          mode: d.stockCommercial?.mode || null,
+          siteVariantsCount: Array.isArray(d.siteVariants) ? d.siteVariants.length : 0,
+        })),
+      },
+      links: [
+        { label: "Open Video Drafts", path: "/video-drafts" },
+        { label: "Open Weekly Video Calendar", path: "/video-calendar" },
+      ],
+    };
+  }
+  if (name === "video_draft_manage") {
+    const draftId = String(a.draftId || a.id || "").trim();
+    const action = String(a.action || "").trim().toLowerCase();
+    const allowed = ["approve", "decline", "schedule", "generate_variants", "approve_variant", "preview_variant"];
+    if (!draftId) return { result: { error: "Give the exact video draftId first. List video drafts to find it." } };
+    if (!allowed.includes(action)) {
+      return { result: { error: `Choose action: ${allowed.join(", ")}.` } };
+    }
+    const draft = deps.getVideoDraft
+      ? await deps.getVideoDraft(draftId)
+      : deps.listVideoDrafts
+        ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
+        : null;
+    if (!draft) return { result: { error: "Video draft not found." } };
+
+    if (action === "approve") {
+      if (!deps.approveVideoDraft) return { result: { error: "Video draft approval is not available right now." } };
+      if ((draft.items || []).some((it: any) => isBlockedItem(it)) || isBlockedItem({ title: draft.title })) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      const updated = await deps.approveVideoDraft(draftId);
+      return {
+        result: {
+          ok: true,
+          draft: { id: updated?.id || draftId, title: updated?.title || draft.title, status: updated?.status || "ready_for_review" },
+          note: "Draft marked ready for review. Publishing never happens automatically from BossListers.",
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    }
+
+    if (action === "decline") {
+      if (!deps.declineVideoDraft) return { result: { error: "Video draft decline is not available right now." } };
+      const updated = await deps.declineVideoDraft(draftId, a.reason);
+      return {
+        result: {
+          ok: true,
+          draft: { id: updated?.id || draftId, title: updated?.title || draft.title, status: updated?.status || "declined" },
+          note: `Declined video draft "${updated?.title || draft.title}". Nothing was published.`,
+        },
+      };
+    }
+
+    if (action === "schedule") {
+      if (!deps.scheduleVideoDraft) return { result: { error: "Video draft scheduling is not available right now." } };
+      const slot = a.scheduledFor === undefined || a.scheduledFor === "" ? null : a.scheduledFor;
+      try {
+        const updated = await deps.scheduleVideoDraft(draftId, slot);
+        return {
+          result: {
+            ok: true,
+            draft: { id: updated?.id || draftId, title: updated?.title || draft.title, scheduledFor: updated?.scheduledFor || null },
+            note: updated?.scheduledFor
+              ? `Scheduled "${updated.title}" for ${updated.scheduledFor} on the video calendar. Draft-only; nothing posts automatically.`
+              : `Cleared the calendar slot for "${updated?.title || draft.title}".`,
+          },
+          links: [{ label: "Open Weekly Video Calendar", path: "/video-calendar" }],
+        };
+      } catch (err: any) {
+        return { result: { error: err?.message || "Could not schedule the video draft." } };
+      }
+    }
+
+    const connectionStates = deps.resolveVideoSiteConnections
+      ? await deps.resolveVideoSiteConnections(draft)
+      : { youtube: { connected: false }, tiktok: { connected: false }, instagram: { connected: false } };
+
+    if (action === "generate_variants") {
+      if (!isDraftApprovedForVariants(draft)) {
+        return { result: { error: "Approve this video draft first before making YouTube, TikTok, and Instagram variants." } };
+      }
+      if (!deps.updateVideoDraft) return { result: { error: "Video draft updates are not available right now." } };
+      const variants = buildSiteVariants(draft, { connectionStates, signinHubUrl: SIGNIN_HUB_URL });
+      const updated = await deps.updateVideoDraft(draftId, { siteVariants: variants });
+      return {
+        result: {
+          ok: true,
+          draftId: updated?.id || draftId,
+          variants: variants.map((v: any) => ({
+            site: v.site,
+            siteLabel: v.siteLabel,
+            status: v.status,
+            connected: v.connected,
+            connectionLabel: v.connectionLabel,
+          })),
+          note: "Created YouTube Short, TikTok, and Instagram Reel draft variants. Nothing posts automatically.",
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    }
+
+    if (action === "approve_variant") {
+      if (!deps.updateVideoDraft) return { result: { error: "Video draft updates are not available right now." } };
+      const site = String(a.site || "").trim().toLowerCase();
+      const existing = Array.isArray(draft.siteVariants) ? draft.siteVariants : [];
+      if (!existing.length) return { result: { error: "Generate site variants first." } };
+      try {
+        const { variants, approvedVariant } = approveSiteVariant(existing, site);
+        if (!approvedVariant) return { result: { error: `Variant for ${site} not found.` } };
+        const hydrated = hydrateVariantConnections(variants, connectionStates, SIGNIN_HUB_URL);
+        await deps.updateVideoDraft(draftId, { siteVariants: hydrated });
+        return {
+          result: {
+            ok: true,
+            draftId,
+            variant: hydrated.find((v: any) => v.site === site),
+            note: `${approvedVariant.siteLabel} draft variant approved. Nothing was posted automatically.`,
+          },
+          links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+        };
+      } catch (err: any) {
+        return { result: { error: err?.message || "Could not approve that site variant." } };
+      }
+    }
+
+    // preview_variant
+    const site = String(a.site || "").trim().toLowerCase();
+    const existing = Array.isArray(draft.siteVariants) ? draft.siteVariants : [];
+    const variant = existing.find((v: any) => v.site === site);
+    if (!variant) return { result: { error: "Site variant not found. Generate site variants first." } };
+    const preview = deps.previewVideoSiteVariant
+      ? await deps.previewVideoSiteVariant(variant, draft)
+      : { platform: site, dryRun: true, title: variant.title || null, caption: variant.caption || variant.description || null };
+    return {
+      result: {
+        ok: true,
+        draftId,
+        site,
+        preview,
+        note: "Dry-run preview only. Nothing was posted.",
+      },
+    };
+  }
+  if (name === "propose_send_video_to_shelfline") {
+    const draftId = String(a.draftId || a.id || "").trim();
+    if (!draftId) return { result: { error: "Give the exact video draftId to send to Shelfline." } };
+    const draft = deps.getVideoDraft
+      ? await deps.getVideoDraft(draftId)
+      : deps.listVideoDrafts
+        ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
+        : null;
+    if (!draft) return { result: { error: "Video draft not found." } };
+    if ((draft.items || []).some((it: any) => isBlockedItem(it)) || isBlockedItem({ title: draft.title })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    if (!["ready_for_review", "approved"].includes(String(draft.status || ""))) {
+      return { result: { error: "Approve this video draft first so it is ready_for_review before sending to Shelfline." } };
+    }
+    const channelId = String(a.channelId || draft.channel?.id || "").trim();
+    if (!channelId) {
+      return { result: { error: "This draft has no Shelfline channelId yet. Pick a connected channel first." } };
+    }
+    const channelName = String(a.channelName || draft.channel?.name || channelId);
+    return {
+      result: {
+        ok: true,
+        draftId: draft.id,
+        channelId,
+        channelName,
+        note: "Waiting for Josh to confirm. Nothing has been sent to Shelfline yet.",
+      },
+      action: {
+        type: "send_video_to_shelfline",
+        draftId: draft.id,
+        channelId,
+        channelName,
+        title: draft.title,
+        summary: `Send approved video draft “${draft.title}” to Shelfline (${channelName}) for review. Publishing still requires your tap in Shelfline.`,
+      },
+    };
+  }
+  if (name === "video_calendar") {
+    const action = String(a.action || "read").trim().toLowerCase();
+    if (!["read", "build"].includes(action)) {
+      return { result: { error: 'Choose action: "read" or "build".' } };
+    }
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const weekStart = String(a.weekStart || getMondayWeekStart(new Date(nowMs))).slice(0, 10);
+    const sinceIso = new Date(nowMs - 90 * 86400000).toISOString();
+    const [channels, mapping, drafts, links, orders] = await Promise.all([
+      deps.listVideoChannels ? deps.listVideoChannels().catch(() => []) : Promise.resolve([]),
+      deps.getVideoCategoryMapping ? deps.getVideoCategoryMapping().catch(() => ({})) : Promise.resolve({}),
+      deps.listVideoDrafts ? deps.listVideoDrafts().catch(() => []) : Promise.resolve([]),
+      deps.listVideoLinks ? deps.listVideoLinks().catch(() => []) : Promise.resolve([]),
+      deps.listOrders(sinceIso).catch(() => []),
+    ]);
+    const scoreboard = buildVideoScoreboard({ drafts, orders, links });
+    const learnLoop = analyzeVideoScoreboard(scoreboard);
+
+    if (action === "read") {
+      let calendar = deps.getSavedVideoCalendar ? await deps.getSavedVideoCalendar(weekStart) : null;
+      const stockCommercials = stockCommercialDraftEntries(drafts);
+      if (calendar) {
+        const existingDraftIds = new Set((calendar.slots || []).map((s: any) => s.draftId).filter(Boolean));
+        const scheduledStock = stockCommercials.filter((s: any) => s.scheduledFor && !existingDraftIds.has(s.draftId));
+        if (scheduledStock.length) {
+          calendar = { ...calendar, slots: [...(calendar.slots || []), ...scheduledStock] };
+        }
+      }
+      return {
+        result: {
+          ok: true,
+          weekStart,
+          calendar,
+          slotCount: calendar?.slots?.length || 0,
+          stockCommercials,
+          learnLoop: {
+            enoughData: learnLoop.enoughData,
+            bestDaysOverall: learnLoop.bestDaysOverall,
+            statusText: learnLoop.statusText,
+          },
+        },
+        links: [
+          { label: "Open Weekly Video Calendar", path: "/video-calendar" },
+          { label: "Open Video Drafts", path: "/video-drafts" },
+        ],
+      };
+    }
+
+    // action === "build" ("Build my week", strictly draft-only)
+    if (!deps.buildWeeklyVideoCalendar) {
+      return { result: { error: "Weekly video calendar builder is not available right now." } };
+    }
+    const products = await deps.listProducts().catch(() => []);
+    const built = await deps.buildWeeklyVideoCalendar({
+      products,
+      orders,
+      channels,
+      categoryMapping: mapping,
+      learnLoop,
+      weekStart,
+    });
+    return {
+      result: {
+        ok: true,
+        weekStart,
+        createdCount: Array.isArray(built?.createdDrafts) ? built.createdDrafts.length : Number(built?.createdCount || 0),
+        skippedExisting: Number(built?.skippedExisting || 0),
+        calendar: built?.calendar || null,
+        learnLoop: {
+          enoughData: learnLoop.enoughData,
+          bestDaysOverall: learnLoop.bestDaysOverall,
+          statusText: learnLoop.statusText,
+        },
+        note: "Built your weekly video calendar as drafts only. Nothing posts until you approve.",
+      },
+      links: [
+        { label: "Open Weekly Video Calendar", path: "/video-calendar" },
+        { label: "Open Video Drafts", path: "/video-drafts" },
+      ],
+    };
+  }
+  if (name === "ebay_listing_video" || name === "propose_ebay_listing_video") {
+    const sku = a.sku ? String(a.sku).trim() : null;
+    const products = sku ? await deps.listProducts().catch(() => []) : [];
+    const matchedProduct: any = sku ? products.find((p) => p.sku === sku) || null : null;
+    const listing = {
+      listingId: a.listingId ? String(a.listingId).trim() : matchedProduct?.ebay_listing_id || null,
+      sku: sku || matchedProduct?.sku || null,
+      offerId: a.offerId ? String(a.offerId).trim() : matchedProduct?.ebay_offer_id || null,
+      title: a.title ? String(a.title).trim() : matchedProduct?.title || null,
+      slug: a.slug ? String(a.slug).trim() : matchedProduct?.slug || null,
+      listedOnEbay:
+        a.listedOnEbay !== undefined
+          ? Boolean(a.listedOnEbay)
+          : Boolean(matchedProduct?.ebay_listing_id || matchedProduct?.source === "ebay"),
+    };
+    if (!listing.listingId && !listing.sku && !listing.offerId) {
+      return { result: { error: "Give a listing sku, listingId, or offerId first." } };
+    }
+    if (isBlockedItem(listing) || (matchedProduct && isBlockedItem(matchedProduct))) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+
+    if (name === "ebay_listing_video") {
+      const action = String(a.action || (a.videoPath ? "preview" : a.idempotencyKey ? "poll" : "list"))
+        .trim()
+        .toLowerCase();
+      if (!["list", "preview", "poll"].includes(action)) {
+        return { result: { error: "Choose action: list, preview, or poll." } };
+      }
+      if (action === "list") {
+        if (!deps.listEbayListingVideos) {
+          return { result: { error: "eBay listing video lookup is not available right now." } };
+        }
+        const info = await deps.listEbayListingVideos(listing);
+        return {
+          result: {
+            ok: true,
+            ...info,
+            note: "Read-only lookup (zero eBay calls). Pass videoPath with propose_ebay_listing_video to attach one after Confirm.",
+          },
+        };
+      }
+      if (action === "preview") {
+        if (!a.videoPath) return { result: { error: "Give videoPath to preview for this eBay listing." } };
+        if (!deps.previewEbayListingVideo) {
+          return { result: { error: "eBay listing video preview is not available right now." } };
+        }
+        const preview = await deps.previewEbayListingVideo({ listing, videoPath: String(a.videoPath) });
+        if (!preview?.ok) return { result: { ok: false, error: preview?.error || "Video preview failed.", code: preview?.code } };
+        return {
+          result: {
+            ok: true,
+            listingKey: preview.listingKey,
+            video: preview.video,
+            needsConversion: preview.needsConversion,
+            conversionReasons: preview.conversionReasons || [],
+            note: "Read-only video preview (zero eBay calls). Use propose_ebay_listing_video when ready to confirm and attach it on eBay.",
+          },
+        };
+      }
+      if (!deps.pollEbayListingVideo) {
+        return { result: { error: "eBay listing video polling is not available right now." } };
+      }
+      const polled = await deps.pollEbayListingVideo({
+        listing,
+        idempotencyKey: a.idempotencyKey ? String(a.idempotencyKey) : undefined,
+      });
+      return { result: polled };
+    }
+
+    // propose_ebay_listing_video -> dry-run preview + ONE Confirm card (publishes to live eBay listing!)
+    const videoPath = String(a.videoPath || "").trim();
+    if (!videoPath) {
+      return { result: { error: "Choose a videoPath first (use ebay_listing_video to list available commercials/uploads)." } };
+    }
+    if (!deps.previewEbayListingVideo) {
+      return { result: { error: "eBay listing video preview is not available right now." } };
+    }
+    const preview = await deps.previewEbayListingVideo({ listing, videoPath });
+    if (!preview?.ok || !preview?.video?.sha256) {
+      return {
+        result: {
+          ok: false,
+          code: preview?.code,
+          error: preview?.error || "This video cannot be sent to eBay yet.",
+        },
+      };
+    }
+    const label = listing.title || listing.sku || listing.listingId || preview.listingKey;
+    const videoName = preview.video?.name || videoPath;
+    return {
+      result: {
+        ok: true,
+        listingKey: preview.listingKey,
+        video: { name: videoName, bytes: preview.video.bytes, sha256: preview.video.sha256 },
+        note: "Confirm card shown to Josh. Nothing has been uploaded or attached to eBay yet.",
+      },
+      action: {
+        type: "ebay_listing_video_send",
+        listing,
+        listingKey: preview.listingKey,
+        videoPath,
+        videoName,
+        videoSha256: preview.video.sha256,
+        summary: `Upload and attach video “${videoName}” to live eBay listing “${label}” (${preview.listingKey}). Uses official eBay Media + listing API with before/after safety diff.`,
       },
     };
   }

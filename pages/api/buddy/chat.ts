@@ -177,7 +177,7 @@ async function answer(req: NextApiRequest, res: NextApiResponse, session: any) {
     const answer = await buddyTurn(
       history,
       { ...place, lessons: loadLessons(), memories: memoryPrompt(relevantMemory), allowPaid: false },
-      { ...depsForTenant(session.tenantId), sendToLounge: (job) => sendToLounge(session.tenantId, job) },
+      { ...depsForTenant(session.tenantId, { userId: session.userId }), sendToLounge: (job) => sendToLounge(session.tenantId, job) },
       { ...(localModel ? { localModel } : {}), freeOnly: true, allowPaid: false, hold: (provider) => provider === "local" ? null : undefined },
     );
     await recordOutcome({ tenantId: session.tenantId, task: lastUser.text, result: answer.reply, source: "buddy-answer" }).catch(() => {});

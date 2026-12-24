@@ -5,10 +5,13 @@ const { requireSession } = require("../../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../../lib/rateLimit");
 const {
   getDraft,
+  updateDraftStatus,
   markReadyForReview,
   markApproved,
   markPublished,
   markFailed,
+  markDeclined,
+  scheduleDraft,
 } = require("../../../../lib/videoDraft");
 
 export const config = { api: { bodyParser: { sizeLimit: "1mb" } }, maxDuration: 30 };
@@ -46,6 +49,36 @@ export default async function handler(req, res) {
       // Approval gate: marks ready_for_review. Nothing uploads from BossListers.
       const updated = await markReadyForReview(String(id));
       return res.status(200).json({ ok: true, draft: updated, message: "Draft marked ready for review. Publishing happens in Shelfline only after you tap approve there." });
+    }
+
+    if (action === "decline") {
+      const updated = await markDeclined(String(id), body.reason);
+      return res.status(200).json({ ok: true, draft: updated, message: "Draft declined. Nothing was published." });
+    }
+
+    if (action === "schedule") {
+      const slot = body.scheduledFor === undefined ? null : body.scheduledFor;
+      try {
+        const updated = await scheduleDraft(String(id), slot);
+        return res.status(200).json({
+          ok: true,
+          draft: updated,
+          message: updated?.scheduledFor
+            ? `Draft scheduled for ${updated.scheduledFor}. Nothing publishes automatically.`
+            : "Draft schedule slot cleared.",
+        });
+      } catch (err) {
+        return res.status(400).json({ ok: false, error: err.message || "Invalid schedule date." });
+      }
+    }
+
+    if (action === "mark_shelfline_sent") {
+      const updated = await updateDraftStatus(String(id), {
+        shelflineDraftId: body.shelflineDraftId || null,
+        shelflineStatus: "sent",
+        shelflineError: null,
+      });
+      return res.status(200).json({ ok: true, draft: updated });
     }
 
     if (action === "mark_published") {

@@ -8,13 +8,13 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Surface | Total | Covered by Buddy tool(s) | `open_page` only | Exempt | MISSING |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Pages in `pages/` | 64 | 12 | 21 | 10 | 21 |
-| Pages in `app/` | 22 | 1 | 2 | 0 | 19 |
-| Action routes in `pages/api/` | 192 | 21 | — | 46 | 125 |
+| Pages in `pages/` | 64 | 13 | 20 | 10 | 21 |
+| Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
+| Action routes in `pages/api/` | 192 | 30 | — | 46 | 116 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **218** | **21** | — | **49** | **148** |
+| **Total action routes** | **218** | **30** | — | **49** | **139** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **41**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **52**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`), **12** in `app/api/`
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -22,8 +22,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
-| Step 2 | 18 | Remaining Lounge & Listing tools (eBay card preview, remaining intake/omni/publish routes) |
-| Step 3 | 21 | Video & Commercial tools (item video, stock commercial, roundup, draft approve/decline/schedule, eBay listing video) |
+| Step 2 | 17 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
+| Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 2 | Photo Studio tools (remove background, pick background, crop & brighten) |
 | Step 5 | 24 | Account & Key tools (status, reconnect, YouTube channel, Key Station; never see/type passwords) |
 | Step 6 | 20 | Money & Sync tools (run sync now, counts per site, shipping plan, repricing review, weekly mission approve) |
@@ -47,7 +47,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/card-scan` | `pages/card-scan.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/card-scanner` | `pages/card-scanner.js` | MISSING | MISSING |
 | `/card-vault` | `pages/card-vault.js` | `open_page` | `open_page` only (action tools MISSING) |
-| `/cards` | `pages/cards.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/cards` | `pages/cards.js` | `open_page`, `card_draft_preview` | COVERED (partial — see action routes) |
 | `/channels` | `pages/channels.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/channels/amazon-callback` | `pages/channels/amazon-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/create-listing` | `pages/channels/create-listing.js` | `open_page`, `propose_post`, `crosspost_draft`, `price_check`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit` | COVERED (partial — see action routes) |
@@ -86,10 +86,10 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/set-intelligence` | `pages/set-intelligence.js` | MISSING | MISSING |
 | `/setup-guide` | `pages/setup-guide.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/signin` | `pages/signin.js` | MISSING | MISSING |
-| `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities` | COVERED (partial — see action routes) |
+| `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities`, `make_video_draft` | COVERED (partial — see action routes) |
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
-| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check` | COVERED (partial — see action routes) |
+| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check` | COVERED (partial — see action routes) |
 | `/store-return` | `pages/store-return.js` | MISSING | MISSING |
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
@@ -124,8 +124,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/keyword-research/niches` | `app/keyword-research/niches/page.tsx` | MISSING | MISSING |
 | `/keyword-research/saved` | `app/keyword-research/saved/page.tsx` | MISSING | MISSING |
 | `/upload` | `app/upload/page.tsx` | MISSING | MISSING |
-| `/video-calendar` | `app/video-calendar/page.tsx` | `open_page` | `open_page` only (action tools MISSING) |
-| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page` | `open_page` only (action tools MISSING) |
+| `/video-calendar` | `app/video-calendar/page.tsx` | `open_page`, `video_calendar`, `video_draft_manage` | COVERED |
+| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `make_video_draft`, `propose_send_video_to_shelfline` | COVERED |
 | `/video-scoreboard` | `app/video-scoreboard/page.tsx` | `open_page`, `video_suggestions` | COVERED (partial — see action routes) |
 | `/video-studio` | `app/video-studio/page.tsx` | MISSING | MISSING |
 
@@ -184,10 +184,10 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/ebay/account-deletion` | GET, POST | `pages/api/channels/ebay/account-deletion.js` | EXEMPT (webhook): eBay Marketplace Account Deletion compliance webhook; external callback only. |
 | `/api/channels/ebay/best-offers` | GET, POST | `pages/api/channels/ebay/best-offers.js` | MISSING (Step 6) — Respond to pending eBay Best Offers. |
 | `/api/channels/ebay/callback` | POST | `pages/api/channels/ebay/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
-| `/api/channels/ebay/card-draft-preview` | POST | `pages/api/channels/ebay/card-draft-preview.js` | MISSING (Step 2) — Preview 'What eBay will show' for a card draft. |
+| `/api/channels/ebay/card-draft-preview` | POST | `pages/api/channels/ebay/card-draft-preview.js` | `card_draft_preview` |
 | `/api/channels/ebay/create-listing` | POST | `pages/api/channels/ebay/create-listing.js` | `propose_post` |
 | `/api/channels/ebay/disconnect` | POST | `pages/api/channels/ebay/disconnect.js` | MISSING (Step 5) — Disconnect eBay account. |
-| `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | MISSING (Step 3) — Attach or manage video on an eBay listing. |
+| `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | `ebay_listing_video`, `propose_ebay_listing_video` |
 | `/api/channels/ebay/listing-video-upload` | POST | `pages/api/channels/ebay/listing-video-upload.js` | MISSING (Step 3) — Upload video file to eBay listing. |
 | `/api/channels/ebay/sync` | GET, POST | `pages/api/channels/ebay/sync.js` | MISSING (Step 6) — Run eBay inventory/order sync now. |
 | `/api/channels/etsy/callback` | POST | `pages/api/channels/etsy/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
@@ -291,20 +291,20 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/setup/first-sync` | POST | `pages/api/setup/first-sync.js` | MISSING (Step 5) — Run initial onboarding sync. |
 | `/api/setup/help` | POST | `pages/api/setup/help.js` | MISSING (Step 5) — Ask setup guide helper. |
 | `/api/setup/progress` | POST | `pages/api/setup/progress.js` | MISSING (Step 5) — Record setup checklist progress. |
-| `/api/shelfline/drafts` | POST | `pages/api/shelfline/drafts/index.js` | MISSING (Step 3) — Send approved video draft to Shelfline. |
+| `/api/shelfline/drafts` | POST | `pages/api/shelfline/drafts/index.js` | `propose_send_video_to_shelfline` |
 | `/api/shelfline/settings` | GET, PUT | `pages/api/shelfline/settings.js` | MISSING (Step 5) — Configure Shelfline connection settings. |
 | `/api/signin/browser` | POST | `pages/api/signin/browser.js` | MISSING (Step 5) — Open Buddy browser to a site sign-in page (Buddy never types passwords). |
 | `/api/signin/check` | POST | `pages/api/signin/check.js` | MISSING (Step 5) — Check sign-in status for one site. |
 | `/api/signin/check-all` | POST | `pages/api/signin/check-all.js` | MISSING (Step 5) — Check sign-in status across all sites. |
 | `/api/signin/signout-everywhere` | POST | `pages/api/signin/signout-everywhere.js` | MISSING (Step 5) — Sign out of saved browser sessions everywhere. |
 | `/api/social/disconnect` | POST | `pages/api/social/disconnect.js` | MISSING (Step 5) — Disconnect a social media account. |
-| `/api/social/make-commercial` | GET, POST | `pages/api/social/make-commercial.js` | MISSING (Step 3) — Create an item video/commercial locally. |
+| `/api/social/make-commercial` | GET, POST | `pages/api/social/make-commercial.js` | `make_video_draft` |
 | `/api/social/post-video` | GET, POST | `pages/api/social/post-video.js` | `propose_daily_short` |
 | `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
 | `/api/stock` | GET, POST | `pages/api/stock.js` | `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `propose_price`, `set_parcel` |
 | `/api/stock-alert-settings` | GET, PUT | `pages/api/stock-alert-settings.js` | MISSING (Step 6) — Update stock alert thresholds and email settings. |
 | `/api/stock-alerts` | GET, POST | `pages/api/stock-alerts.js` | MISSING (Step 6) — Acknowledge/resolve stock alerts. |
-| `/api/stock-commercials` | GET, PUT, DELETE | `pages/api/stock-commercials/index.js` | MISSING (Step 3) — Create/manage stock commercials (category, style, banner). |
+| `/api/stock-commercials` | GET, PUT, DELETE | `pages/api/stock-commercials/index.js` | `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles` |
 | `/api/store-return/checkout-complete` | POST | `pages/api/store-return/checkout-complete.js` | EXEMPT (s2s-bridge): Server-to-server Outpost storefront thank-you lookup (store API key). |
 | `/api/store-return/drop/[id]` | POST | `pages/api/store-return/drop/[id].js` | MISSING (Backlog) — Approve and send a Drop of the Day email. |
 | `/api/store-return/loyalty` | POST | `pages/api/store-return/loyalty.js` | EXEMPT (s2s-bridge): Server-to-server Outpost storefront loyalty lookup (store API key). |
@@ -319,10 +319,10 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/tcgplayer/import` | GET, POST | `pages/api/tcgplayer/import.js` | MISSING (Backlog) — Import a TCGplayer CSV export. |
 | `/api/tcgplayer/upload-file` | GET, POST | `pages/api/tcgplayer/upload-file.js` | MISSING (Backlog) — Build TCGplayer Seller Portal upload CSV. |
 | `/api/uploads/image` | POST | `pages/api/uploads/image.js` | `propose_add_draft_photos` |
-| `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | MISSING (Step 3) — Build or update the weekly video calendar. |
-| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | MISSING (Step 3) — Create a video draft (item or roundup). |
-| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | MISSING (Step 3) — Approve, decline, schedule, or edit a video draft. |
-| `/api/video-drafts/[id]/variants` | GET, POST | `pages/api/video-drafts/[id]/variants.js` | MISSING (Step 3) — Generate or publish per-site variants of a video draft. |
+| `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | `video_calendar` |
+| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | `make_video_draft`, `video_drafts_list` |
+| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | `video_drafts_list`, `video_draft_manage` |
+| `/api/video-drafts/[id]/variants` | GET, POST | `pages/api/video-drafts/[id]/variants.js` | `video_draft_manage` |
 | `/api/whatnot/show-prep` | GET, POST | `pages/api/whatnot/show-prep.js` | MISSING (Backlog) — Save a Whatnot show-prep run list. |
 | `/api/where-to-post/find` | POST | `pages/api/where-to-post/find.js` | MISSING (Backlog) — Search/discover communities in Group Finder. |
 | `/api/where-to-post/recommend` | POST | `pages/api/where-to-post/recommend.js` | MISSING (Backlog) — Rank destination communities for a product. |
