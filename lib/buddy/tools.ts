@@ -3515,7 +3515,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           process.env.FB_ACCESS_TOKEN && process.env.FB_PAGE_ID && process.env.ADS_ORGANIC !== "OFF",
         ),
         facebookInstagramPhotoPosting: true,
-        pinterestPhotoPosting: Boolean(process.env.PINTEREST_ACCESS_TOKEN && process.env.PINTEREST_BOARD_ID),
+        pinterestPhotoPosting: Boolean((process.env.PINTEREST_ACCESS_TOKEN || process.env.PINTEREST_TOKEN) && process.env.PINTEREST_BOARD_ID),
         tiktokInboxUpload: true,
         dailyScheduler: Boolean(process.env.MORNING_RUN_SECRET || process.env.CRON_SECRET),
         saleAttributionCapture: Boolean(process.env.ADS_WEBHOOK_SECRET),

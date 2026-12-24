@@ -14,7 +14,13 @@ const fixtures = {
 test("reports each integration key as configured without returning any value", () => {
   const results = keyHealth(fixtures.complete);
   assert.equal(results.length, SECRET_CHECKS.length);
-  assert.ok(results.every((result) => result.status === "ok"));
+  assert.ok(results.every((result) => result.status === "ok" || result.status === "not_used"));
+  // Amazon, Etsy and TikTok Shop are not used for this workspace, so they are
+  // never reported as configured or missing — they are simply not used.
+  assert.deepEqual(
+    results.filter((result) => result.status === "not_used").map((result) => result.id).sort(),
+    ["amazon-app", "etsy-app", "tiktok"],
+  );
   const serialized = JSON.stringify(results);
   for (const value of Object.values(fixtures.complete)) assert.equal(serialized.includes(value), false);
 });
@@ -22,7 +28,9 @@ test("reports each integration key as configured without returning any value", (
 test("reports absent required key names only, including alternative Instagram token names", () => {
   const results = keyHealth({});
   assert.ok(results.length > 0);
-  assert.ok(results.every((result) => result.status === "missing_key"));
+  const unusedIds = new Set(["amazon-app", "etsy-app", "tiktok"]);
+  assert.ok(results.filter((result) => !unusedIds.has(result.id)).every((result) => result.status === "missing_key"));
+  assert.ok(results.filter((result) => unusedIds.has(result.id)).every((result) => result.status === "not_used"));
   const instagram = results.find((result) => result.id === "instagram");
   assert.match(instagram.detail, /IG_ACCESS_TOKEN or INSTAGRAM_ACCESS_TOKEN/);
   assert.equal(JSON.stringify(results).includes("fixture-"), false);
