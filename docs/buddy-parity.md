@@ -8,14 +8,14 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Surface | Total | Covered by Buddy tool(s) | `open_page` only | Exempt | MISSING |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Pages in `pages/` | 64 | 17 | 17 | 10 | 20 |
+| Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 192 | 44 | — | 46 | 102 |
+| Action routes in `pages/api/` | 192 | 56 | — | 46 | 90 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **218** | **44** | — | **49** | **125** |
+| **Total action routes** | **218** | **56** | — | **49** | **113** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **58**
-- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`), **12** in `app/api/`
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **70**
+- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
 ### MISSING Action Routes by Planned Step
@@ -26,7 +26,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 2 | Photo Studio tools (remove background, pick background, crop & brighten) |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
-| Step 6 | 20 | Money & Sync tools (run sync now, counts per site, shipping plan, repricing review, weekly mission approve) |
+| Step 6 | 8 | Remaining Best Offers, Sell-API eBay sync, CSV cost import, Meta catalog refresh & Post Checker routes |
 | Backlog (post-Step 6) | 63 | Card Brain / Vault / Intel, Assistant Inbox, Sourcing, Research, Dropship, Store Return, KDP Exports, Where-to-Post |
 
 ---
@@ -40,7 +40,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/app-customizer-sales` | `pages/app-customizer-sales.js` | MISSING | MISSING |
 | `/assistant` | `pages/assistant.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/bible` | `pages/bible.js` | MISSING | MISSING |
-| `/buddy-live` | `pages/buddy-live.js` | `open_page`, `morning_money`, `set_label_cap` | COVERED (partial — see action routes) |
+| `/buddy-live` | `pages/buddy-live.js` | `open_page`, `morning_money`, `set_label_cap`, `repricing_suggestions`, `shipping_plan`, `propose_shipping_label` | COVERED (partial — see action routes) |
 | `/buddy-memory` | `pages/buddy-memory.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/buy-offer` | `pages/buy-offer.js` | MISSING | MISSING |
 | `/capture` | `pages/capture.js` | `open_page` | `open_page` only (action tools MISSING) |
@@ -58,7 +58,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/checker` | `pages/checker.js` | `open_page`, `key_keeper_alerts` | COVERED |
 | `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `propose_add_draft_photos`, `draft_ebay_matches`, `propose_draft_edit`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `propose_approve_draft`, `send_to_lounge` | COVERED (partial — see action routes) |
 | `/connected-accounts` | `pages/connected-accounts.js` | `open_page`, `connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_boards`, `key_keeper_alerts`, `propose_disconnect_account` | COVERED (partial — passwords/tokens stay in browser) |
-| `/costs` | `pages/costs.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/costs` | `pages/costs.js` | `open_page`, `sales_profit_summary`, `set_item_cost` | COVERED (partial — CSV import MISSING) |
 | `/creator` | `pages/creator.js` | MISSING | MISSING |
 | `/demand-factory` | `pages/demand-factory.js` | MISSING | MISSING |
 | `/dropship` | `pages/dropship.js` | `open_page` | `open_page` only (action tools MISSING) |
@@ -67,18 +67,18 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/history` | `pages/history.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/home` | `pages/home.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/inbox` | `pages/inbox.js` | `open_page` | `open_page` only (action tools MISSING) |
-| `/inventory` | `pages/inventory/index.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `broken_listings` | COVERED (partial — see action routes) |
+| `/inventory` | `pages/inventory/index.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `broken_listings`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts` | COVERED (partial — see action routes) |
 | `/inventory/add-product` | `pages/inventory/add-product.js` | MISSING | MISSING |
 | `/item-timeline` | `pages/item-timeline.js` | MISSING | MISSING |
 | `/kdp-book-engine` | `pages/kdp-book-engine.js` | `start_book_draft` | PARTIAL (no `open_page`) |
 | `/listofa` | `pages/listofa.js` | MISSING | MISSING |
 | `/login` | `pages/login.js` | — | EXEMPT (Authentication sign-in screen; Buddy never sees passwords) |
-| `/mission` | `pages/mission.js` | `open_page`, `weekly_mission` | COVERED (partial — see action routes) |
+| `/mission` | `pages/mission.js` | `open_page`, `weekly_mission` | COVERED |
 | `/my-store` | `pages/my-store.js` | `open_page`, `propose_store_edit`, `propose_store_request`, `propose_daily_photo`, `propose_daily_short`, `make_manual_promo_draft`, `promotion_capabilities` | COVERED (partial — see action routes) |
 | `/my-store-attribution` | `pages/my-store-attribution.js` | MISSING | MISSING |
 | `/my-store/attribution` | `pages/my-store/attribution.js` | MISSING | MISSING |
 | `/omni-lister` | `pages/omni-lister.js` | MISSING | MISSING |
-| `/orders` | `pages/orders.js` | `open_page`, `sales_recent`, `morning_money`, `shipping_status` | COVERED (partial — see action routes) |
+| `/orders` | `pages/orders.js` | `open_page`, `sales_recent`, `morning_money`, `orders_list`, `propose_order_update`, `shipping_status`, `shipping_plan`, `propose_shipping_label` | COVERED |
 | `/post` | `pages/post.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
 | `/post-checker` | `pages/post-checker.js` | MISSING | MISSING |
 | `/privacy` | `pages/privacy.js` | — | EXEMPT (Public static legal document) |
@@ -89,7 +89,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities`, `make_video_draft` | COVERED (partial — see action routes) |
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
-| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check` | COVERED (partial — see action routes) |
+| `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check`, `ebay_sold_link` | COVERED (partial — see action routes) |
 | `/store-return` | `pages/store-return.js` | MISSING | MISSING |
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
@@ -157,7 +157,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/buddy/offers` | GET, POST | `pages/api/buddy/offers.js` | MISSING (Step 6) — Create or toggle Best Offer auto-responder rules. |
 | `/api/buddy/photo` | POST | `pages/api/buddy/photo.ts` | MISSING (Step 2) — Photo-to-draft analysis (chat attachment flow exists; no direct Buddy tool yet). |
 | `/api/buddy/repeat-buyer-preference` | POST | `pages/api/buddy/repeat-buyer-preference.ts` | MISSING (Backlog) — Mark a repeat buyer as opted out. |
-| `/api/buddy/repricing` | GET, POST | `pages/api/buddy/repricing.js` | MISSING (Step 6) — Review, configure margin floor, approve/decline/undo repricing proposals. |
+| `/api/buddy/repricing` | GET, POST | `pages/api/buddy/repricing.js` | `repricing_suggestions` |
 | `/api/buddy/variation` | POST | `pages/api/buddy/variation.ts` | MISSING (Step 2) — Photo chunk analysis and variation grouping (handoff only; no Buddy tool yet). |
 | `/api/card-batch` | GET, POST | `pages/api/card-batch/index.ts` | MISSING (Backlog) — Upload a batch of scanned trading cards. |
 | `/api/card-batch/[id]` | PATCH | `pages/api/card-batch/[id].ts` | MISSING (Backlog) — Edit a scanned card review row. |
@@ -210,9 +210,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/whatnot/disconnect` | POST | `pages/api/channels/whatnot/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/whatnot/settings` | POST | `pages/api/channels/whatnot/settings.js` | MISSING (Step 5) — Update non-secret Whatnot draft defaults. |
 | `/api/checker` | GET, POST | `pages/api/checker.ts` | `key_keeper_alerts` |
-| `/api/costs` | GET, POST | `pages/api/costs.js` | MISSING (Step 6) — Add or update item costs and business expenses. |
+| `/api/costs` | GET, POST | `pages/api/costs.js` | `sales_profit_summary`, `set_item_cost` |
 | `/api/costs/import` | POST | `pages/api/costs/import.js` | MISSING (Step 6) — Import costs CSV. |
-| `/api/costs/profit` | GET, POST | `pages/api/costs/profit.js` | MISSING (Step 6) — Recalculate true profit ledger. |
+| `/api/costs/profit` | GET, POST | `pages/api/costs/profit.js` | `sales_profit_summary` |
 | `/api/creator-analytics` | GET, POST | `pages/api/creator-analytics.js` | MISSING (Step 3) — Record/refresh creator video analytics. |
 | `/api/creator-publish-queue` | GET, POST | `pages/api/creator-publish-queue.js` | MISSING (Step 3) — Queue, approve, or schedule creator publish items. |
 | `/api/creator-routing` | GET, POST | `pages/api/creator-routing.js` | MISSING (Step 3) — Configure creator channel routing rules. |
@@ -254,11 +254,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | MISSING (Step 2) — Analyze product image into draft fields. |
 | `/api/inventory/ebay-webhook` | GET, POST | `pages/api/inventory/ebay-webhook.js` | EXEMPT (webhook): External eBay notification webhook; machine-to-machine only. |
 | `/api/inventory/post-to-platforms` | POST | `pages/api/inventory/post-to-platforms.js` | `propose_post`, `crosspost_draft` |
-| `/api/inventory/sync-ebay` | POST | `pages/api/inventory/sync-ebay.js` | MISSING (Step 6) — Run eBay stock sync now. |
-| `/api/inventory/sync-facebook` | POST | `pages/api/inventory/sync-facebook.js` | MISSING (Step 6) — Run Facebook stock sync now. |
-| `/api/inventory/sync-instagram` | POST | `pages/api/inventory/sync-instagram.js` | MISSING (Step 6) — Run Instagram stock sync now. |
-| `/api/inventory/sync-shopify` | POST | `pages/api/inventory/sync-shopify.js` | MISSING (Step 6) — Run Shopify inbound stock sync. |
-| `/api/inventory/sync-shopify-outbound` | POST | `pages/api/inventory/sync-shopify-outbound.js` | MISSING (Step 6) — Push stock to Shopify. |
+| `/api/inventory/sync-ebay` | POST | `pages/api/inventory/sync-ebay.js` | `run_stock_sync` |
+| `/api/inventory/sync-facebook` | POST | `pages/api/inventory/sync-facebook.js` | `propose_outbound_stock_sync` |
+| `/api/inventory/sync-instagram` | POST | `pages/api/inventory/sync-instagram.js` | `propose_outbound_stock_sync` |
+| `/api/inventory/sync-shopify` | POST | `pages/api/inventory/sync-shopify.js` | `run_stock_sync` |
+| `/api/inventory/sync-shopify-outbound` | POST | `pages/api/inventory/sync-shopify-outbound.js` | `propose_outbound_stock_sync` |
 | `/api/item-timeline/pinterest` | POST | `pages/api/item-timeline/pinterest.js` | MISSING (Backlog) — Choose Pinterest board and authorize item timeline step. |
 | `/api/item-timeline/retry` | POST | `pages/api/item-timeline/retry.js` | MISSING (Backlog) — Retry a failed Item Follower timeline step. |
 | `/api/kdp/book-draft` | POST | `pages/api/kdp/book-draft.ts` | `start_book_draft` |
@@ -266,7 +266,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/listings/variation-drafts` | GET, POST, DELETE | `pages/api/listings/variation-drafts.js` | `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit` |
 | `/api/listofa/tools` | POST | `pages/api/listofa/tools.js` | MISSING (Backlog) — Run Listofa helper tools. |
 | `/api/meta/catalog-refresh` | POST | `pages/api/meta/catalog-refresh.js` | MISSING (Step 6) — Refresh Meta commerce catalog. |
-| `/api/mission` | GET, POST | `pages/api/mission/index.js` | MISSING (Step 6) — Partial: weekly_mission reads it; approving/declining weekly mission from chat is missing. |
+| `/api/mission` | GET, POST | `pages/api/mission/index.js` | `weekly_mission` |
 | `/api/my-store` | GET, POST | `pages/api/my-store.js` | `propose_store_edit`, `propose_store_request` |
 | `/api/omni-lister/analyze` | POST | `pages/api/omni-lister/analyze.js` | MISSING (Step 2) — Omni-lister image analysis into listing fields. |
 | `/api/omni-lister/commercial-sites` | POST | `pages/api/omni-lister/commercial-sites.js` | MISSING (Step 3) — Render per-site local product commercials. |
@@ -276,7 +276,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/omni-lister/remove-bg` | POST | `pages/api/omni-lister/remove-bg.js` | MISSING (Step 4) — Remove photo background (Photo Studio). |
 | `/api/omni-lister/save` | POST | `pages/api/omni-lister/save.js` | MISSING (Step 2) — Save omni-lister draft to inventory. |
 | `/api/omni-lister/styleframe` | GET, POST | `pages/api/omni-lister/styleframe.js` | MISSING (Step 4) — Apply Styleframe background/crop/brighten preset. |
-| `/api/orders/[id]` | GET, PATCH | `pages/api/orders/[id].js` | MISSING (Step 6) — Update order tracking/fulfillment details. |
+| `/api/orders/[id]` | GET, PATCH | `pages/api/orders/[id].js` | `orders_list`, `propose_order_update` |
 | `/api/outpost/checkout` | POST | `pages/api/outpost/checkout.js` | EXEMPT (checkout-public): Public guest buyer Stripe checkout on Jardins Outpost; customer-facing only. |
 | `/api/outpost/webhook` | POST | `pages/api/outpost/webhook.js` | EXEMPT (webhook): External Stripe webhook for Jardins Outpost; machine-to-machine only. |
 | `/api/post-check/retry` | POST | `pages/api/post-check/retry.js` | MISSING (Step 6) — Retry a failed marketplace post from Post Checker. |
@@ -302,8 +302,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/social/post-video` | GET, POST | `pages/api/social/post-video.js` | `propose_daily_short` |
 | `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
 | `/api/stock` | GET, POST | `pages/api/stock.js` | `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `propose_price`, `set_parcel` |
-| `/api/stock-alert-settings` | GET, PUT | `pages/api/stock-alert-settings.js` | MISSING (Step 6) — Update stock alert thresholds and email settings. |
-| `/api/stock-alerts` | GET, POST | `pages/api/stock-alerts.js` | MISSING (Step 6) — Acknowledge/resolve stock alerts. |
+| `/api/stock-alert-settings` | GET, PUT | `pages/api/stock-alert-settings.js` | `stock_alerts` |
+| `/api/stock-alerts` | GET, POST | `pages/api/stock-alerts.js` | `stock_alerts` |
 | `/api/stock-commercials` | GET, PUT, DELETE | `pages/api/stock-commercials/index.js` | `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles` |
 | `/api/store-return/checkout-complete` | POST | `pages/api/store-return/checkout-complete.js` | EXEMPT (s2s-bridge): Server-to-server Outpost storefront thank-you lookup (store API key). |
 | `/api/store-return/drop/[id]` | POST | `pages/api/store-return/drop/[id].js` | MISSING (Backlog) — Approve and send a Drop of the Day email. |
@@ -370,6 +370,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/intake/ebay-preview` | GET | `pages/api/intake/ebay-preview.ts` | `lounge_ebay_preview` |
 | `/api/buddy/connection-health` | GET | `pages/api/buddy/connection-health.js` | `connected_accounts_status` |
 | `/api/signin/sites` | GET | `pages/api/signin/sites.js` | `signin_checklist` |
+| `/api/orders` | GET | `pages/api/orders/index.js` | `orders_list` |
+| `/api/inventory/ebay-sync-status` | GET | `pages/api/inventory/ebay-sync-status.js` | `stock_counts_and_sync_status` |
+| `/api/market/shipping` | GET | `app/api/market/shipping/route.ts` | `shipping_plan` |
 
 ---
 

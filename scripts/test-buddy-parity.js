@@ -143,7 +143,25 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   ]) {
     assert.deepEqual(coveredByRoute[disconnectRoute], ["propose_disconnect_account"], `Expected disconnect coverage for ${disconnectRoute}`);
   }
-  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 125, "MAX_MISSING_ACTION_ROUTES must never rise");
+  // Step 5/6 Money & Sync batch
+  assert.deepEqual(coveredByRoute["/api/orders"], ["orders_list"]);
+  assert.ok(coveredByRoute["/api/orders/[id]"].includes("orders_list"));
+  assert.ok(coveredByRoute["/api/orders/[id]"].includes("propose_order_update"));
+  assert.ok(coveredByRoute["/api/costs"].includes("sales_profit_summary"));
+  assert.ok(coveredByRoute["/api/costs"].includes("set_item_cost"));
+  assert.deepEqual(coveredByRoute["/api/costs/profit"], ["sales_profit_summary"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/ebay-sync-status"], ["stock_counts_and_sync_status"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/sync-ebay"], ["run_stock_sync"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/sync-shopify"], ["run_stock_sync"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/sync-facebook"], ["propose_outbound_stock_sync"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/sync-instagram"], ["propose_outbound_stock_sync"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/sync-shopify-outbound"], ["propose_outbound_stock_sync"]);
+  assert.deepEqual(coveredByRoute["/api/stock-alerts"], ["stock_alerts"]);
+  assert.deepEqual(coveredByRoute["/api/stock-alert-settings"], ["stock_alerts"]);
+  assert.deepEqual(coveredByRoute["/api/buddy/repricing"], ["repricing_suggestions"]);
+  assert.deepEqual(coveredByRoute["/api/market/shipping"], ["shipping_plan"]);
+  assert.deepEqual(coveredByRoute["/api/mission"], ["weekly_mission"]);
+  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 113, "MAX_MISSING_ACTION_ROUTES must never rise");
   for (const [route, expectedTools] of Object.entries(parity.COVERED_READ_ROUTES)) {
     assert.deepEqual(coveredByRoute[route], expectedTools, `COVERED_READ_ROUTES mismatch for ${route}`);
   }

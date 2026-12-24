@@ -29,7 +29,7 @@ import { fetchSoldComps } from "../../../lib/compsIntelligence";
 import { validMargin } from "../../../lib/buddy/repricing";
 
 const { requireSession } = require("../../../lib/requireSession");
-const { findBlockedListing } = require("../../../lib/listingGuards");
+const { findBlockedListing, assertListable } = require("../../../lib/listingGuards");
 const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
 const { recordOutcome, recordFailureRule } = require("../../../lib/buddy/memory");
 const {
@@ -37,7 +37,11 @@ const {
   updateStockItem,
   listStock,
   publishToInventory,
+  syncToFacebook,
+  syncToInstagram,
 } = require("../../../lib/supabaseInventory");
+const { ShopifyConnector } = require("../../../lib/channels/apiConnectors");
+const { validateOrderUpdate, OUTBOUND_SYNC_SITES } = require("../../../lib/buddy/moneySync");
 const { editableFields, photoChanges, stockStage, MAX_PHOTOS } = require("../../../lib/stockList");
 const { act: stockAct } = require("../../../lib/stockActions");
 const { ebayItemSetup } = require("../../../lib/itemPriceSearch");
@@ -1591,6 +1595,90 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(502).json({ ok: false, error: err?.message || `Could not disconnect ${label}.` });
     }
   }
+  if (action?.type === "order_update") {
+    const orderId = String(action.orderId || "").trim();
+    if (!orderId) return res.status(400).json({ ok: false, error: "Choose an order to update." });
+    const checked = validateOrderUpdate(action.changes || {});
+    if (!checked.ok) return res.status(400).json({ ok: false, error: checked.error });
+    try {
+      const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const { data: order, error: fetchError } = await supabase
+        .from("orders")
+        .select("*")
+        .eq("id", orderId)
+        .eq("tenant_id", session.tenantId)
+        .single();
+      if (fetchError || !order) {
+        return res.status(404).json({ ok: false, error: "Order not found." });
+      }
+      const updateData: Record<string, any> = {
+        ...checked.changes,
+        updated_at: new Date().toISOString(),
+      };
+      if (checked.changes.order_status === "shipped" && !order.shipped_at) {
+        updateData.shipped_at = new Date().toISOString();
+      }
+      const { data: updatedOrder, error: updateError } = await supabase
+        .from("orders")
+        .update(updateData)
+        .eq("id", orderId)
+        .eq("tenant_id", session.tenantId)
+        .select("*, order_items(*)")
+        .single();
+      if (updateError) throw updateError;
+      return res.status(200).json({
+        ok: true,
+        order: updatedOrder,
+        message: `Updated order ${updatedOrder.marketplace_order_id || orderId}.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Order update failed." });
+    }
+  }
+  if (action?.type === "outbound_stock_sync") {
+    const site = String(action.site || "").trim().toLowerCase();
+    const targetSku = String(action.sku || "").trim();
+    if (!OUTBOUND_SYNC_SITES.has(site) || !SKU_RULE.test(targetSku)) {
+      return res.status(400).json({ ok: false, error: "Specify a valid site (facebook, instagram, shopify) and SKU." });
+    }
+    const actor = site === "shopify" ? session : await requireOwnerSession(req, res);
+    if (!actor) return;
+    try {
+      const product = await getStockItem(actor.tenantId, targetSku);
+      if (!product) return res.status(404).json({ ok: false, error: `Product not found: ${targetSku}` });
+      try {
+        assertListable(product);
+      } catch (guardErr: any) {
+        return res.status(guardErr.statusCode || 403).json({ ok: false, error: guardErr.message });
+      }
+      if (site === "facebook") {
+        const listing = await syncToFacebook(product, { dryRun: false, confirm: LIVE_CONFIRM }, actor.tenantId);
+        return res.status(200).json({ ok: true, site, listing, message: `Listing created on Facebook Marketplace for ${targetSku}.` });
+      }
+      if (site === "instagram") {
+        const listing = await syncToInstagram(product, { dryRun: false, confirm: LIVE_CONFIRM }, actor.tenantId);
+        return res.status(200).json({ ok: true, site, listing, message: `Listing created on Instagram Shop for ${targetSku}.` });
+      }
+      const gate = await gateTrialAction(actor, res, "publish");
+      if (!gate) return;
+      const listing = await new ShopifyConnector().createListing(
+        { ...product, tenantId: actor.tenantId },
+        { dryRun: false, confirm: LIVE_CONFIRM },
+      );
+      const trial = await recordTrialAction(actor, "publish", targetSku);
+      return res.status(200).json({
+        ok: true,
+        site,
+        listing,
+        listingId: listing?.listingId || null,
+        listingUrl: listing?.url || null,
+        trial,
+        message: `Product created on Shopify for ${targetSku}.`,
+      });
+    } catch (err: any) {
+      return res.status(err?.statusCode || 502).json({ ok: false, error: err?.message || `Outbound sync to ${site} failed.` });
+    }
+  }
   const sku = String(action?.sku || "");
   if (!action || !SKU_RULE.test(sku))
     return res.status(400).json({ ok: false, error: "Nothing to confirm." });
@@ -1623,6 +1711,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (action.type === "set_price") {
+      if (findBlockedListing(item)) {
+        return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+      }
       if (action.from != null && Number(action.from) !== Number(item.price)) {
         await recordOutcome({ tenantId: session.tenantId, task: `Price change for SKU ${sku}`, result: "The saved price had changed, so the stale proposal was refused.", status: "failed", source: "price-change", metadata: { sku } }).catch(() => {});
         await recordFailureRule({ tenantId: session.tenantId, task: `price change for SKU ${sku}`, result: "The saved price had changed; refresh the proposal before confirming." }).catch(() => {});

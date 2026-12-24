@@ -7,8 +7,32 @@ import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
 
 const { createClient } = require("@supabase/supabase-js");
-const { listStock, getProductForCommercial } = require("../supabaseInventory");
+const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
+const {
+  InventorySyncService,
+  runEbayInventorySync,
+  runShopifyInventorySync,
+  runWhatnotInventorySync,
+} = require("../inventorySyncService");
+const { getScheduleStatus } = require("../stockSyncScheduler");
+const { readLastSyncReport } = require("./syncProof");
+const { getTrialStatus, assertTrialAvailable, recordTrialAction } = require("../trial/trialGate");
+const { loadTrueProfit, feedProfit, groupByWeek } = require("../trueProfit");
+const { readUnsureMatches, decideSaleMatch } = require("../ebayFinances");
+const { readBuyList } = require("../costSuggestions");
+const { rest: supabaseRest } = require("../supabaseRest");
+const { DEFAULT_STOCK_ALERT_THRESHOLD } = require("../stockAlerts");
+const { pricing: pricingService } = require("./pricingReview");
+const shippingSaver = require("./shippingSaver");
+const { localDateKey } = require("../readOnlyFeed");
+const { ShopifyConnector } = require("../channels/apiConnectors");
+const {
+  getMissionRecord,
+  approveMission,
+  declineMission,
+} = require("../weeklyMissionStore");
+const { createDraftsForMission } = require("../weeklyMissionDrafts");
 const {
   listDrafts,
   createDraft,
@@ -37,7 +61,6 @@ const {
 } = require("../ebayListingVideo");
 const shelfline = require("../shelflineClient");
 const { generateWeeklyMissionForTenant } = require("../weeklyMission");
-const { getMissionRecord } = require("../weeklyMissionStore");
 const { savedShippingPolicyId, saveShippingPolicyId } = require("../ebaySettings");
 const { ebayMatches, ebayItemSetup } = require("../itemPriceSearch");
 const {
@@ -322,6 +345,278 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
       const record = getMissionRecord(tenantId, mission.weekStart);
       return { mission, record };
     },
+    approveWeeklyMission: async () => {
+      const { mission, inputs } = await generateWeeklyMissionForTenant({ tenantId });
+      const res = await approveMission({
+        tenantId,
+        mission,
+        onApprovedDrafts: async ({ mission: approvedMission }: { mission: any }) =>
+          createDraftsForMission({
+            mission: approvedMission,
+            tenantId,
+            ownerUserId: userId,
+            products: inputs.products,
+            channels: inputs.channels,
+          }),
+      });
+      return {
+        mission,
+        record: res.record,
+        boardSynced: res.boardSynced,
+        drafts: res.record?.drafts || null,
+        message: res.message,
+      };
+    },
+    declineWeeklyMission: async () => {
+      const { mission } = await generateWeeklyMissionForTenant({ tenantId });
+      const res = declineMission({ tenantId, mission });
+      return { mission, record: res.record, message: res.message };
+    },
+    getOrderById: async (orderId: string) => {
+      const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const { data: byId } = await supabase
+        .from("orders")
+        .select("*, order_items(*)")
+        .eq("id", orderId)
+        .eq("tenant_id", tenantId)
+        .maybeSingle();
+      if (byId) return byId;
+      const { data: byMarket } = await supabase
+        .from("orders")
+        .select("*, order_items(*)")
+        .eq("marketplace_order_id", orderId)
+        .eq("tenant_id", tenantId)
+        .maybeSingle();
+      return byMarket || null;
+    },
+    loadTrueProfit: async (opts?: { days?: number }) => {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const [truth, unsure] = await Promise.all([
+        loadTrueProfit(db, tenantId, { now: Date.now(), ...(opts?.days ? { days: opts.days } : {}) }),
+        readUnsureMatches(db, tenantId).catch(() => []),
+      ]);
+      const timezone = process.env.MORNING_RUN_TIMEZONE || "America/New_York";
+      return {
+        financeStatus: truth.financeStatus,
+        financeDetail: truth.financeDetail,
+        weeks: groupByWeek(truth.rows, timezone).slice(0, 8),
+        sales: truth.rows.slice(0, 40).map((r: any) => ({
+          key: r.key,
+          orderId: r.orderId,
+          site: r.site,
+          soldAt: r.soldAt,
+          title: r.title,
+          units: r.units,
+          ...feedProfit(r),
+        })),
+        unsure: unsure.map((u: any) => ({
+          id: u.id,
+          sku: u.sku,
+          orderId: u.marketplace_order_id,
+          reasons: u.reasons || [],
+          score: u.score,
+        })),
+      };
+    },
+    decideSaleMatch: async (id: string, action: "confirm" | "reject") => {
+      const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+      return decideSaleMatch(db, tenantId, id, action);
+    },
+    readBuyList: () => readBuyList(userId),
+    setItemCost: (sku: string, cost: number) => updateStockItem(tenantId, sku, { cost }),
+    getStockSyncStatus: async () => {
+      const syncService = new InventorySyncService();
+      const [lastSync, syncHistory, marketplaceInventoryCounts] = await Promise.all([
+        syncService.getLastSyncStatus(tenantId),
+        syncService.getSyncHistory(tenantId, 10),
+        syncService.getInventoryCountsByMarketplace(tenantId),
+      ]);
+      let schedule: any = null;
+      try {
+        schedule = await getScheduleStatus(tenantId, {
+          trialStatusFor: (id: string) => getTrialStatus({ tenantId: id, userId }),
+        });
+      } catch {
+        schedule = {
+          state: "schedule_unavailable",
+          enabled: false,
+          intervalMinutes: null,
+          autoSync: false,
+          trial: { metered: false, exhausted: false },
+          nextRunAt: null,
+          sites: [],
+          notSupported: [],
+          checkedAt: new Date().toISOString(),
+        };
+      }
+      const localReport = readLastSyncReport();
+      return { lastSync, syncHistory, marketplaceInventoryCounts, schedule, localReport };
+    },
+    runEbayStockSync: async ({ dryRun = false, trigger = "manual" } = {}) => {
+      const session = { tenantId, userId };
+      if (!dryRun) await assertTrialAvailable(session, "sync");
+      const run = await runEbayInventorySync({ tenantId, userId, trigger, dryRun });
+      if (!dryRun) await recordTrialAction(session, "sync", "ebay");
+      return run;
+    },
+    runShopifyStockSync: async ({ trigger = "manual" } = {}) => {
+      const session = { tenantId, userId };
+      await assertTrialAvailable(session, "sync");
+      const run = await runShopifyInventorySync({ tenantId, userId, trigger });
+      if (!run?.empty) await recordTrialAction(session, "sync", "shopify");
+      return run;
+    },
+    runWhatnotStockSync: async ({ trigger = "manual" } = {}) =>
+      runWhatnotInventorySync({ tenantId, userId, trigger }),
+    previewOutboundStockSync: async (site: "facebook" | "instagram" | "shopify", product: any) => {
+      if (site === "facebook") return syncToFacebook(product, { dryRun: true }, tenantId);
+      if (site === "instagram") return syncToInstagram(product, { dryRun: true }, tenantId);
+      return new ShopifyConnector().createListing({ ...product, tenantId }, { dryRun: true });
+    },
+    listStockAlerts: async () => {
+      const filter = `tenant_id=eq.${encodeURIComponent(tenantId)}`;
+      const rows = await supabaseRest(
+        process.env,
+        "GET",
+        `/stock_alerts?${filter}&select=id,product_id,sku,product_title,quantity,threshold,status,prev_status,is_read,created_at,updated_at,restocked_at&order=created_at.desc&limit=100`,
+        null,
+        null,
+        { timeoutMs: 8000 },
+      );
+      const alerts = Array.isArray(rows) ? rows : [];
+      return {
+        alerts,
+        unreadCount: alerts.filter((row: any) => row.status !== "archived" && !row.is_read).length,
+      };
+    },
+    updateStockAlert: async ({ action, id }: { action: string; id?: string }) => {
+      const filter = `tenant_id=eq.${encodeURIComponent(tenantId)}`;
+      const call = (method: string, path: string, body: any = null) =>
+        supabaseRest(process.env, method, path, body, null, { timeoutMs: 8000 });
+      if (action === "mark_all_read") {
+        await call("PATCH", `/stock_alerts?${filter}&status=neq.archived&is_read=eq.false`, { is_read: true });
+        return { updated: true };
+      }
+      if (action === "clear_read") {
+        const readRows = await call(
+          "GET",
+          `/stock_alerts?${filter}&status=neq.archived&is_read=eq.true&select=id,status&limit=100`,
+        );
+        for (const row of readRows || []) {
+          await call("PATCH", `/stock_alerts?id=eq.${encodeURIComponent(row.id)}&${filter}`, {
+            status: "archived",
+            prev_status: row.status,
+          });
+        }
+        return { archived: (readRows || []).length };
+      }
+      if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+        throw new Error("Choose a valid alert ID.");
+      }
+      const current = await call(
+        "GET",
+        `/stock_alerts?id=eq.${encodeURIComponent(id)}&${filter}&select=id,status,prev_status&limit=1`,
+      );
+      if (!Array.isArray(current) || !current.length) throw new Error("Alert not found.");
+      let changes: Record<string, any>;
+      if (action === "mark_read") changes = { is_read: true };
+      else if (action === "mark_unread") changes = { is_read: false };
+      else if (action === "archive") {
+        if (current[0].status === "archived") return { ok: true };
+        changes = { status: "archived", prev_status: current[0].status };
+      } else if (action === "restore") {
+        if (current[0].status !== "archived") throw new Error("Only archived alerts can be restored.");
+        changes = { status: current[0].prev_status || "open", prev_status: null };
+      } else {
+        throw new Error("Unknown alert action.");
+      }
+      await call("PATCH", `/stock_alerts?id=eq.${encodeURIComponent(id)}&${filter}`, changes);
+      return { id, ...changes };
+    },
+    getStockAlertSettings: async () => {
+      const filter = `tenant_id=eq.${encodeURIComponent(tenantId)}`;
+      const rows = await supabaseRest(
+        process.env,
+        "GET",
+        `/stock_alert_settings?${filter}&select=threshold,email_enabled&limit=1`,
+        null,
+        null,
+        { timeoutMs: 8000 },
+      );
+      const list = Array.isArray(rows) ? rows : [];
+      return {
+        settings: list[0] || { threshold: DEFAULT_STOCK_ALERT_THRESHOLD, email_enabled: false },
+        emailAvailable: Boolean(process.env.RESEND_API_KEY && process.env.STOCK_ALERT_FROM_EMAIL),
+      };
+    },
+    updateStockAlertSettings: async ({ threshold, email_enabled }: { threshold: number; email_enabled: boolean }) => {
+      const emailAvailable = Boolean(process.env.RESEND_API_KEY && process.env.STOCK_ALERT_FROM_EMAIL);
+      if (email_enabled && !emailAvailable) {
+        throw new Error("Email alerts require RESEND_API_KEY and STOCK_ALERT_FROM_EMAIL on the server.");
+      }
+      const filter = `tenant_id=eq.${encodeURIComponent(tenantId)}`;
+      const existing = await supabaseRest(
+        process.env,
+        "GET",
+        `/stock_alert_settings?${filter}&select=tenant_id&limit=1`,
+        null,
+        null,
+        { timeoutMs: 8000 },
+      );
+      const values = { threshold, email_enabled };
+      if (Array.isArray(existing) && existing.length) {
+        await supabaseRest(process.env, "PATCH", `/stock_alert_settings?${filter}`, values, null, { timeoutMs: 8000 });
+      } else {
+        await supabaseRest(
+          process.env,
+          "POST",
+          "/stock_alert_settings",
+          { tenant_id: tenantId, ...values },
+          { Prefer: "return=minimal" },
+          { timeoutMs: 8000 },
+        );
+      }
+      await supabaseRest(
+        process.env,
+        "POST",
+        "/rpc/refresh_stock_alerts_for_tenant",
+        { p_tenant_id: tenantId },
+        null,
+        { timeoutMs: 8000 },
+      );
+      return { settings: values, emailAvailable };
+    },
+    getRepricingSnapshot: isOwner
+      ? async () => pricingService(tenantId).snapshot()
+      : undefined,
+    configureRepricingMargin: isOwner
+      ? async (marginPct: number) => pricingService(tenantId).configure(marginPct)
+      : undefined,
+    declineRepricingSuggestion: isOwner
+      ? async (id: string) => pricingService(tenantId).decide(id, "decline")
+      : undefined,
+    getShippingPlanSnapshot: isOwner
+      ? async () => {
+          const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+          const today = localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
+          const [snap, settingsRes, spentRes] = await Promise.all([
+            shippingSaver.snapshot(db, tenantId, today),
+            db.from("shipping_settings").select("daily_label_cap").eq("tenant_id", tenantId).maybeSingle(),
+            db.from("label_purchases").select("amount").eq("tenant_id", tenantId).eq("run_date", today),
+          ]);
+          const cap = Number(settingsRes?.data?.daily_label_cap);
+          const dailyLabelCap = Number.isFinite(cap) && cap > 0 ? cap : null;
+          const spentToday = (spentRes?.data || []).reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0);
+          return { snapshot: snap, dailyLabelCap, spentToday };
+        }
+      : undefined,
+    declineShippingPlan: isOwner
+      ? async (planId: string) => {
+          const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+          const today = localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
+          return shippingSaver.decide(db, tenantId, today, planId, false);
+        }
+      : undefined,
     priceCheck: async (title: string) => {
       const sold = await fetchSoldComps({ query: title, source: "buddy_chat_price_check", stage: "title_similarity_lookup" });
       const prices = (sold?.items || []).map((item: any) => Number(item.price)).filter((n: number) => Number.isFinite(n) && n > 0).sort((a: number,b: number) => a-b);

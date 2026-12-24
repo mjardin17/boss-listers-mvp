@@ -29,12 +29,31 @@ import { dryRunEbayDraft, previewOf, type EbayPolicies, type EbayReads } from ".
 import { loungeSummary, searchLoungeItems, proposeLoungeAction } from "./lounge";
 import { buildBrokenListingRepairs } from "./brokenListings";
 import { paidOrder, waitsToShip } from "../ads/brain";
+import { estimateShippingRisk } from "../liveMarket/shippingRiskModel";
 const { readLoungeActivity } = require("./loungeActivity");
 const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 const { buildVideoScoreboard } = require("../videoScoreboard");
 const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
 const { buildWeeklyMission } = require("../weeklyMission");
 const { findBlockedListing } = require("../listingGuards");
+const { validMargin } = require("./repricing");
+const { missingCostProducts, suggestCostFor } = require("../costs");
+const { parseCost } = require("../stockList");
+const { validateThreshold, DEFAULT_STOCK_ALERT_THRESHOLD } = require("../stockAlerts");
+const {
+  SYNC_SITES,
+  OUTBOUND_SYNC_SITES,
+  summarizeOrders,
+  validateOrderUpdate,
+  summarizeStockCounts,
+  formatSyncStatusPayload,
+  formatRepricingSuggestions,
+  summarizeShippingPlans,
+  buildEbaySearchLink,
+  buildEbaySoldLink,
+  buildPriceChartingLink,
+  buildCardGradeSoldLinks,
+} = require("./moneySync");
 const { stockStage, missingForApproval, editableFields, canBringBack, photoChanges, MAX_PHOTOS } = require("../stockList");
 const { prepareDraft } = require("../variationDrafts");
 const { buildCardItem, buildLotItem } = require("../ebayCardDraft");
@@ -83,7 +102,7 @@ const {
 const ALLOWED_PHOTO_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
 const MAX_UPLOAD_PHOTO_BYTES = 8 * 1024 * 1024;
-const NON_OWNER_PRICE_SOURCES = new Set(["comp", "comps", "match", "suggested", "suggestion", "ai", "auto"]);
+const NON_OWNER_PRICE_SOURCES = new Set(["comp", "comps", "match", "suggested", "suggestion", "repricing", "ai", "auto"]);
 
 function isBlockedItem(item: Record<string, any> | null | undefined): boolean {
   if (!item) return false;
@@ -249,8 +268,42 @@ export type BuddyDeps = {
   }>;
   readKeyKeeperAlerts?: () => Promise<any[]>;
   runConnectionChecker?: () => Promise<any>;
+  /** Money, orders, costs, stock sync, stock alerts, repricing (suggest-only), shipping plans, and weekly mission decisions. */
+  getOrderById?: (orderId: string) => Promise<any | null>;
+  loadTrueProfit?: (opts?: { days?: number }) => Promise<{
+    financeStatus: string;
+    financeDetail: string | null;
+    weeks: any[];
+    sales: any[];
+    unsure: any[];
+  }>;
+  decideSaleMatch?: (id: string, action: "confirm" | "reject") => Promise<any>;
+  readBuyList?: () => Promise<any[]>;
+  setItemCost?: (sku: string, cost: number) => Promise<any | null>;
+  getStockSyncStatus?: () => Promise<{
+    lastSync: any;
+    syncHistory: any[];
+    marketplaceInventoryCounts: Record<string, number> | null;
+    schedule: any;
+    localReport: any;
+  }>;
+  runEbayStockSync?: (opts?: { dryRun?: boolean; trigger?: string }) => Promise<any>;
+  runShopifyStockSync?: (opts?: { trigger?: string }) => Promise<any>;
+  runWhatnotStockSync?: (opts?: { trigger?: string }) => Promise<any>;
+  previewOutboundStockSync?: (site: "facebook" | "instagram" | "shopify", product: any) => Promise<any>;
+  listStockAlerts?: () => Promise<{ alerts: any[]; unreadCount: number }>;
+  updateStockAlert?: (input: { action: string; id?: string }) => Promise<any>;
+  getStockAlertSettings?: () => Promise<{ settings: { threshold: number; email_enabled: boolean }; emailAvailable: boolean }>;
+  updateStockAlertSettings?: (input: { threshold: number; email_enabled: boolean }) => Promise<{ settings: { threshold: number; email_enabled: boolean }; emailAvailable: boolean }>;
+  getRepricingSnapshot?: () => Promise<any>;
+  configureRepricingMargin?: (marginPct: number) => Promise<void>;
+  declineRepricingSuggestion?: (id: string) => Promise<any>;
+  getShippingPlanSnapshot?: () => Promise<{ snapshot: any; dailyLabelCap: number | null; spentToday: number }>;
+  declineShippingPlan?: (planId: string) => Promise<any>;
   /** Current proposed weekly mission + stored approval status. */
   getWeeklyMission?: () => Promise<{ mission: any; record?: any }>;
+  approveWeeklyMission?: () => Promise<any>;
+  declineWeeklyMission?: () => Promise<any>;
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
@@ -409,6 +462,30 @@ export type ProposedAction =
       label: string;
       summary: string;
     }
+  | {
+      type: "order_update";
+      orderId: string;
+      marketplaceOrderId?: string | null;
+      marketplace?: string;
+      changes: Record<string, string | null>;
+      summary: string;
+    }
+  | {
+      type: "outbound_stock_sync";
+      site: "facebook" | "instagram" | "shopify";
+      sku: string;
+      title: string;
+      summary: string;
+    }
+  | {
+      type: "shipping_decision";
+      id: string;
+      decision: "approve" | "decline";
+      marketplaceOrderId?: string | null;
+      carrier?: string | null;
+      labelCost?: number | null;
+      summary: string;
+    }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = {
@@ -475,6 +552,18 @@ export const BUDDY_TOOL_NAMES = [
   "pinterest_boards",
   "key_keeper_alerts",
   "propose_disconnect_account",
+  "orders_list",
+  "propose_order_update",
+  "sales_profit_summary",
+  "set_item_cost",
+  "stock_counts_and_sync_status",
+  "run_stock_sync",
+  "propose_outbound_stock_sync",
+  "stock_alerts",
+  "repricing_suggestions",
+  "shipping_plan",
+  "propose_shipping_label",
+  "ebay_sold_link",
   "inventory_summary",
   "inventory_search",
   "broken_listings",
@@ -555,6 +644,21 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
     "/api/channels/whatnot/disconnect",
     "/api/social/disconnect",
   ],
+  orders_list: ["/api/orders", "/api/orders/[id]"],
+  propose_order_update: ["/api/orders/[id]"],
+  sales_profit_summary: ["/api/costs/profit", "/api/costs"],
+  set_item_cost: ["/api/costs"],
+  stock_counts_and_sync_status: ["/api/inventory/ebay-sync-status"],
+  run_stock_sync: ["/api/inventory/sync-ebay", "/api/inventory/sync-shopify"],
+  propose_outbound_stock_sync: [
+    "/api/inventory/sync-facebook",
+    "/api/inventory/sync-instagram",
+    "/api/inventory/sync-shopify-outbound",
+  ],
+  stock_alerts: ["/api/stock-alerts", "/api/stock-alert-settings"],
+  repricing_suggestions: ["/api/buddy/repricing"],
+  shipping_plan: ["/api/market/shipping"],
+  weekly_mission: ["/api/mission"],
   propose_price: ["/api/stock"],
   set_parcel: ["/api/stock"],
   propose_post: [
@@ -623,6 +727,18 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - pinterest_boards {"action":"list|select|create","boardId":"optional board id","boardName":"optional board name to match","name":"optional new board name (1-50 chars)","description":"optional new board description"} : list Pinterest boards and current default board, pick/save a default Pinterest board locally, or prepare ONE Confirm card to create a new public Pinterest board. Never returns tokens.
 - key_keeper_alerts {"action":"read|run_checker"} : read Connection Keeper / Key Keeper alerts (broken, expired, missing permissions, stale checks, 3-day expiry warnings, and missing server key NAMES only — never values), or run the live read-only Checker pass. Never flags unused sites (Amazon, Etsy, TikTok Shop).
 - propose_disconnect_account {"platform":"ebay|shopify|whatnot|pinterest|tiktok|twitter|youtube|threads|linkedin|instagram|facebook|etsy|amazon|tiktok-shop"} : prepare ONE Confirm card to disconnect a connected marketplace, Pinterest, or social account. Nothing disconnects before Josh presses Confirm.
+- orders_list {"days":30,"status":"optional unshipped|paid|shipped|delivered|cancelled","marketplace":"optional ebay|shopify|whatnot","search":"optional text","orderId":"optional exact order id","limit":20} : read-only list or inspect of real sales and orders with per-site counts, paid revenue, and unshipped totals. Never changes orders or buys labels.
+- propose_order_update {"orderId":"exact order id or marketplace order id","orderStatus":"optional pending|paid|processing|shipped|delivered|cancelled|refunded","trackingNumber":"optional tracking number","carrier":"optional carrier like USPS","notes":"optional note"} : prepare ONE Confirm card to save order status, tracking number, carrier, or notes locally. Nothing changes before Josh presses Confirm.
+- sales_profit_summary {"action":"summary|missing_costs|confirm_match|reject_match","id":"optional unsure match id for confirm_match/reject_match"} : read cached true profit by week and per sale (item cost, eBay fees, shipping labels), list items missing costs with buy-list suggestions, or confirm/reject an unsure eBay sale match. Never calls eBay or posts anything.
+- set_item_cost {"sku":"optional single sku","skus":["optional list of skus"],"cost":5.50} : save what Joshua paid for one or more items (products.cost) so true profit and margin floors work. Local cost only; never lists, posts, or sets a selling price.
+- stock_counts_and_sync_status {"historyLimit":10} : read-only stock counts by stage and per marketplace, last stock sync run, recent sync history, local sync proof report, and automatic sync schedule.
+- run_stock_sync {"site":"ebay|shopify|whatnot|all","dryRun":false} : run an inbound stock sync now (or dryRun:true to preview without writing) using the exact InventorySyncService runners. Reads marketplace stock into BossListers; never publishes live listings.
+- propose_outbound_stock_sync {"site":"facebook|instagram|shopify","sku":"exact stock sku","dryRun":false} : preview (dryRun:true) or prepare ONE Confirm card to push one stock item live to Facebook Marketplace, Instagram Shop, or Shopify using the existing outbound sync connectors. Blocks forbidden items and never posts before Confirm.
+- stock_alerts {"action":"list|mark_read|mark_unread|mark_all_read|archive|restore|clear_read|settings|update_settings","id":"optional alert uuid","threshold":2,"emailEnabled":false} : read or acknowledge low-stock alerts and read/update the low-stock alert threshold settings. Local settings only; never posts or spends.
+- repricing_suggestions {"action":"list|decline|configure_margin","sku":"optional sku filter","id":"optional pending suggestion id to decline","marginPct":20} : SUGGESTIONS ONLY. Reads today's repricing suggestions and margin floor, lets Joshua decline a suggestion, or updates the minimum margin floor percentage. NEVER sets or applies a price — if Joshua wants to change a price, he must give the exact number and confirm via propose_price.
+- shipping_plan {"action":"summary|risk|decline","planId":"optional pending plan id to decline","weightLb":1.2,"category":"optional category","fragile":false} : read today's Shippo/eBay shipping label plans, unshipped orders missing weight/box size, and daily label cap; estimate shipping risk profile; or decline a pending plan to keep it manual. Buys nothing.
+- propose_shipping_label {"planId":"optional pending shipping plan id","orderId":"optional eBay marketplace order id"} : prepare ONE Confirm card to buy a pending Shippo shipping label and upload tracking to eBay. Refuses non-buyable estimates and cap overages; nothing is bought until Josh presses Confirm.
+- ebay_sold_link {"query":"optional search words","sku":"optional stock sku","intakeId":"optional Lounge draft id","card":{"player":"...","set":"...","cardNumber":"..."}} : build the read-only "See sold on eBay" link (eBay Sold & Completed filter, plus card grade links when a card is given) so Joshua can check real sold listings himself. Never sets a price.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
@@ -638,7 +754,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
-- weekly_mission {} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status. Never approves or posts on its own; returns a button to open /mission.
+- weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
 - start_book_draft {"kind":"ornament_checklist|diecast_checklist|reseller_logbook|inventory_tracker"} : prepare a low-content book from observed inventory and wait for confirmation before saving; never upload to KDP.
 - make_manual_promo_draft {"sku":"...","target":"collector group|Facebook Marketplace"} : create editable copy from real saved product fields only; never post it.
@@ -3233,11 +3349,16 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     };
   }
   if (name === "propose_price") {
+    const blockedSource = rejectedNonOwnerPrice(a.priceSource);
+    if (blockedSource) return { result: { error: blockedSource } };
     const price = num(a.price);
     if (!Number.isFinite(price) || price <= 0)
       return { result: { error: "The price must be a number above 0." } };
     const p = (await deps.listProducts()).find((x) => x.sku === String(a.sku));
     if (!p) return { result: { error: "No item with that sku. Search first." } };
+    if (isBlockedItem(p)) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
     const to = Math.round(price * 100) / 100;
     return {
       result: { ok: true, note: "Confirm card shown to Josh." },
@@ -3353,6 +3474,52 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     };
   }
   if (name === "weekly_mission") {
+    const action = String(a.action || "read").trim().toLowerCase();
+    if (!["read", "approve", "decline"].includes(action)) {
+      return { result: { error: 'Choose action: "read", "approve", or "decline".' } };
+    }
+    if (action === "approve") {
+      if (!deps.approveWeeklyMission) {
+        return {
+          result: { error: "Approving the weekly mission is not wired right now. Open /mission to tap Approve." },
+          links: [{ label: "Open Weekly Mission", path: "/mission" }],
+        };
+      }
+      const approved = await deps.approveWeeklyMission();
+      return {
+        result: {
+          ok: true,
+          action: "approve",
+          weekStart: approved?.mission?.weekStart || approved?.record?.weekStart || null,
+          title: approved?.mission?.title || null,
+          status: approved?.record?.status || "approved",
+          boardSynced: Boolean(approved?.boardSynced),
+          drafts: approved?.drafts || approved?.record?.drafts || null,
+          message: approved?.message || "Weekly mission approved. Drafts only — nothing was listed or posted.",
+        },
+        links: [{ label: "Open Weekly Mission", path: "/mission" }],
+      };
+    }
+    if (action === "decline") {
+      if (!deps.declineWeeklyMission) {
+        return {
+          result: { error: "Declining the weekly mission is not wired right now. Open /mission to decline." },
+          links: [{ label: "Open Weekly Mission", path: "/mission" }],
+        };
+      }
+      const declined = await deps.declineWeeklyMission();
+      return {
+        result: {
+          ok: true,
+          action: "decline",
+          weekStart: declined?.mission?.weekStart || declined?.record?.weekStart || null,
+          title: declined?.mission?.title || null,
+          status: declined?.record?.status || "declined",
+          message: declined?.message || "Weekly mission declined. Nothing was drafted or posted.",
+        },
+        links: [{ label: "Open Weekly Mission", path: "/mission" }],
+      };
+    }
     let mission: any;
     let record: any = null;
     if (deps.getWeeklyMission) {
@@ -3998,6 +4165,731 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         summary: `Disconnect ${target.label} from Boss Listers. Listing, syncing, or posting through ${target.label} will stop until you sign in again.`,
       },
       links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+    };
+  }
+  if (name === "orders_list") {
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const orderId = String(a.orderId || a.id || "").trim();
+    if (orderId) {
+      let found: any = null;
+      if (deps.getOrderById) {
+        found = await deps.getOrderById(orderId);
+      }
+      if (!found) {
+        const recent = await deps.listOrders(new Date(nowMs - 180 * 86400000).toISOString());
+        found = recent.find(
+          (o: any) => String(o.id || "") === orderId || String(o.marketplace_order_id || "") === orderId,
+        ) || null;
+      }
+      if (!found) return { result: { error: "Order not found in the connected order records." } };
+      const summary = summarizeOrders([found], { limit: 1 });
+      return {
+        result: {
+          order: summary.orders[0],
+          note: "Read-only order lookup. Use propose_order_update to save tracking, carrier, status, or notes after Confirm.",
+        },
+        links: [{ label: "Open Orders", path: "/orders" }],
+      };
+    }
+    const days = Math.min(Math.max(Number(a.days) || 30, 1), 180);
+    const sinceIso = new Date(nowMs - days * 86400000).toISOString();
+    const fetched = await deps.listOrders(sinceIso);
+    const summary = summarizeOrders(fetched, {
+      status: a.status,
+      marketplace: a.marketplace,
+      search: a.search,
+      limit: a.limit,
+    });
+    return {
+      result: {
+        days,
+        ...summary,
+        note: "Real connected order records only. Use shipping_plan to inspect Shippo rates or propose_order_update to save tracking/status after Confirm.",
+      },
+      links: [{ label: "Open Orders", path: "/orders" }],
+    };
+  }
+  if (name === "propose_order_update") {
+    const orderId = String(a.orderId || a.id || "").trim();
+    if (!orderId) return { result: { error: "Give the exact orderId to update. Search orders_list first." } };
+    const checked = validateOrderUpdate(a);
+    if (!checked.ok) return { result: { error: checked.error } };
+    const nowMs = deps.now ? deps.now() : Date.now();
+    let order: any = deps.getOrderById ? await deps.getOrderById(orderId) : null;
+    if (!order) {
+      const recent = await deps.listOrders(new Date(nowMs - 180 * 86400000).toISOString());
+      order = recent.find(
+        (o: any) => String(o.id || "") === orderId || String(o.marketplace_order_id || "") === orderId,
+      ) || null;
+    }
+    if (!order) return { result: { error: "Order not found in your records. Check orders_list first." } };
+    const targetId = String(order.id || orderId);
+    const displayId = String(order.marketplace_order_id || targetId);
+    const parts = Object.entries(checked.changes).map(([k, v]) => `${k.replace(/_/g, " ")} = ${v == null ? "cleared" : String(v)}`);
+    return {
+      result: {
+        ok: true,
+        orderId: targetId,
+        marketplaceOrderId: order.marketplace_order_id || null,
+        changes: checked.changes,
+        note: "Confirm card shown to Josh. Nothing changed on this order yet.",
+      },
+      action: {
+        type: "order_update",
+        orderId: targetId,
+        marketplaceOrderId: order.marketplace_order_id || null,
+        marketplace: String(order.marketplace || "unknown"),
+        changes: checked.changes,
+        summary: `Update order ${displayId} (${order.marketplace || "order"}): ${parts.join(", ")}. Saved locally in BossListers.`,
+      },
+      links: [{ label: "Open Orders", path: "/orders" }],
+    };
+  }
+  if (name === "sales_profit_summary") {
+    const action = String(a.action || "summary").trim().toLowerCase();
+    if (!["summary", "missing_costs", "confirm_match", "reject_match"].includes(action)) {
+      return { result: { error: 'Choose action: "summary", "missing_costs", "confirm_match", or "reject_match".' } };
+    }
+    if (action === "missing_costs") {
+      const [products, buyList] = await Promise.all([
+        deps.listProducts(),
+        deps.readBuyList ? deps.readBuyList().catch(() => []) : Promise.resolve([]),
+      ]);
+      const missing = missingCostProducts(products);
+      const items = missing.slice(0, 30).map((p: any) => ({
+        sku: p.sku,
+        title: p.title,
+        price: Number(p.price) || null,
+        cost: p.cost ?? null,
+        suggested: suggestCostFor(p, buyList),
+      }));
+      return {
+        result: {
+          count: missing.length,
+          items,
+          truncated: missing.length > items.length,
+          note: "Items missing what you paid (products.cost). Use set_item_cost with the real cost Joshua paid.",
+        },
+        links: [{ label: "Open Costs", path: "/costs" }],
+      };
+    }
+    if (action === "confirm_match" || action === "reject_match") {
+      const matchId = String(a.id || "").trim();
+      if (!matchId) return { result: { error: "Give the unsure sale match id first." } };
+      if (!deps.decideSaleMatch) {
+        return { result: { error: "Sale match confirmation is not wired right now." } };
+      }
+      const decision = action === "confirm_match" ? "confirm" : "reject";
+      const decided = await deps.decideSaleMatch(matchId, decision);
+      return {
+        result: {
+          ok: true,
+          id: matchId,
+          decision,
+          ...decided,
+          note: `Recorded your ${decision} decision for unsure eBay sale match ${matchId}. Nothing was listed or sent.`,
+        },
+        links: [{ label: "Open Costs", path: "/costs" }],
+      };
+    }
+    if (!deps.loadTrueProfit) {
+      return {
+        result: { error: "True profit summary is not wired right now." },
+        links: [{ label: "Open Costs", path: "/costs" }],
+      };
+    }
+    const days = a.days ? Math.min(Math.max(Number(a.days), 1), 120) : undefined;
+    const profit = await deps.loadTrueProfit(days ? { days } : undefined);
+    return {
+      result: {
+        ok: true,
+        financeStatus: profit.financeStatus,
+        financeDetail: profit.financeDetail,
+        weeks: (profit.weeks || []).slice(0, 8),
+        sales: (profit.sales || []).slice(0, 20),
+        unsure: profit.unsure || [],
+        note: "Cached true profit ledger (no live eBay calls). Sales missing fees or item costs are marked incomplete, never guessed.",
+      },
+      links: [{ label: "Open Costs", path: "/costs" }],
+    };
+  }
+  if (name === "set_item_cost") {
+    const blockedSource = rejectedNonOwnerPrice(a.costSource || a.priceSource);
+    if (blockedSource) {
+      return { result: { error: "Only save the real cost Joshua actually paid — never guess or use comps as cost." } };
+    }
+    const parsed = parseCost(a.cost);
+    if (!parsed.ok) return { result: { error: parsed.error } };
+    if (!deps.setItemCost) return { result: { error: "Saving item costs is not wired right now." } };
+    const skuList: string[] = Array.isArray(a.skus)
+      ? a.skus.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+      : a.sku
+        ? [String(a.sku).trim()]
+        : [];
+    if (!skuList.length) return { result: { error: "Give sku or skus and the real cost Joshua paid." } };
+    if (skuList.length === 1) {
+      const updated = await deps.setItemCost(skuList[0], parsed.cost);
+      if (!updated) return { result: { error: `Unknown SKU: ${skuList[0]}` } };
+      return {
+        result: {
+          ok: true,
+          sku: skuList[0],
+          cost: parsed.cost,
+          item: { sku: updated.sku, title: updated.title, cost: updated.cost, price: updated.price },
+          note: "Saved local item cost (products.cost). Nothing was listed, posted, or repriced.",
+        },
+        links: [{ label: "Open Costs", path: "/costs" }],
+      };
+    }
+    let updatedCount = 0;
+    const errors: Array<{ sku: string; error: string }> = [];
+    for (const sku of skuList.slice(0, 100)) {
+      try {
+        const saved = await deps.setItemCost(sku, parsed.cost);
+        if (saved) updatedCount += 1;
+        else errors.push({ sku, error: "Unknown SKU" });
+      } catch (err: any) {
+        errors.push({ sku, error: err?.message || "Could not save" });
+      }
+    }
+    return {
+      result: {
+        ok: updatedCount > 0,
+        cost: parsed.cost,
+        updated: updatedCount,
+        errors,
+        note: "Saved local item costs (products.cost). Nothing was listed, posted, or repriced.",
+      },
+      links: [{ label: "Open Costs", path: "/costs" }],
+    };
+  }
+  if (name === "stock_counts_and_sync_status") {
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const [products, syncRaw] = await Promise.all([
+      deps.listProducts().catch(() => []),
+      deps.getStockSyncStatus
+        ? deps.getStockSyncStatus().catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const counts = summarizeStockCounts(products, syncRaw?.marketplaceInventoryCounts || null);
+    const sync = syncRaw
+      ? formatSyncStatusPayload({
+          lastSync: syncRaw.lastSync,
+          syncHistory: syncRaw.syncHistory,
+          marketplaceInventoryCounts: syncRaw.marketplaceInventoryCounts,
+          schedule: syncRaw.schedule,
+          localReport: syncRaw.localReport,
+          nowMs,
+        })
+      : {
+          lastSync: null,
+          marketplaceInventoryCounts: counts.marketplaceInventoryCounts,
+          schedule: null,
+          syncHistory: [],
+          localSyncReport: null,
+          localSyncReportLine: "Sync status store is not wired right now.",
+        };
+    return {
+      result: {
+        ok: true,
+        counts,
+        ...sync,
+        note: "Read-only stock counts and sync status. Use run_stock_sync to run an inbound stock sync now.",
+      },
+      links: [
+        { label: "Open Stock", path: "/stock" },
+        { label: "Open Inventory", path: "/inventory" },
+      ],
+    };
+  }
+  if (name === "run_stock_sync") {
+    const site = String(a.site || "ebay").trim().toLowerCase();
+    if (!SYNC_SITES.has(site)) {
+      return { result: { error: 'Choose site: "ebay", "shopify", "whatnot", or "all".' } };
+    }
+    const dryRun = Boolean(a.dryRun);
+    const results: Record<string, any> = {};
+    const runOne = async (target: "ebay" | "shopify" | "whatnot") => {
+      if (target === "ebay") {
+        if (!deps.runEbayStockSync) return { ok: false, error: "eBay stock sync is not wired right now." };
+        const run = await deps.runEbayStockSync({ dryRun, trigger: "manual" });
+        const sr = run?.syncResult || run || {};
+        return {
+          ok: true,
+          site: "ebay",
+          dryRun,
+          itemsSeen: run?.itemsSeen ?? 0,
+          created: sr.created ?? 0,
+          updated: sr.updated ?? 0,
+          skipped: sr.skipped ?? 0,
+          errors: Array.isArray(sr.errors) ? sr.errors.length : Number(sr.errors || 0),
+          conflicts: Array.isArray(sr.conflicts) ? sr.conflicts.length : Number(sr.conflicts || 0),
+          message: dryRun
+            ? `eBay dry run: would create ${sr.created ?? 0} and update ${sr.updated ?? 0} products (nothing written).`
+            : `Synced eBay stock: ${sr.created ?? 0} created, ${sr.updated ?? 0} updated, ${sr.skipped ?? 0} skipped.`,
+        };
+      }
+      if (target === "shopify") {
+        if (dryRun) {
+          return {
+            ok: false,
+            site: "shopify",
+            error: "Shopify inbound sync does not have a dry-run mode; pass dryRun:false to sync Shopify stock into BossListers.",
+          };
+        }
+        if (!deps.runShopifyStockSync) return { ok: false, error: "Shopify stock sync is not wired right now." };
+        const run = await deps.runShopifyStockSync({ trigger: "manual" });
+        return {
+          ok: true,
+          site: "shopify",
+          dryRun: false,
+          itemsSeen: run?.itemsSeen ?? 0,
+          created: run?.created ?? 0,
+          updated: run?.updated ?? 0,
+          skipped: run?.skipped ?? 0,
+          errors: Array.isArray(run?.errors) ? run.errors.length : Number(run?.errors || 0),
+          message: run?.empty
+            ? "No products found in Shopify store."
+            : `Synced Shopify stock: ${run?.created ?? 0} created, ${run?.updated ?? 0} updated.`,
+        };
+      }
+      if (!deps.runWhatnotStockSync) return { ok: false, error: "Whatnot stock sync is not wired right now." };
+      const run = await deps.runWhatnotStockSync({ trigger: "manual" });
+      return {
+        ok: true,
+        site: "whatnot",
+        ...run,
+        message: run?.skipped === "disabled_by_default"
+          ? "Whatnot tenant inventory sync is disabled by default on this server."
+          : `Synced Whatnot stock: ${run?.ordersApplied ?? 0} orders applied, ${run?.whatnotUpdated ?? 0} Whatnot updates.`,
+      };
+    };
+
+    if (site === "all") {
+      for (const target of ["ebay", "shopify"] as const) {
+        try {
+          results[target] = await runOne(target);
+        } catch (err: any) {
+          results[target] = { ok: false, site: target, error: err?.message || `${target} sync failed.` };
+        }
+      }
+      if (deps.runWhatnotStockSync) {
+        try {
+          results.whatnot = await runOne("whatnot");
+        } catch (err: any) {
+          results.whatnot = { ok: false, site: "whatnot", error: err?.message || "whatnot sync failed." };
+        }
+      }
+      const anyOk = Object.values(results).some((r: any) => r?.ok);
+      return {
+        result: {
+          ok: anyOk,
+          site: "all",
+          dryRun,
+          results,
+          note: dryRun ? "Dry run only; nothing written." : "Inbound stock sync finished. No listings were published live.",
+        },
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    }
+
+    try {
+      const single = await runOne(site as "ebay" | "shopify" | "whatnot");
+      return {
+        result: single,
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    } catch (err: any) {
+      return {
+        result: { ok: false, site, error: err?.message || `${site} stock sync failed.` },
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    }
+  }
+  if (name === "propose_outbound_stock_sync") {
+    const site = String(a.site || "").trim().toLowerCase();
+    if (!OUTBOUND_SYNC_SITES.has(site)) {
+      return { result: { error: 'Choose site: "facebook", "instagram", or "shopify".' } };
+    }
+    const sku = String(a.sku || "").trim();
+    if (!sku) return { result: { error: "Give the exact stock sku to sync outbound." } };
+    const product = (await deps.listProducts()).find((p) => p.sku === sku);
+    if (!product) return { result: { error: `No saved item with SKU "${sku}". Search inventory first.` } };
+    if (isBlockedItem(product)) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    if (Boolean(a.dryRun)) {
+      if (!deps.previewOutboundStockSync) {
+        return {
+          result: {
+            ok: true,
+            dryRun: true,
+            site,
+            sku: product.sku,
+            title: product.title || product.sku,
+            note: "Dry-run preview only; nothing was posted live.",
+          },
+        };
+      }
+      const preview = await deps.previewOutboundStockSync(site as "facebook" | "instagram" | "shopify", product);
+      return {
+        result: {
+          ok: true,
+          dryRun: true,
+          site,
+          sku: product.sku,
+          title: product.title || product.sku,
+          listing: preview,
+          note: `Dry-run successful — nothing was posted to ${site}. Call again without dryRun to show a Confirm card.`,
+        },
+      };
+    }
+    const siteLabel = site === "facebook" ? "Facebook Marketplace" : site === "instagram" ? "Instagram Shop" : "Shopify";
+    return {
+      result: {
+        ok: true,
+        site,
+        sku: product.sku,
+        title: product.title || product.sku,
+        note: `Confirm card shown to Josh. Nothing has been pushed live to ${siteLabel} yet.`,
+      },
+      action: {
+        type: "outbound_stock_sync",
+        site: site as "facebook" | "instagram" | "shopify",
+        sku: product.sku,
+        title: product.title || product.sku,
+        summary: `Push stock item “${product.title || product.sku}” (${product.sku}) live to ${siteLabel}.`,
+      },
+      links: [{ label: "Open Stock", path: "/stock" }],
+    };
+  }
+  if (name === "stock_alerts") {
+    const action = String(a.action || "list").trim().toLowerCase();
+    const alertActions = new Set(["mark_read", "mark_unread", "mark_all_read", "archive", "restore", "clear_read", "send_pending_email"]);
+    if (action === "list") {
+      if (!deps.listStockAlerts) return { result: { error: "Stock alerts are not wired right now." } };
+      const data = await deps.listStockAlerts();
+      return {
+        result: {
+          ok: true,
+          unreadCount: data.unreadCount,
+          alerts: (data.alerts || []).slice(0, 30),
+        },
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    }
+    if (action === "settings") {
+      if (!deps.getStockAlertSettings) return { result: { error: "Stock alert settings are not wired right now." } };
+      const data = await deps.getStockAlertSettings();
+      return {
+        result: {
+          ok: true,
+          settings: data.settings || { threshold: DEFAULT_STOCK_ALERT_THRESHOLD, email_enabled: false },
+          emailAvailable: Boolean(data.emailAvailable),
+        },
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    }
+    if (action === "update_settings") {
+      const checked = validateThreshold(a.threshold);
+      if (!checked.ok) return { result: { error: checked.error } };
+      const emailEnabled = a.emailEnabled === true || a.email_enabled === true;
+      if (!deps.updateStockAlertSettings) return { result: { error: "Stock alert settings are not wired right now." } };
+      const saved = await deps.updateStockAlertSettings({ threshold: checked.threshold, email_enabled: emailEnabled });
+      return {
+        result: {
+          ok: true,
+          settings: saved.settings,
+          emailAvailable: Boolean(saved.emailAvailable),
+          note: `Saved low-stock alert threshold (${checked.threshold}) and refreshed alerts.`,
+        },
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    }
+    if (alertActions.has(action)) {
+      if (!deps.updateStockAlert) return { result: { error: "Stock alert actions are not wired right now." } };
+      const updated = await deps.updateStockAlert({ action, id: a.id ? String(a.id).trim() : undefined });
+      return {
+        result: { ok: true, action, ...updated },
+        links: [{ label: "Open Stock", path: "/stock" }],
+      };
+    }
+    return {
+      result: {
+        error: 'Choose action: "list", "settings", "update_settings", "mark_read", "mark_unread", "mark_all_read", "archive", "restore", or "clear_read".',
+      },
+    };
+  }
+  if (name === "repricing_suggestions") {
+    const action = String(a.action || "list").trim().toLowerCase();
+    // Hard safety rule: repricing is SUGGESTIONS ONLY. Never set or apply a price here.
+    if (["approve", "apply", "accept", "set_price", "set", "auto", "auto_apply"].includes(action)) {
+      return {
+        result: {
+          error:
+            "Repricing is suggestions only — Buddy never sets a price automatically. Tell Joshua the suggested number; if Joshua gives the exact price he wants, use propose_price so he sees the Confirm card first.",
+        },
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+      };
+    }
+    if (action === "configure_margin") {
+      const marginPct = Number(a.marginPct);
+      if (!validMargin(marginPct)) {
+        return { result: { error: "Minimum margin must be a number from 0 to 99.99 (up to 2 decimal places)." } };
+      }
+      if (!deps.configureRepricingMargin) {
+        return { result: { error: "Repricing margin floor setup is only available to the workspace owner right now." } };
+      }
+      await deps.configureRepricingMargin(marginPct);
+      return {
+        result: {
+          ok: true,
+          marginPct,
+          note: `Saved minimum margin floor at ${marginPct}%. No listing prices were changed.`,
+        },
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+      };
+    }
+    if (action === "decline") {
+      const proposalId = String(a.id || a.proposalId || "").trim();
+      if (!proposalId) return { result: { error: "Give the exact repricing suggestion id to decline." } };
+      if (!deps.declineRepricingSuggestion) {
+        return { result: { error: "Declining repricing suggestions is only available to the workspace owner right now." } };
+      }
+      const res = await deps.declineRepricingSuggestion(proposalId);
+      return {
+        result: {
+          ok: true,
+          id: proposalId,
+          state: res?.state || "declined",
+          note: "Repricing suggestion declined. No price was changed.",
+        },
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+      };
+    }
+    if (action !== "list" && action !== "read") {
+      return { result: { error: 'Choose action: "list", "decline", or "configure_margin". Prices are suggestions only.' } };
+    }
+    if (!deps.getRepricingSnapshot) {
+      return {
+        result: {
+          error: "Repricing suggestions are not wired for this account right now.",
+          suggestOnlyPolicy:
+            "Suggestions only — Buddy never sets a price without Joshua giving the exact number and confirming the Confirm card.",
+        },
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+      };
+    }
+    const snapshot = await deps.getRepricingSnapshot();
+    const formatted = formatRepricingSuggestions(snapshot, { sku: a.sku });
+    return {
+      result: {
+        ok: true,
+        ...formatted,
+      },
+      links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+    };
+  }
+  if (name === "shipping_plan") {
+    const action = String(a.action || "summary").trim().toLowerCase();
+    if (action === "risk") {
+      const weightLb = a.weightLb == null || a.weightLb === "" ? null : Number(a.weightLb);
+      const shipping = estimateShippingRisk({
+        weightLb: weightLb != null && Number.isFinite(weightLb) ? weightLb : null,
+        category: String(a.category || ""),
+        fragile: Boolean(a.fragile),
+        dimensions: a.dimensions && typeof a.dimensions === "object" ? a.dimensions : null,
+      });
+      return {
+        result: {
+          ok: true,
+          shipping,
+          note: "Estimated shipping profile and risk only. No label was priced or bought.",
+        },
+        links: [{ label: "Open Orders", path: "/orders" }],
+      };
+    }
+    if (action === "decline") {
+      const planId = String(a.planId || a.id || "").trim();
+      if (!planId) return { result: { error: "Give the exact pending shipping planId to decline." } };
+      if (!deps.declineShippingPlan) {
+        return { result: { error: "Declining shipping plans is only available to the workspace owner right now." } };
+      }
+      const res = await deps.declineShippingPlan(planId);
+      return {
+        result: {
+          ok: true,
+          planId,
+          state: res?.state || "declined",
+          note: "Shipping plan declined. Nothing was bought; ship that order manually.",
+        },
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+      };
+    }
+    if (action !== "summary" && action !== "list" && action !== "read") {
+      return { result: { error: 'Choose action: "summary", "risk", or "decline".' } };
+    }
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const [planData, orders, products] = await Promise.all([
+      deps.getShippingPlanSnapshot ? deps.getShippingPlanSnapshot().catch(() => null) : Promise.resolve(null),
+      deps.listOrders(new Date(nowMs - 30 * 86400000).toISOString()).catch(() => []),
+      deps.listProducts().catch(() => []),
+    ]);
+    const summary = summarizeShippingPlans({
+      snapshot: planData?.snapshot || null,
+      orders,
+      products,
+      dailyLabelCap: planData?.dailyLabelCap ?? null,
+      spentToday: planData?.spentToday ?? 0,
+    });
+    return {
+      result: {
+        ok: true,
+        ...summary,
+      },
+      links: [
+        { label: "Open Buddy Live", path: "/buddy-live" },
+        { label: "Open Orders", path: "/orders" },
+      ],
+    };
+  }
+  if (name === "propose_shipping_label") {
+    if (!deps.getShippingPlanSnapshot) {
+      return {
+        result: { error: "Shipping label plans are only available to the workspace owner right now." },
+        links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+      };
+    }
+    const planId = String(a.planId || a.id || "").trim();
+    const orderId = String(a.orderId || a.marketplaceOrderId || "").trim();
+    if (!planId && !orderId) {
+      return { result: { error: "Give planId or orderId from shipping_plan first." } };
+    }
+    const planData = await deps.getShippingPlanSnapshot();
+    const summary = summarizeShippingPlans({
+      snapshot: planData?.snapshot || null,
+      dailyLabelCap: planData?.dailyLabelCap ?? null,
+      spentToday: planData?.spentToday ?? 0,
+    });
+    const match = summary.plans.find(
+      (p: any) =>
+        (planId && String(p.id || "") === planId) ||
+        (orderId && String(p.marketplaceOrderId || "") === orderId),
+    );
+    if (!match) {
+      return { result: { error: "No matching shipping plan found for today. Check shipping_plan first." } };
+    }
+    if (match.state !== "pending") {
+      return { result: { error: `That shipping plan is already ${match.state}. Nothing was bought.` } };
+    }
+    if (match.estimated || !match.rateId) {
+      return {
+        result: {
+          error: "That plan is an estimate from past eBay labels, not a buyable Shippo rate. Connect Shippo to buy labels.",
+        },
+      };
+    }
+    const cost = Number(match.labelCost);
+    if (
+      summary.dailyLabelCap != null &&
+      Number.isFinite(cost) &&
+      summary.spentToday + cost > summary.dailyLabelCap
+    ) {
+      return {
+        result: {
+          error: `Buying this $${cost.toFixed(2)} label would pass today's $${summary.dailyLabelCap.toFixed(2)} daily label cap (already spent $${summary.spentToday.toFixed(2)}). Raise the cap with set_label_cap first if you want to buy it.`,
+        },
+      };
+    }
+    const carrierLabel = [match.carrier, match.rateService].filter(Boolean).join(" ") || "Shippo label";
+    const costText = Number.isFinite(cost) ? `$${cost.toFixed(2)}` : "the quoted rate";
+    return {
+      result: {
+        ok: true,
+        planId: match.id,
+        marketplaceOrderId: match.marketplaceOrderId,
+        carrier: carrierLabel,
+        labelCost: Number.isFinite(cost) ? cost : null,
+        note: "Confirm card shown to Josh. No label has been bought yet.",
+      },
+      action: {
+        type: "shipping_decision",
+        id: String(match.id),
+        decision: "approve",
+        marketplaceOrderId: match.marketplaceOrderId,
+        carrier: carrierLabel,
+        labelCost: Number.isFinite(cost) ? cost : null,
+        summary: `Buy ${carrierLabel} shipping label for order ${match.marketplaceOrderId || match.id} at ${costText} via Shippo and upload tracking to eBay.`,
+      },
+      links: [{ label: "Open Buddy Live", path: "/buddy-live" }],
+    };
+  }
+  if (name === "ebay_sold_link") {
+    let query = String(a.query || "").trim();
+    let sourceLabel = "search";
+    let matchedSku: string | null = null;
+    let matchedIntakeId: string | null = null;
+    let liveEbayUrl: string | null = null;
+    let savedGradeLinks: Array<{ label: string; soldUrl: string; priceChartingUrl?: string | null }> = [];
+    let cardInfo: any = a.card && typeof a.card === "object" ? a.card : null;
+
+    if (!query && a.sku) {
+      const sku = String(a.sku).trim();
+      const product: any = (await deps.listProducts()).find((p) => p.sku === sku) || null;
+      if (!product) return { result: { error: `No saved item with SKU "${sku}". Search inventory first.` } };
+      query = String(product.title || product.sku || "").trim();
+      sourceLabel = "stock";
+      matchedSku = product.sku;
+      if (product.ebay_listing_id && /^\d{6,20}$/.test(String(product.ebay_listing_id))) {
+        liveEbayUrl = `https://www.ebay.com/itm/${String(product.ebay_listing_id)}`;
+      }
+    } else if (!query && (a.intakeId || a.id)) {
+      const id = String(a.intakeId || a.id).trim();
+      if (!deps.listLoungeItems) return { result: { error: "The Buddy Lounge is not available right now." } };
+      const item = (await deps.listLoungeItems()).find((entry) => entry.id === id) || null;
+      if (!item) return { result: { error: "No such Lounge draft. Search the Lounge first." } };
+      query = String(item.draft?.title || item.sku || "").trim();
+      sourceLabel = "lounge";
+      matchedIntakeId = item.id;
+      if (item.ebayListing?.url) liveEbayUrl = item.ebayListing.url;
+      else if (item.ebayListing?.id) liveEbayUrl = `https://www.ebay.com/itm/${item.ebayListing.id}`;
+      if (!cardInfo && item.draft?.card && typeof item.draft.card === "object") {
+        cardInfo = item.draft.card;
+      }
+      if (Array.isArray(item.price?.grades)) {
+        savedGradeLinks = item.price.grades
+          .filter((g: any) => g && g.sold)
+          .map((g: any) => ({
+            label: String(g.label || "Grade"),
+            soldUrl: String(g.sold),
+            priceChartingUrl: g.priceCharting ? String(g.priceCharting) : null,
+          }));
+      }
+    }
+
+    const gradeLinks = savedGradeLinks.length ? savedGradeLinks : buildCardGradeSoldLinks(cardInfo);
+    if (!query && gradeLinks.length && gradeLinks[0].soldUrl) {
+      query = String((gradeLinks[0] as any).query || [cardInfo?.year, cardInfo?.set, cardInfo?.player, cardInfo?.cardNumber].filter(Boolean).join(" ")).trim();
+      sourceLabel = "card";
+    }
+    const soldUrl = buildEbaySoldLink(query);
+    if (!soldUrl) {
+      return { result: { error: "Give a query, stock sku, Lounge intakeId, or card details to build the eBay sold link." } };
+    }
+    return {
+      result: {
+        ok: true,
+        source: sourceLabel,
+        query: query.slice(0, 80),
+        sku: matchedSku,
+        intakeId: matchedIntakeId,
+        soldUrl,
+        searchUrl: buildEbaySearchLink(query),
+        priceChartingUrl: cardInfo ? buildPriceChartingLink(query) : null,
+        liveEbayUrl,
+        gradeLinks: gradeLinks.length ? gradeLinks : undefined,
+        note: "Opens eBay's Sold & Completed filter so you can check real sold prices yourself. No price was set.",
+      },
     };
   }
   if (name === "open_page") {
