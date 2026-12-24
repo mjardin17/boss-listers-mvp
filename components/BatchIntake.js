@@ -159,6 +159,15 @@ export default function BatchIntake() {
     return "";
   }
 
+  // The draft is already live, so this only ties its stock item to the listing. Nothing is posted.
+  async function addToStock(id) {
+    const data = await sendJson("/api/intake/ebay-post", { id });
+    if (!data.ok) return data.error || "No answer came back. Try again.";
+    setOpen((cur) => (cur?.id === id ? data.item : cur));
+    await load();
+    return "";
+  }
+
   async function startFrom(m) {
     const res = await authedFetch("/api/intake/matches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: open.id, itemId: m.itemId, match: m }) }).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) : {};
@@ -228,7 +237,7 @@ export default function BatchIntake() {
                 <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                   {item.status === "needs_ok" && <button type="button" onClick={() => decide(item.id, "approve")} style={{ background: GREEN, color: "#0d1a12", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontWeight: 600 }}>{item.stage === "review" ? "Approve" : "Looks right, keep going"}</button>}
                   {item.status === "stuck" && <button type="button" onClick={() => decide(item.id, "retry")} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer" }}>Try again</button>}
-                  {item.ebayListing && <ListedOnEbay listing={item.ebayListing} />}
+                  {item.ebayListing && <ListedOnEbay listing={item.ebayListing} onAddToStock={() => addToStock(item.id)} />}
                   {item.status === "approved" && !item.ebayListing && <button type="button" onClick={() => { openDraft(item); loadPreview(item.id); }} style={{ background: AMBER, color: "#1a1206", border: 0, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontWeight: 600 }}>See what eBay will show</button>}
                   {["needs_ok", "stuck"].includes(item.status) && <button type="button" onClick={() => decide(item.id, "reject")} style={{ background: "transparent", color: MUTED, border: `1px solid ${MUTED}`, borderRadius: 6, padding: "6px 10px", cursor: "pointer" }}>Reject</button>}
                 </div>
@@ -246,7 +255,7 @@ export default function BatchIntake() {
             </div>
             <p style={{ color: MUTED, fontSize: 13, margin: "6px 0 12px" }}>{(STATUS[open.status] || [""])[0]} · {open.photos.length} photos{open.price?.suggested ? ` · Suggested $${open.price.suggested}` : ""}</p>
             {open.ebayListing
-              ? <p style={{ margin: "0 0 14px" }}><ListedOnEbay listing={open.ebayListing} /></p>
+              ? <div style={{ margin: "0 0 14px" }}><ListedOnEbay listing={open.ebayListing} onAddToStock={() => addToStock(open.id)} /></div>
               : preview && <EbayDraftPreview key={open.id} data={preview.data} error={preview.error} onUseShipping={(policyId) => saveShipping(open.id, policyId)} onPost={(check) => postToEbay(open.id, check)} />}
             <div style={{ display: "grid", gap: 10 }}>
               {open.photos.map((src, n) => <img key={src + n} src={src} alt={`${open.draft.title || "Item"} photo ${n + 1}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />)}

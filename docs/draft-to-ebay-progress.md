@@ -42,16 +42,29 @@ Connector changes made for this (`lib/channels/apiConnectors.js`):
 - A policy that charges by weight is a problem, because drafts have no weight. No weight is guessed.
 - The older posting paths still use the first policy eBay returns.
 
+**Step 4: sync link** (`lib/intake/ebayStockLink.ts`)
+- Right after a post, the draft's stock row (same SKU) gets `ebay_listing_id` and `last_ebay_quantity` 1, and goes from
+  `draft` to `active`. It then shows as Listed on /stock, the stock sync counts it, and an eBay sale lowers it. The
+  sync's new-listing step sees the id is saved, so it makes no second item. If the row is missing, one is added.
+- The count is never raised. A count above 1 comes down to 1 (what eBay has), because the sync holds an item whose
+  count differs from eBay's while `ebayWritesEnabled` is false. The old count is written in the draft's log.
+- `published` is left alone, so the item is not put on the store.
+- If the link fails the listing stays live. The draft says "not in your stock count yet" with the reason and an
+  "Add to stock count" button. It calls the same `/api/intake/ebay-post`, which for a listed draft only links.
+  Drafts listed in Step 3 show the same button.
+- A stock row already tied to another eBay listing is left alone, and the draft says so.
+- A listed draft sent back through the Lounge no longer overwrites its stock row.
+- The row keeps the price it had. If the price was changed in Buddy after the draft was saved, /stock can show the old
+  price until "Sync eBay" is run.
+
 **Other sites**
-Nothing in this feature posts to another site or calls stock sync. Tests check this.
+Nothing in this feature posts to another site or starts a stock sync. Tests check this. Separately, the scheduled
+sync (`scripts/inventory-count-sync.js`) can create any new eBay listing on other connected sites while
+`channelCreateNewItems` and `whatnotCreateNewItems` are true in `config/inventory-sync.json`. That was there before
+this feature and works from eBay's live list, linked or not.
 
 ## NEXT
 
-**Step 4: sync link**
-- Link the draft's stock row (same SKU) to the new listing id, so the existing stock sync counts it. Until then the
-  sync's new-listing step holds the listing with "this SKU is already saved but not linked to the listing".
-- If the link can't be saved, the listing stays live and the draft says so, with a way to try again.
-- Drafts already listed in Step 3 need linking too; their id is in `ebayListing`.
-- Do not start a sync or touch other sites from here.
-
-Later: Step 5 variation listings. It must refuse drafts that already have `ebayListing`.
+**Step 5: variation listings**
+- It must refuse drafts that already have `ebayListing`.
+- Each choice needs its own stock row tied to the shared listing id, with its own `last_ebay_quantity`.

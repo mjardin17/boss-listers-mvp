@@ -6,6 +6,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { loadTsModule } = require("../scripts/helpers/load-ts");
+process.env.SUPABASE_URL = "https://db.test"; // the stock module reads these when it loads
+process.env.SUPABASE_SERVICE_ROLE_KEY = "service";
+const { planCounts, autoSteps } = require("../lib/inventoryCountPlan");
+const { planNewListings } = require("../lib/ebayNewListings");
+const { stockStage } = require("../lib/stockList");
 const auth = require("../lib/requireSession");
 const trial = require("../lib/trial/trialGate");
 
@@ -16,14 +21,27 @@ const draft = (id, over = {}, fields = {}) => ({
 });
 const reply = (body, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 
+const stockRow = (id, over = {}) => ({ tenant_id: "t1", sku: `IN-${id}`, title: "Red Line Camaro", price: 12.5, quantity: 1, status: "draft", published: false, ebay_listing_id: null, last_ebay_quantity: null, updated_at: "v1", ...over });
+
+/** The products table, as far as the stock module uses it. */
+function fakeProducts(state, url, method, body) {
+  if (state.dbDown) return reply({ message: "down" }, 500);
+  const is = (k) => url.searchParams.get(k)?.replace(/^eq\./, "");
+  if (method === "POST") { state.rows.push({ ...body, updated_at: "v1" }); return reply([body], 201); }
+  const found = state.rows.filter((r) => ["tenant_id", "sku", "updated_at"].every((k) => !is(k) || r[k] === is(k)));
+  if (method === "PATCH") found.forEach((r) => Object.assign(r, body));
+  return reply(found);
+}
+
 /** The parts of eBay the connector uses, remembering offers by SKU like the real one. */
 function fakeEbay() {
-  const state = { items: {}, offers: {}, calls: [], publishFails: [], shipping: [{ fulfillmentPolicyId: "FLAT", name: "Flat $5" }, { fulfillmentPolicyId: "FREE", name: "Free" }], listings: 0 };
+  const state = { items: {}, offers: {}, calls: [], publishFails: [], rows: [stockRow("a"), stockRow("b")], shipping: [{ fulfillmentPolicyId: "FLAT", name: "Flat $5" }, { fulfillmentPolicyId: "FREE", name: "Free" }], listings: 0 };
   const fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     const method = init.method || "GET";
     const body = typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : null;
     state.calls.push({ host: url.host, method, path: url.pathname, body });
+    if (url.host === "db.test" && url.pathname.endsWith("/rest/v1/products")) return fakeProducts(state, url, method, body);
     if (url.host === "db.test") return reply(url.pathname.includes("get_decrypted") ? "REFRESH" : []);
     assert.equal(url.host, "api.ebay.com", `no other site may be called: ${url}`);
     const p = url.pathname;
@@ -214,6 +232,88 @@ test("the saved shipping choice is used by the preview and the post, for that ac
   const broken = await s.look("a");
   assert.equal(broken.ready, false); // never quietly back to the default
   assert.match(broken.problems[0].text, /saved shipping choice could not be read/);
+});
+
+/** What the scheduled stock sync would do with these rows and this eBay count. */
+const syncWith = (rows, live) => autoSteps(planCounts({ products: rows, ebay: new Map(live), shopify: new Map() }));
+
+test("a posted draft is in the stock list, and its eBay sale lowers the count", async (t) => {
+  const s = setup(t, [draft("a")]);
+  const out = await s.post("a", (await s.look("a")).check);
+  assert.equal(out.body.item.ebayListing.inStock, true);
+  assert.equal(s.read("a").ebayListing.inStock, true);
+
+  const [row] = s.state.rows;
+  assert.deepEqual([row.ebay_listing_id, row.quantity, row.last_ebay_quantity, stockStage(row)], ["L-1", 1, 1, "listed"]);
+  assert.equal(row.published, false); // not put on the store either
+  assert.equal(s.state.rows.filter((r) => r.sku === "IN-a").length, 1);
+  assert.deepEqual([...new Set(s.state.calls.map((c) => c.host))].sort(), ["api.ebay.com", "db.test"]);
+
+  assert.deepEqual(syncWith([row], [["L-1", 1]]).apply, []);
+  const sold = syncWith([row], [["L-1", 0], ["other", 1]]);
+  assert.deepEqual([sold.apply[0].from, sold.apply[0].to, sold.held.length], [1, 0, 0]);
+  const live = { ebayListingId: "L-1", sku: "IN-a", title: row.title, quantity: 1 };
+  assert.deepEqual(planNewListings({ listings: [live], products: s.state.rows }), { add: [], held: [] });
+});
+
+test("if the stock list can't be saved the listing stays live, and trying again only links it", async (t) => {
+  const s = setup(t, [draft("a")]);
+  const { check } = await s.look("a");
+  s.state.dbDown = true;
+  const first = await s.post("a", check);
+  assert.equal(first.code, 200);
+  assert.deepEqual([first.body.item.ebayListing.id, first.body.item.ebayListing.inStock], ["L-1", false]);
+  assert.ok(first.body.item.ebayListing.stockError);
+
+  s.state.dbDown = false;
+  const ebayCalls = () => s.state.calls.filter((c) => c.host === "api.ebay.com").length;
+  const before = ebayCalls();
+  const again = await s.post("a");
+  assert.deepEqual([again.body.item.ebayListing.inStock, again.body.item.ebayListing.stockError], [true, null]);
+  assert.equal(ebayCalls(), before);
+  assert.equal(s.state.listings, 1);
+  assert.equal(s.mocks.record.mock.callCount(), 1);
+});
+
+test("drafts listed before this step can be linked, whatever state their stock row is in", async (t) => {
+  const listed = (id, over) => draft(id, { ebayListing: { id: `L-${id}`, url: "u", listedAt: "" }, ...over });
+  const s = setup(t, ["old", "gone", "many", "sold", "synced", "taken"].map((id) => listed(id)));
+  s.state.rows = [
+    stockRow("old"), stockRow("many", { quantity: 3 }), stockRow("sold", { quantity: 0 }),
+    stockRow("synced", { status: "out_of_stock", quantity: 0, ebay_listing_id: "L-synced", last_ebay_quantity: 0 }),
+    stockRow("taken", { status: "active", ebay_listing_id: "OTHER" }), stockRow("gone", { tenant_id: "t2" }),
+  ];
+  const link = async (id) => {
+    const { ebayListing, log } = (await s.post(id)).body.item;
+    const r = s.state.rows.find((x) => x.sku === `IN-${id}` && x.tenant_id === "t1");
+    return { ok: ebayListing.inStock, said: log.at(-1).text, row: [r.status, r.quantity, r.ebay_listing_id, r.last_ebay_quantity] };
+  };
+  assert.deepEqual((await link("old")).row, ["active", 1, "L-old", 1]);
+  assert.deepEqual((await link("gone")).row, ["active", 1, "L-gone", 1]); // no row of ours: one is added
+  assert.equal(s.state.rows.find((r) => r.tenant_id === "t2").ebay_listing_id, null);
+  const many = await link("many");
+  assert.deepEqual(many.row, ["active", 1, "L-many", 1]);
+  assert.match(many.said, /was 3/);
+  const sold = await link("sold");
+  assert.deepEqual(sold.row, ["out_of_stock", 0, "L-sold", 1]); // a count that dropped is never put back
+  assert.match(sold.said, /Check that listing/);
+  assert.deepEqual((await link("synced")).row, ["out_of_stock", 0, "L-synced", 0]);
+  const taken = await link("taken");
+  assert.equal(taken.ok, false);
+  assert.match(taken.said, /another eBay listing \(OTHER\)/);
+  assert.deepEqual(taken.row, ["active", 1, "OTHER", null]);
+  assert.equal(s.state.calls.filter((c) => c.host !== "db.test").length, 0);
+});
+
+test("sending a listed draft back through the Lounge leaves its stock row alone", async (t) => {
+  const s = setup(t, [draft("a", { stage: "draft", status: "queued", ebayListing: { id: "L-1", url: "u", listedAt: "", inStock: true } })]);
+  const { advanceItem } = loadTsModule("lib/intake/pipeline.ts");
+  t.mock.method(require("../lib/buddy/loungeActivity"), "postLoungeActivity", async () => {});
+  const saveDraft = t.mock.fn(async () => "IN-a");
+  const out = await advanceItem("t1", "a", { saveDraft });
+  assert.equal(saveDraft.mock.callCount(), 0);
+  assert.deepEqual([out.sku, out.stage], ["IN-a", "review"]);
+  assert.equal(s.read("a").ebayListing.id, "L-1");
 });
 
 test("the settings file stays out of git", () => {

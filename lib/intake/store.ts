@@ -54,7 +54,13 @@ export type IntakeItem = {
   manualPrice?: number | null;
   sku: string | null;
   /** Set once this draft is live on eBay. A draft that has it is never posted again. */
-  ebayListing?: { id: string; url: string; listedAt: string } | null;
+  ebayListing?: {
+    id: string; url: string; listedAt: string;
+    /** True once the stock row is tied to the listing, so the stock sync counts it. */
+    inStock?: boolean;
+    /** Why the last try to tie it failed. */
+    stockError?: string | null;
+  } | null;
   log: IntakeLog[];
   error: string | null;
   createdAt: string;

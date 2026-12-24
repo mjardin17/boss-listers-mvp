@@ -1,4 +1,5 @@
 // POST { id, check } -> puts one approved draft live on eBay. eBay only, no other site.
+// For a draft that is already live it only ties the stock item to the listing, if that is still missing.
 // `check` comes from the preview the seller confirmed (GET /api/intake/ebay-preview).
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getItem } from "../../../lib/intake/store";
