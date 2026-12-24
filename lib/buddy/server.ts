@@ -194,6 +194,19 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
       previewListingVideo({ listing, videoPath, tenantId, isOwner }),
     pollEbayListingVideo: ({ listing, idempotencyKey }: { listing: any; idempotencyKey?: string }) =>
       pollEbayListingVideoJob({ tenantId, listing, idempotencyKey, store: createVideoJobStore() }),
+    readSocialAccountChecks: () =>
+      require("../socialAccountProbes").readStoredAccountChecks({
+        env: process.env,
+        tenantId: process.env.PLATFORM_OWNER_TENANT_ID || tenantId,
+      }),
+    runSocialAccountChecks: isOwner
+      ? () =>
+          require("../socialAccountProbes").runPostingAccountChecks({
+            env: process.env,
+            userId,
+            tenantId,
+          })
+      : null,
     getConnectionHealth: () =>
       getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
     loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),

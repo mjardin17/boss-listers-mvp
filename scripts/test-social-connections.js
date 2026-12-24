@@ -20,6 +20,7 @@ test('scheduled social check marks an expired login red instead of stale/cannot_
     refresh: async () => ({ accessToken: 'fake-access', refreshToken: 'fake-refresh', expiresAt: 1_999_000_000_000 }),
     profileFetchers: { twitter: async () => { const e = new Error('HTTP 401 unauthorized'); e.statusCode = 401; throw e; } },
     saveHealth: async (row) => health.push(row),
+    runPostingChecks: async () => ({ ok: true, checked: 0, results: [] }),
   });
   assert.equal(result.ok, true);
   assert.equal(result.results.find((row) => row.platform === 'twitter').status, 'needs_reconnect');

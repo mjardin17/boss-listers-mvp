@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 193 | 57 | — | 46 | 90 |
+| Action routes in `pages/api/` | 194 | 58 | — | 46 | 90 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **219** | **57** | — | **49** | **113** |
+| **Total action routes** | **220** | **58** | — | **49** | **113** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **75**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **76**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -156,6 +156,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/buddy/memory` | GET, POST, DELETE | `pages/api/buddy/memory.js` | EXEMPT (buddy-runtime): Internal Buddy memory store read and written automatically by chat. |
 | `/api/buddy/offers` | GET, POST | `pages/api/buddy/offers.js` | MISSING (Step 6) — Create or toggle Best Offer auto-responder rules. |
 | `/api/buddy/photo` | POST | `pages/api/buddy/photo.ts` | MISSING (Step 2) — Photo-to-draft analysis (chat attachment flow exists; no direct Buddy tool yet). |
+| `/api/buddy/social-check` | GET, POST | `pages/api/buddy/social-check.js` | `social_account_checks` |
 | `/api/buddy/repeat-buyer-preference` | POST | `pages/api/buddy/repeat-buyer-preference.ts` | MISSING (Backlog) — Mark a repeat buyer as opted out. |
 | `/api/buddy/repricing` | GET, POST | `pages/api/buddy/repricing.js` | `repricing_suggestions` |
 | `/api/buddy/variation` | POST | `pages/api/buddy/variation.ts` | MISSING (Step 2) — Photo chunk analysis and variation grouping (handoff only; no Buddy tool yet). |
@@ -370,6 +371,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | --- | --- | --- |
 | `/api/intake/ebay-preview` | GET | `pages/api/intake/ebay-preview.ts` | `lounge_ebay_preview` |
 | `/api/buddy/connection-health` | GET | `pages/api/buddy/connection-health.js` | `connected_accounts_status` |
+| `/api/buddy/social-check` | GET | `pages/api/buddy/social-check.js` | `social_account_checks` |
 | `/api/signin/sites` | GET | `pages/api/signin/sites.js` | `signin_checklist` |
 | `/api/orders` | GET | `pages/api/orders/index.js` | `orders_list` |
 | `/api/inventory/ebay-sync-status` | GET | `pages/api/inventory/ebay-sync-status.js` | `stock_counts_and_sync_status` |
@@ -477,6 +479,7 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_post` -> covers `/api/inventory/post-to-platforms`, `/api/channels/ebay/create-listing`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`, `/api/channels/bonanza/create-listing`
 - `set_label_cap` (read-only / advisory / navigation / confirm-card helper)
 - `connected_accounts_status` -> covers `/api/buddy/connection-health` (read-only), `/api/channels/test`, `/api/channels/facebook/test`
+- `social_account_checks` -> covers `/api/buddy/social-check` (read-only GET of the last saved check, POST runs one safe read-only GET per posting account)
 - `signin_checklist` -> covers `/api/signin/sites` (read-only), `/api/signin/check`, `/api/signin/check-all`
 - `reconnect_account` (server-side auto-reconnect refresh & browser sign-in link handoff; never handles passwords/tokens)
 - `pinterest_boards` -> covers `/api/channels/pinterest/boards`

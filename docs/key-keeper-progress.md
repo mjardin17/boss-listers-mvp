@@ -85,10 +85,70 @@ this behaviour and the Buddy parity test passes unchanged.
 
 ---
 
+## DONE — Step 2: scheduled social checks (cheap, read-only, real)
+
+Every posting account now gets **one safe GET** (who-am-I / account info) on the schedule. Nothing
+in this pass can post, publish, upload or change anything on a social site — the URLs are identity
+reads only.
+
+**The accounts checked** (`lib/socialAccountProbes.js`, `POSTING_ACCOUNTS`): Facebook Page,
+Instagram, Threads, LinkedIn, Pinterest, TikTok, X (Twitter) and YouTube — plus **Bluesky, but only
+when a Bluesky login is actually saved**. Boss Listers has no Bluesky connection screen today, so
+Bluesky simply reports "not connected" and is never flagged; the migration already allows
+`social-bluesky` so the account is picked up automatically the day Bluesky support is added.
+
+**Runs on the checker that already exists** — no second scheduler:
+`runScheduledSocialChecks` (`lib/socialConnectionMonitor.js`, driven by the hourly
+`/api/cron/social-connections` job) now finishes each pass by running the posting-account check, and
+reports it as `postingAccounts`. Amazon, Etsy and TikTok Shop are skipped before anything is called.
+
+**What each result stores** — in the **existing** connection-health rows (`store_connection_health`),
+no new table: the status, the **last time the account really worked** (`last_ok_at`, kept from the
+previous row when a check fails, so history is never erased), a **plain-words reason**
+(`reason_text`) and the **one-tap fix link** (`fix_url`). Plain words, never an upstream error code:
+
+* working — "…answered its read-only account check — this login is working."
+* expired — "The saved X login expired or was revoked. Reconnect X once and it will look after itself."
+* needs sign-in again — "Threads needs you to sign in again and approve the permissions it asks for."
+* app in Testing mode — YouTube's `invalid_grant` shows the Step 1 sentence about the Google app being
+  in Testing mode and refresh tokens dying after 7 days.
+* missing board — "Pinterest is connected, but no board is picked yet. Pick a board once…" (the login
+  itself counts as working; Step 3 builds the picker).
+* unreachable — "…could not be reached just now. Buddy will try again on the next scheduled check."
+  A network problem is never reported as a dead login.
+
+The three extra columns arrive with `supabase/migrations/202612270001_social_check_details.sql`,
+which also widens the platform list to allow `social-bluesky`. The code is safe either way: until the
+migration is applied the checks still run and the status still saves —
+`lib/channels/connectionHealthStore.js` falls back to the columns that already exist (both when
+writing and when reading).
+
+**New route + Buddy tool.** `pages/api/buddy/social-check.js`:
+`GET` returns the last saved result per account (no call to any social site), `POST` runs the live
+read-only check now and is **owner-only** (`requireOwnerSession`) because it reads the shared owner
+logins. Buddy got the matching tool **`social_account_checks`** in `lib/buddy/tools.ts`
+(`BUDDY_TOOL_NAMES`, `BUDDY_TOOL_ROUTES`, `TOOL_HELP`, dispatch) wired in `lib/buddy/server.ts` — a
+live check only runs for the workspace owner, everyone else reads the saved results. Buddy parity
+passes unchanged, `MAX_MISSING_ACTION_ROUTES` was **not** raised (the new route is covered, so the
+missing count is still 113); `lib/buddy/parity.js`, `docs/buddy-parity.md` and the Checker route
+registry (`npm run checker:routes`) were updated for the new route.
+
+**Tests (fake HTTP only — no real network, no real secrets, nothing posts).**
+New `scripts/test-key-keeper-step2.js`, wired into `npm test`: an in-memory provider fake answers each
+identity GET and **throws on anything that is not a GET**, so a publish call would fail the suite. It
+proves one safe GET per connected account and nothing else; that every result is stored in the
+existing health rows with `last_ok`, a plain reason and a fix link; the four plain-words cases
+(expired / needs sign-in again / app in Testing mode / missing board) plus "unreachable"; that the
+last-ok time survives a later failure; that Amazon, Etsy and TikTok Shop are never checked, stored or
+flagged; that Bluesky is only checked when a login exists; that the hourly checker runs the new pass;
+that saved results read back without touching a social site; and that the route is owner-guarded and
+its Buddy tool returns plain words with no token in the output. One existing test
+(`scripts/test-social-connections.js`) now stubs the new dependency so it stays offline.
+
+---
+
 ## NEXT
 
-* **2 — scheduled social checks**: run the live read-only social account checks on the schedule so a
-  dead login is found and reported by itself, not discovered on a posting day.
 * **3 — Pinterest OAuth + board picker**: connect Pinterest once from the app and pick the board in a
   picker (no more hand-set `PINTEREST_BOARD_ID`).
 * **4 — phone alerts**: one plain-words phone alert when something really needs Josh (and one when it
