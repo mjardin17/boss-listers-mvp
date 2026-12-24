@@ -333,7 +333,7 @@ export type BuddyDeps = {
   now?: () => number;
   priceCheck?: (title: string) => Promise<any>;
   /** Free local background cutout of a product photo URL (Photo Studio Step 1). */
-  removePhotoBackground?: (input: { photoUrl: string; backgroundId?: string }) => Promise<any>;
+  removePhotoBackground?: (input: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -822,7 +822,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - set_parcel {"sku":"...","weightLb":1.2,"lengthIn":9,"widthIn":6,"heightIn":4} : save the real package weight and box size for an item so Shippo can price its labels; requires a Confirm card. Ask for these whenever a shipping plan says they are missing.
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
-- photo_background_remove {"sku":"...","backgroundId":"optional white|light-grey|soft-gradient|wood|marble|felt|black-display|original"} : free LOCAL cutout of that item's first real photo (rembg isnet-general-use/u2net on this computer; paid engines only if Joshua set his own key), optionally placed on a code-generated generic background with a soft contact shadow. Returns the transparent cutout (and the background version when picked); the original photo is never altered. No cost.
+- photo_background_remove {"sku":"...","backgroundId":"optional white|light-grey|soft-gradient|wood|marble|felt|black-display|original","brightness":100,"contrast":100,"rotate":0,"cropAspect":"optional free|1:1|4:3|3:2|16:9"} : free LOCAL cutout of that item's first real photo (rembg isnet-general-use/u2net on this computer; paid engines only if Joshua set his own key), optionally placed on a code-generated generic background with a soft contact shadow, and optionally edited with brightness/contrast percents (50-150), rotate (-45 to 45 degrees) and a center crop aspect. Returns the transparent cutout (and the background/edited versions when picked); the original photo is never altered. No cost.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -3829,7 +3829,15 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         },
       };
     const backgroundId = a.backgroundId ? String(a.backgroundId) : undefined;
-    const cutout = await deps.removePhotoBackground({ photoUrl: String(photoUrl), backgroundId });
+    const edit = (a.brightness != null || a.contrast != null || a.rotate != null || a.cropAspect != null)
+      ? {
+          brightness: a.brightness != null ? Number(a.brightness) : undefined,
+          contrast: a.contrast != null ? Number(a.contrast) : undefined,
+          rotate: a.rotate != null ? Number(a.rotate) : undefined,
+          cropAspect: a.cropAspect != null ? String(a.cropAspect) : undefined,
+        }
+      : undefined;
+    const cutout = await deps.removePhotoBackground({ photoUrl: String(photoUrl), backgroundId, edit });
     return {
       result: {
         sku: p.sku,
@@ -3840,7 +3848,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         backgroundId: cutout?.backgroundId || backgroundId || "original",
         cutoutDataUrl: cutout?.cutoutDataUrl || null,
         backgroundDataUrl: cutout?.backgroundDataUrl || null,
-        note: "Free local cutout" + (cutout?.backgroundDataUrl ? " on the picked generated background with a soft contact shadow" : "") + "; the original photo is unchanged and only the background was removed. No cost, nothing posted.",
+        editedDataUrl: cutout?.editedDataUrl || null,
+        edit: cutout?.edit || edit || null,
+        note: "Free local cutout" + (cutout?.backgroundDataUrl ? " on the picked generated background with a soft contact shadow" : "") + (cutout?.editedDataUrl ? ", with the requested crop/rotate/brightness/contrast edit saved as a copy" : "") + "; the original photo is unchanged and only the background was removed. No cost, nothing posted.",
       },
     };
   }

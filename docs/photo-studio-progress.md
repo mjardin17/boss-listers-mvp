@@ -106,9 +106,34 @@ claimed as verified that wasn't.
   byte-identical where opaque, contact shadow visibly darkens below the
   item, keep-original returns the cutout unchanged, unknown ids rejected.
 
-## NEXT — Step 3: crop, rotate, brightness sliders
+## DONE — Step 3: crop, rotate, brightness/contrast sliders
 
-Simple editors over the kept original/cutout (item pixels still only
-changed by the user's explicit crop/rotate/brightness choices): crop to
-the item or a chosen aspect, rotate (90° steps / fine angle), and
-brightness sliders, with the before/after preview retained.
+- New `lib/photoEdits.js`: `normalizePhotoEdit` (brightness/contrast as
+  slider percents 50–150 clamped to 0.5–1.5×, rotate ±45°, crop aspects
+  free/1:1/4:3/3:2/16:9 with unknown → free) + `applyPhotoEdit` (sharp:
+  EXIF bake → rotate on transparent → centered aspect crop →
+  brightness/contrast with the alpha channel preserved pixel-for-pixel).
+  Input buffer is never modified; edits always produce a copy.
+- `components/BackgroundRemovalTool.js`: editor section under the studio
+  result — brightness & contrast sliders, rotate slider, crop pills,
+  **live preview** (CSS filter/rotate over the result in the chosen crop
+  frame), **one Save button** ("Save edit" renders exact crop/rotate/
+  filter to a canvas PNG copy and hands it to the parent via the existing
+  apply flow), and **"Back to original"** one tap (resets all controls;
+  if an edit was saved-applied it also restores the parent to the
+  original). The original photo/result objects stay untouched throughout.
+- Buddy: `photo_background_remove` gained optional `brightness`,
+  `contrast`, `rotate`, `cropAspect` args (same tool/route; no new route,
+  parity ceiling unchanged). `server.ts` applies the edit last (after
+  cutout/background) via `lib/photoEdits.js` and returns `editedDataUrl`.
+- Tests: new `scripts/test-photo-edits.js` (in `npm test`) on the real
+  fixtures — normalize/clamp rules, brightness up/down, contrast widening
+  distance-from-midgrey, 1:1 crop on `wc-shorts.jpg`, 45° rotate grows the
+  canvas, identity edit lossless, alpha channel pixel-identical after
+  brightness+contrast on a real-fixture cutout.
+
+## NEXT — Step 4 (only if small): studio on Lounge draft modal + Capture
+
+One "Edit photo" button per photo (no other new buttons) opening this
+studio in the Lounge draft modal and on Capture, plus "apply this
+background to all photos in this draft".

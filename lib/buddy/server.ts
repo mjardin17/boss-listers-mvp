@@ -16,6 +16,7 @@ const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syn
 const { fetchSoldComps } = require("../compsIntelligence");
 const { removeBackground: removePhotoBackgroundLocal } = require("../backgroundRemoval");
 const { isPhotoBackgroundId, applyPhotoBackground } = require("../photoBackgrounds");
+const { applyPhotoEdit, normalizePhotoEdit, isIdentityEdit } = require("../photoEdits");
 const {
   InventorySyncService,
   runEbayInventorySync,
@@ -654,7 +655,7 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
         }
       : undefined,
     removePhotoBackground: isOwner
-      ? async ({ photoUrl, backgroundId }: { photoUrl: string; backgroundId?: string }) => {
+      ? async ({ photoUrl, backgroundId, edit }: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => {
           const url = new URL(photoUrl);
           if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only http(s) product photo URLs can be cut out.");
           const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
@@ -670,12 +671,27 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
             backgroundDataUrl = `data:image/png;base64,${applied.buffer.toString("base64")}`;
             appliedBackgroundId = applied.backgroundId;
           }
+          let editedDataUrl: string | null = null;
+          let appliedEdit: any = null;
+          if (edit) {
+            const normalized = normalizePhotoEdit(edit);
+            if (!isIdentityEdit(normalized)) {
+              const finalBuffer = backgroundDataUrl
+                ? Buffer.from(backgroundDataUrl.split(",")[1], "base64")
+                : output.transparent;
+              const edited = await applyPhotoEdit(finalBuffer, normalized);
+              editedDataUrl = `data:image/png;base64,${edited.buffer.toString("base64")}`;
+              appliedEdit = normalized;
+            }
+          }
           return {
             provider: output.provider,
             model: output.model || null,
             coveragePct: output.coveragePct,
             backgroundId: appliedBackgroundId,
             backgroundDataUrl,
+            editedDataUrl,
+            edit: appliedEdit,
             cutoutDataUrl: `data:image/png;base64,${output.transparent.toString("base64")}`,
           };
         }
