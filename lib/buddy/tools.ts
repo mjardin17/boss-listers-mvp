@@ -33,6 +33,7 @@ import { estimateShippingRisk } from "../liveMarket/shippingRiskModel";
 import { generateText as routerGenerateText } from "../assistant/providerRouter";
 const { readLoungeActivity } = require("./loungeActivity");
 const { writeSpokenScript } = require("../voiceScriptWriter");
+const { synthesizeVoiceover } = require("../freeVoice");
 const { PAGE_LIST, resolvePage, link, commonLinks } = require("./navigation");
 const { buildVideoScoreboard } = require("../videoScoreboard");
 const { analyzeVideoScoreboard, formatSuggestionsForBuddy } = require("../videoLearnLoop");
@@ -67,6 +68,9 @@ const {
   DEFAULT_BANNER_TEXTS: STOCK_DEFAULT_BANNER_TEXTS,
   FONT_SIZES: STOCK_FONT_SIZES,
   SPEEDS: STOCK_SPEEDS,
+  VOICES: STOCK_VOICES,
+  VOICE_IDS: STOCK_VOICE_IDS,
+  DEFAULT_VOICE_ID: STOCK_DEFAULT_VOICE_ID,
   READY_STYLES: STOCK_READY_STYLES,
   normalizeCategoryValue: normalizeStockCategory,
   detectCategory: detectStockCategory,
@@ -74,6 +78,7 @@ const {
   findBackground: findStockBackground,
   normalizeBannerSettings,
   normalizeStyle: normalizeStockStyle,
+  voiceForStyle: stockVoiceForStyle,
 } = require("../stockCommercials");
 const {
   buildStockCommercialProps,
@@ -224,6 +229,7 @@ export type BuddyDeps = {
   getVideoCategoryMapping?: () => Promise<Record<string, string>>;
   createVideoDraft?: (input: any) => Promise<any>;
   writeSpokenScript?: (input: any) => Promise<any>;
+  synthesizeVoiceover?: (input: any) => Promise<any>;
   getVideoDraft?: (id: string) => Promise<any | null>;
   approveVideoDraft?: (id: string) => Promise<any | null>;
   declineVideoDraft?: (id: string, reason?: string) => Promise<any | null>;
@@ -543,6 +549,7 @@ export const BUDDY_TOOL_NAMES = [
   "stock_commercial_banner",
   "stock_commercial_styles",
   "write_video_script",
+  "generate_voiceover",
   "make_video_draft",
   "video_drafts_list",
   "video_draft_manage",
@@ -620,6 +627,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   stock_commercial_banner: ["/api/stock-commercials"],
   stock_commercial_styles: ["/api/stock-commercials"],
   write_video_script: ["/api/video-drafts"],
+  generate_voiceover: ["/api/video-drafts"],
   make_video_draft: ["/api/video-drafts", "/api/social/make-commercial"],
   video_drafts_list: ["/api/video-drafts", "/api/video-drafts/[id]"],
   video_draft_manage: ["/api/video-drafts/[id]", "/api/video-drafts/[id]/variants"],
@@ -718,8 +726,9 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - card_draft_preview {"kind":"single|lot","card":{...},"cards":[{...}]} : read-only preview of what eBay will show for a single trading card or raw card lot draft (title, category, condition descriptors, offer payload, fee estimate, and missing/blocked errors). Makes no eBay calls and never posts.
 - stock_commercial_options {"category":"optional cards|comics|diecast|figures|other","sku":"optional stock sku","skus":["optional skus"]} : read-only view of the two Make video options ("Just this item" vs "Stock commercial"), categories, backgrounds and render status, current buy banner ("We buy cards") settings, My Styles, and optional placement preview check.
 - stock_commercial_banner {"action":"read|save","mode":"off|start-end|whole","category":"optional cards|comics|diecast|figures|other","text":"optional banner text like WE BUY CARDS","texts":{"cards":"WE BUY CARDS"},"contactLine":"optional contact line"} : read or save the "We buy cards" buy banner toggle and wording for stock commercials. Local draft setting only; never posts or spends.
-- stock_commercial_styles {"action":"list|save|delete","category":"optional category","styleId":"optional style id","name":"style name","backgroundId":"cards-holo-sweep-1","introText":"...","outroText":"...","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"..."} : list, save, or delete reusable My Styles presets for Stock commercials. Local setup only; never posts or spends.
+- stock_commercial_styles {"action":"list|save|delete","category":"optional category","styleId":"optional style id","name":"style name","backgroundId":"cards-holo-sweep-1","introText":"...","outroText":"...","fontSize":"small|medium|big","speed":"calm|normal|fast","voice":"michael|bella|adam","bannerMode":"off|start-end|whole","bannerText":"..."} : list, save, or delete reusable My Styles presets (including voice choice) for Stock commercials. Local setup only; never posts or spends.
 - write_video_script {"sku":"optional single stock sku","skus":["optional 1 to 6 skus"],"item":{...},"items":[{...}],"channel":"optional Cards|Diecast|Main","targetSeconds":25,"hookVariantIndex":0} : write a 15-45 second spoken voiceover script (hook first, real item facts only, plain closing line, plus 3 hook variants) using the free model router with a plain template fallback. Never invents prices, rarity, or sales, never posts, and blocks forbidden items.
+- generate_voiceover {"draftId":"optional video draft id","text":"optional spoken script text","voice":"optional michael|bella|adam","styleId":"optional My Styles id","speed":"optional calm|normal|fast"} : generate a free local CPU voiceover WAV file (Kokoro Apache 2.0, with Windows SAPI fallback) verified for duration and non-silent audio. Local file only; never posts or spends, and blocks forbidden items.
 - make_video_draft {"option":"just|stock|local_commercial","sku":"optional single stock sku","skus":["optional 1 or 3-6 skus"],"groupId":"optional Lounge group id","format":"short|walkthrough","channel":"optional Cards|Diecast|Main","category":"optional cards|comics|diecast|figures|other","backgroundId":"optional background id","styleId":"optional style id","styleName":"optional style name","introText":"optional","outroText":"optional","fontSize":"small|medium|big","speed":"calm|normal|fast","bannerMode":"off|start-end|whole","bannerText":"optional","scheduledFor":"optional YYYY-MM-DD"} : create a draft video using the exact Make video options ("just" = Just this item/these items, "stock" = Stock commercial single or 3-6 item roundup, or "local_commercial" = local MP4 commercial file). Draft/local only — does not need a Confirm card, never publishes, and blocks forbidden items.
 - video_drafts_list {"draftId":"optional exact draft id","status":"optional drafting|ready_for_review|approved|declined|published|failed","kind":"optional stock-commercial","limit":20} : read-only list or inspect of video drafts in the queue (including stock commercials, tracked links, schedules, and per-site variants).
 - video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|generate_variants|approve_variant|preview_variant","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
@@ -1997,6 +2006,12 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         bannerModes: STOCK_BANNER_MODES,
         fontSizes: Object.keys(STOCK_FONT_SIZES),
         speeds: Object.keys(STOCK_SPEEDS),
+        voices: STOCK_VOICE_IDS.map((id: string) => ({
+          id,
+          label: STOCK_VOICES[id].label,
+          kokoroVoice: STOCK_VOICES[id].kokoroVoice,
+        })),
+        defaultVoice: STOCK_DEFAULT_VOICE_ID,
         styles: filteredStyles.map((s: any) => ({
           id: s.id,
           name: s.name,
@@ -2005,6 +2020,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           backgroundId: s.backgroundId,
           fontSize: s.fontSize,
           speed: s.speed,
+          voice: stockVoiceForStyle(s),
           bannerMode: s.bannerMode,
           bannerText: s.bannerText,
         })),
@@ -2114,6 +2130,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           outroText: a.outroText,
           fontSize: a.fontSize,
           speed: a.speed,
+          ...(a.voice !== undefined ? { voice: a.voice } : {}),
           bannerMode: a.bannerMode,
           bannerText: a.bannerText,
         });
@@ -2223,6 +2240,72 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       };
     } catch (err: any) {
       return { result: { error: err?.message || "Could not write the spoken script." } };
+    }
+  }
+  if (name === "generate_voiceover") {
+    const draftId = String(a.draftId || a.id || "").trim() || null;
+    let spokenText = String(a.text || a.spokenText || "").trim();
+    if (!spokenText && draftId) {
+      const draft = deps.getVideoDraft
+        ? await deps.getVideoDraft(draftId)
+        : deps.listVideoDrafts
+          ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
+          : null;
+      if (!draft) return { result: { error: `Video draft "${draftId}" was not found.` } };
+      if (Array.isArray(draft.items) && draft.items.some((it: any) => isBlockedItem(it))) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      spokenText = String(draft.spokenScript?.spokenText || "").trim();
+      if (!spokenText) {
+        return { result: { error: `Video draft "${draftId}" does not have a spoken script yet.` } };
+      }
+    }
+    if (!spokenText) {
+      return { result: { error: "Provide spoken text or a video draftId with a spoken script." } };
+    }
+    if (isBlockedItem({ title: spokenText, description: spokenText })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+
+    const styles = deps.listStockStyles ? deps.listStockStyles() : [...STOCK_READY_STYLES];
+    const pickedStyle = a.styleId
+      ? styles.find((s: any) => s.id === String(a.styleId)) || null
+      : a.styleName
+        ? styles.find((s: any) => String(s.name).toLowerCase() === String(a.styleName).trim().toLowerCase()) || null
+        : null;
+
+    try {
+      const synth = deps.synthesizeVoiceover || synthesizeVoiceover;
+      const voiceRes = await synth({
+        text: spokenText,
+        draftId,
+        voice: a.voice || null,
+        style: pickedStyle,
+        speed: a.speed || null,
+      });
+      if (draftId && deps.updateVideoDraft) {
+        await deps.updateVideoDraft(draftId, {
+          voiceover: {
+            engine: voiceRes.engine,
+            voice: voiceRes.voice,
+            voiceLabel: voiceRes.voiceLabel,
+            outPath: voiceRes.outPath,
+            format: voiceRes.format,
+            durationSeconds: voiceRes.durationSeconds,
+            bytes: voiceRes.bytes,
+            nonSilent: voiceRes.nonSilent,
+          },
+        });
+      }
+      return {
+        result: {
+          ok: true,
+          voiceover: voiceRes,
+          note: `Generated ${voiceRes.durationSeconds}s local ${voiceRes.format.toUpperCase()} voiceover (${voiceRes.voiceLabel}, ${voiceRes.engine}, free CPU). Nothing was posted.`,
+        },
+      };
+    } catch (err: any) {
+      return { result: { error: err?.message || "Could not generate the local voiceover." } };
     }
   }
   if (name === "make_video_draft") {

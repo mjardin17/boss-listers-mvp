@@ -29,6 +29,8 @@ const {
   DEFAULT_BANNER_TEXTS,
   FONT_SIZES,
   SPEEDS,
+  VOICES,
+  DEFAULT_VOICE_ID,
   INTRO_TEXT_MAX,
   OUTRO_TEXT_MAX,
   STYLE_NAME_MAX,
@@ -38,6 +40,7 @@ const {
   defaultBackgroundForCategory,
   findBackground,
   normalizeBannerSettings,
+  voiceForStyle,
 } = stockCommercials;
 const { buildStockCommercialProps, buildPreviewSvg } = stockPlacement;
 
@@ -48,8 +51,9 @@ const BANNER_CHOICES = [
 ];
 const FONT_SIZE_CHOICES = Object.entries(FONT_SIZES).map(([id, { label }]) => ({ id, label }));
 const SPEED_CHOICES = Object.entries(SPEEDS).map(([id, { label }]) => ({ id, label }));
+const VOICE_CHOICES = Object.entries(VOICES).map(([id, { label }]) => ({ id, label }));
 // No words yet means the category's usual words, which also fill the boxes.
-const USUAL_LOOK = { introText: null, outroText: null, fontSize: "medium", speed: "normal" };
+const USUAL_LOOK = { introText: null, outroText: null, fontSize: "medium", speed: "normal", voice: DEFAULT_VOICE_ID };
 
 const overlayStyle = {
   position: "fixed",
@@ -274,6 +278,7 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
       outroText: look.outroText ?? CATEGORIES[category].outroText,
       fontSize: look.fontSize,
       speed: look.speed,
+      voice: look.voice || DEFAULT_VOICE_ID,
       bannerMode: settingsReady ? banner.mode : "off",
       bannerText: banner.texts[category],
     }),
@@ -350,7 +355,13 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
     setError("");
     setNotice(null);
     setBackgroundId(style.backgroundId);
-    setLook({ introText: style.introText, outroText: style.outroText, fontSize: style.fontSize, speed: style.speed });
+    setLook({
+      introText: style.introText,
+      outroText: style.outroText,
+      fontSize: style.fontSize,
+      speed: style.speed,
+      voice: voiceForStyle(style),
+    });
     setBanner((prev) => ({ ...prev, mode: style.bannerMode, texts: { ...prev.texts, [style.category]: style.bannerText } }));
     setStyleId(style.id);
     setStyleName(style.ready ? "" : style.name);
@@ -499,7 +510,7 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
                             <b style={{ display: "block", fontSize: 14, overflowWrap: "anywhere" }}>{style.name}</b>
                             <span style={hintStyle}>
                               {style.ready ? "Ready-made. " : ""}
-                              {bg?.label}, {style.fontSize} words, {style.speed} speed{style.bannerMode === "off" ? "" : ", banner on"}
+                              {bg?.label}, {style.fontSize} words, {style.speed} speed, {VOICES[voiceForStyle(style)]?.label || DEFAULT_VOICE_ID} voice{style.bannerMode === "off" ? "" : ", banner on"}
                             </span>
                           </span>
                         </button>
@@ -645,6 +656,10 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
                 <div>
                   <p style={headingStyle}>Speed</p>
                   <Choices label="Speed" choices={SPEED_CHOICES} value={look.speed} disabled={Boolean(busy)} onPick={(speed) => editLook({ speed })} />
+                </div>
+                <div>
+                  <p style={headingStyle}>Voice</p>
+                  <Choices label="Voice" choices={VOICE_CHOICES} value={look.voice || DEFAULT_VOICE_ID} disabled={Boolean(busy)} onPick={(voice) => editLook({ voice })} />
                 </div>
 
                 <form

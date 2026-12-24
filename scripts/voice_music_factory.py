@@ -18,6 +18,8 @@ Dynamic Speed Alignment:
 import os
 import sys
 import io
+import json
+import argparse
 import hashlib
 from pathlib import Path
 import numpy as np
@@ -25,6 +27,8 @@ import soundfile as sf
 
 # Lazy-loaded pipeline cache to avoid reloading on every call
 _pipeline = None
+KOKORO_REPO_ID = "hexgrad/Kokoro-82M"
+SAMPLE_RATE = 24000
 
 PLATFORM_CTAS = {
     "tiktok": "Shop now on TikTok Shop!",
@@ -37,8 +41,64 @@ def get_pipeline(lang_code: str = 'a'):
     global _pipeline
     if _pipeline is None:
         from kokoro import KPipeline
-        _pipeline = KPipeline(lang_code=lang_code)
+        _pipeline = KPipeline(lang_code=lang_code, repo_id=KOKORO_REPO_ID)
     return _pipeline
+
+
+def synthesize_script_wav(
+    text: str,
+    out_path: str,
+    voice: str = "am_michael",
+    speed: float = 1.0,
+) -> dict:
+    """
+    Generate a normalized 24 kHz 16-bit PCM WAV voiceover for a spoken script
+    using local Kokoro TTS (Apache 2.0, CPU-only) and return audio metrics.
+    """
+    clean_text = " ".join(str(text or "").split()).strip()
+    if not clean_text:
+        raise ValueError("Spoken script text is required.")
+    clamped_speed = max(0.75, min(1.35, float(speed or 1.0)))
+
+    audio = generate_speech_array(clean_text, voice=voice, speed=clamped_speed)
+    if len(audio) == 0:
+        raise RuntimeError("Kokoro returned zero audio samples.")
+
+    audio = np.asarray(audio, dtype=np.float32)
+    peak_raw = float(np.max(np.abs(audio)))
+    if peak_raw <= 1e-5:
+        raise RuntimeError("Kokoro returned silent audio.")
+
+    # Normalize voice peak to -2.0 dBFS for clear, even volume.
+    target_peak = 10.0 ** (-2.0 / 20.0)
+    audio = (audio / peak_raw) * target_peak
+
+    out_abs = os.path.abspath(out_path)
+    os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
+    sf.write(out_abs, audio, SAMPLE_RATE, format="WAV", subtype="PCM_16")
+
+    rms = float(np.sqrt(np.mean(np.square(audio))))
+    peak = float(np.max(np.abs(audio)))
+    duration_seconds = round(len(audio) / float(SAMPLE_RATE), 3)
+    byte_size = os.path.getsize(out_abs)
+
+    return {
+        "ok": True,
+        "engine": "kokoro",
+        "repoId": KOKORO_REPO_ID,
+        "license": "Apache-2.0",
+        "voice": voice,
+        "speed": clamped_speed,
+        "outPath": out_abs,
+        "sampleRate": SAMPLE_RATE,
+        "channels": 1,
+        "samples": int(len(audio)),
+        "durationSeconds": duration_seconds,
+        "rms": round(rms, 5),
+        "peak": round(peak, 5),
+        "nonSilent": bool(duration_seconds > 0.2 and peak > 0.005 and rms > 0.001),
+        "bytes": int(byte_size),
+    }
 
 
 def generate_speech_array(text: str, voice: str = "af_bella", speed: float = 1.0) -> np.ndarray:
@@ -175,7 +235,43 @@ def generate_4beat_narration(
     return output_path, beat_details
 
 
+def _run_cli(argv=None):
+    parser = argparse.ArgumentParser(description="Free local Kokoro TTS voiceover generator (Apache 2.0, CPU)")
+    parser.add_argument("--text", type=str, default=None, help="Spoken script text to synthesize")
+    parser.add_argument("--text-file", type=str, default=None, help="UTF-8 file containing the spoken script")
+    parser.add_argument("--voice", type=str, default="am_michael", help="Kokoro voice id (e.g. am_michael, af_bella, am_adam)")
+    parser.add_argument("--speed", type=float, default=1.0, help="Speech speed multiplier (0.75 to 1.35)")
+    parser.add_argument("--out", type=str, required=True, help="Output WAV path")
+    parser.add_argument("--offline", action="store_true", help="Force HuggingFace offline cache mode")
+    parser.add_argument("--json", action="store_true", help="Print JSON result to stdout")
+    args = parser.parse_args(argv)
+
+    if args.offline:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+
+    if args.text_file:
+        with open(args.text_file, "r", encoding="utf-8") as fh:
+            text = fh.read()
+    elif args.text is not None:
+        text = args.text
+    else:
+        raise ValueError("Provide --text or --text-file.")
+
+    result = synthesize_script_wav(text=text, out_path=args.out, voice=args.voice, speed=args.speed)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(f"Generated Kokoro voiceover: {result['outPath']} ({result['durationSeconds']}s, {result['bytes']} bytes)")
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        try:
+            sys.exit(_run_cli())
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
+            sys.exit(1)
     test_prod = {
         "title": "White Castle Cravers Athletic Shorts",
         "brand": "White Castle",
