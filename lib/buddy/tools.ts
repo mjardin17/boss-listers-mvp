@@ -67,6 +67,18 @@ const {
   SIGNIN_HUB_URL,
 } = require("../videoSiteVariants");
 const { getMondayWeekStart, stockCommercialDraftEntries } = require("../weeklyVideoCalendar");
+const { morningLine: autoReconnectMorningLine } = require("./autoReconnect");
+const {
+  HUMAN_STEP_NOTE,
+  DISCONNECTABLE_MARKETPLACES,
+  DISCONNECTABLE_SOCIALS,
+  detectSecretInput,
+  stripSecrets,
+  resolveAccountPlatform,
+  reconnectLinkFor,
+  buildConnectionsRows,
+  buildKeyKeeperSummary,
+} = require("./accounts");
 
 const ALLOWED_PHOTO_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
@@ -210,6 +222,33 @@ export type BuddyDeps = {
   listEbayListingVideos?: (listing: any) => Promise<{ listingKey: string; videos: any[]; job: any }>;
   previewEbayListingVideo?: (input: { listing: any; videoPath: string }) => Promise<any>;
   pollEbayListingVideo?: (input: { listing: any; idempotencyKey?: string }) => Promise<any>;
+  /** Accounts, Connections checklist, Auto-reconnect, Pinterest boards, and Key-Keeper alerts (never returns secrets/tokens). */
+  getConnectionHealth?: () => Promise<any>;
+  loadConnectionProof?: () => Promise<any>;
+  listSocialAccountStatuses?: () => Promise<any[]>;
+  getPinterestStatusSummary?: () => Promise<any>;
+  testChannelConnection?: (channel: string) => Promise<any>;
+  autoReconnectRefresh?: (options?: { platforms?: string[]; socialPlatforms?: string[] }) => Promise<any>;
+  listSigninSites?: () => Promise<any[]>;
+  getSigninSite?: (siteId: string) => Promise<any | null>;
+  checkSigninSite?: (site: any) => Promise<{ status: string; detail: string }>;
+  saveSigninSiteStatus?: (siteId: string, status: string) => Promise<any>;
+  signinCheckPaceMs?: number;
+  listPinterestBoards?: () => Promise<{
+    connected: boolean;
+    boards: Array<{ id: string; name: string; description?: string; privacy?: string }>;
+    selectedBoardId: string | null;
+    selectedBoardName?: string | null;
+    error?: string;
+  }>;
+  selectPinterestBoard?: (boardId: string) => Promise<{
+    ok: boolean;
+    selectedBoardId?: string;
+    boardName?: string | null;
+    error?: string;
+  }>;
+  readKeyKeeperAlerts?: () => Promise<any[]>;
+  runConnectionChecker?: () => Promise<any>;
   /** Current proposed weekly mission + stored approval status. */
   getWeeklyMission?: () => Promise<{ mission: any; record?: any }>;
   now?: () => number;
@@ -357,6 +396,19 @@ export type ProposedAction =
       videoSha256: string;
       summary: string;
     }
+  | {
+      type: "pinterest_create_board";
+      name: string;
+      description?: string;
+      summary: string;
+    }
+  | {
+      type: "disconnect_account";
+      platform: string;
+      kind: "marketplace" | "pinterest" | "social";
+      label: string;
+      summary: string;
+    }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = {
@@ -417,6 +469,12 @@ export const BUDDY_TOOL_NAMES = [
   "video_calendar",
   "ebay_listing_video",
   "propose_ebay_listing_video",
+  "connected_accounts_status",
+  "signin_checklist",
+  "reconnect_account",
+  "pinterest_boards",
+  "key_keeper_alerts",
+  "propose_disconnect_account",
   "inventory_summary",
   "inventory_search",
   "broken_listings",
@@ -475,6 +533,28 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   video_calendar: ["/api/video-calendar"],
   ebay_listing_video: ["/api/channels/ebay/listing-video"],
   propose_ebay_listing_video: ["/api/channels/ebay/listing-video"],
+  connected_accounts_status: [
+    "/api/buddy/connection-health",
+    "/api/channels/test",
+    "/api/channels/facebook/test",
+  ],
+  signin_checklist: [
+    "/api/signin/sites",
+    "/api/signin/check",
+    "/api/signin/check-all",
+  ],
+  pinterest_boards: ["/api/channels/pinterest/boards"],
+  key_keeper_alerts: ["/api/checker"],
+  propose_disconnect_account: [
+    "/api/channels/amazon/disconnect",
+    "/api/channels/ebay/disconnect",
+    "/api/channels/etsy/disconnect",
+    "/api/channels/pinterest/disconnect",
+    "/api/channels/shopify/disconnect",
+    "/api/channels/tiktok-shop/disconnect",
+    "/api/channels/whatnot/disconnect",
+    "/api/social/disconnect",
+  ],
   propose_price: ["/api/stock"],
   set_parcel: ["/api/stock"],
   propose_post: [
@@ -537,6 +617,12 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - video_calendar {"action":"read|build","weekStart":"optional YYYY-MM-DD Monday"} : read this week's saved video calendar + stock commercial drafts + learn-loop best days, or run "Build my week" (action:"build") to generate draft-only video slots from real stock. Never publishes.
 - ebay_listing_video {"action":"list|preview|poll","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"optional commercial/upload video path for preview","idempotencyKey":"optional job key for poll"} : read-only list of commercials/videos for an eBay listing, dry-run preview check (zero eBay calls), or poll status of an uploaded video job.
 - propose_ebay_listing_video {"sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","videoPath":"video path to attach"} : dry-run check and prepare ONE Confirm card to upload and attach a video to a LIVE eBay listing. Always waits for Confirm and blocks forbidden items.
+- connected_accounts_status {"channel":"optional single site like ebay, facebook, whatnot, pinterest, youtube"} : read-only live status of every connected marketplace and social account from /connected-accounts, with last real post/listing proof and 3-day expiry warnings (Amazon, Etsy, TikTok Shop shown as not_used). Never returns passwords or tokens.
+- signin_checklist {"action":"list|check|check_all","siteId":"optional site id for check","group":"optional marketplace|social|ai|infrastructure|other"} : read the Connections (/connected-accounts) and Sign-in Hub (/signin) checklists, or check one/all sites' sign-in status. Never reads, types, or stores passwords, codes, or CAPTCHAs; browser sign-ins only hand Joshua the sign-in link.
+- reconnect_account {"platform":"optional site name like ebay, pinterest, youtube, tiktok, x, or all","mode":"auto|refresh|link"} : run server-side auto-reconnect token refresh (lib/buddy/autoReconnect.js) where supported, check health/proof, and hand Joshua the one-tap browser sign-in link whenever human consent, password, code, or CAPTCHA is required. Never prints or stores tokens or passwords.
+- pinterest_boards {"action":"list|select|create","boardId":"optional board id","boardName":"optional board name to match","name":"optional new board name (1-50 chars)","description":"optional new board description"} : list Pinterest boards and current default board, pick/save a default Pinterest board locally, or prepare ONE Confirm card to create a new public Pinterest board. Never returns tokens.
+- key_keeper_alerts {"action":"read|run_checker"} : read Connection Keeper / Key Keeper alerts (broken, expired, missing permissions, stale checks, 3-day expiry warnings, and missing server key NAMES only — never values), or run the live read-only Checker pass. Never flags unused sites (Amazon, Etsy, TikTok Shop).
+- propose_disconnect_account {"platform":"ebay|shopify|whatnot|pinterest|tiktok|twitter|youtube|threads|linkedin|instagram|facebook|etsy|amazon|tiktok-shop"} : prepare ONE Confirm card to disconnect a connected marketplace, Pinterest, or social account. Nothing disconnects before Josh presses Confirm.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
@@ -3320,6 +3406,598 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         })),
       },
       links: [{ label: "Open Weekly Mission", path: "/mission" }],
+    };
+  }
+  if (name === "connected_accounts_status") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const requestedChannel = String(a.channel || a.platform || "").trim();
+    if (requestedChannel) {
+      const target = resolveAccountPlatform(requestedChannel);
+      if (!target) {
+        return {
+          result: {
+            error: `Unknown account "${requestedChannel}". Check /connected-accounts for supported sites.`,
+          },
+          links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+        };
+      }
+      if (target.unused) {
+        return {
+          result: {
+            channel: target.id,
+            label: target.label,
+            status: "not_used",
+            detail: `${target.label} is not used for this workspace.`,
+          },
+          links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+        };
+      }
+      if (target.kind === "marketplace" && deps.testChannelConnection) {
+        try {
+          const tested = stripSecrets(await deps.testChannelConnection(target.connector || target.id));
+          const proof = deps.loadConnectionProof ? stripSecrets(await deps.loadConnectionProof().catch(() => ({}))) : {};
+          const lastPost = proof?.lastPosts?.[target.id] || null;
+          const expiry = proof?.tokenExpiry?.[target.id] || null;
+          return {
+            result: stripSecrets({
+              channel: target.id,
+              label: target.label,
+              status: tested?.status === "connected" || tested?.status === "ok" ? "working" : "needs_one_tap",
+              rawStatus: tested?.status || "unknown",
+              detail: tested?.detail || "Checked live connection.",
+              lastPost,
+              expiresAt: expiry?.expiresAt || null,
+              daysLeft: expiry?.daysLeft ?? null,
+              reconnectUrl: target.reconnectUrl,
+              humanStepNote: target.canConnect ? HUMAN_STEP_NOTE : undefined,
+            }),
+            links: [{ label: "Open Connected accounts", path: target.reconnectUrl }],
+          };
+        } catch (err: any) {
+          return {
+            result: {
+              channel: target.id,
+              label: target.label,
+              status: "needs_one_tap",
+              error: err?.message || `Could not test ${target.label} right now.`,
+              reconnectUrl: target.reconnectUrl,
+            },
+            links: [{ label: "Open Connected accounts", path: target.reconnectUrl }],
+          };
+        }
+      }
+    }
+    if (!deps.getConnectionHealth) {
+      return {
+        result: { error: "Connected account status checks are not wired right now." },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    const [health, proof, socialPlatforms, pinterestInfo] = await Promise.all([
+      deps.getConnectionHealth(),
+      deps.loadConnectionProof ? deps.loadConnectionProof().catch(() => ({ lastPosts: {}, tokenExpiry: {} })) : Promise.resolve({ lastPosts: {}, tokenExpiry: {} }),
+      deps.listSocialAccountStatuses ? deps.listSocialAccountStatuses().catch(() => []) : Promise.resolve([]),
+      deps.getPinterestStatusSummary ? deps.getPinterestStatusSummary().catch(() => null) : Promise.resolve(null),
+    ]);
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const { rows, counts } = buildConnectionsRows({
+      health,
+      proof,
+      socialPlatforms,
+      pinterestInfo,
+      now: nowMs,
+    });
+    const filtered = requestedChannel
+      ? (() => {
+          const target = resolveAccountPlatform(requestedChannel);
+          return target ? rows.filter((r: any) => r.id === target.id) : rows;
+        })()
+      : rows;
+    return {
+      result: stripSecrets({
+        accounts: filtered,
+        counts,
+        summary: `${counts.working} working, ${counts.needsOneTap} needs one tap, ${counts.expiringSoon} expiring soon, ${counts.notUsed} not used.`,
+        note: "Live account status with last real post/listing proof. Amazon, Etsy, and TikTok Shop are marked not_used. Passwords and tokens are never shown.",
+      }),
+      links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+    };
+  }
+  if (name === "signin_checklist") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const action = String(a.action || "list").trim().toLowerCase();
+    if (action === "check") {
+      const siteId = String(a.siteId || a.site || "").trim().toLowerCase();
+      if (!siteId) return { result: { error: "Give me the siteId to check (run signin_checklist first to see site IDs)." } };
+      if (!deps.getSigninSite || !deps.checkSigninSite || !deps.saveSigninSiteStatus) {
+        return { result: { error: "Sign-in status checks are not wired right now." } };
+      }
+      const site = await deps.getSigninSite(siteId);
+      if (!site) return { result: { error: `No site found with id "${siteId}".` } };
+      let status = "check_failed";
+      let detail = "Check could not complete.";
+      try {
+        const checked = await deps.checkSigninSite(site);
+        status = checked?.status || "check_failed";
+        detail = checked?.detail || detail;
+      } catch (err: any) {
+        detail = `Check could not complete: ${err?.message || "request failed"}`;
+      }
+      const saved = await deps.saveSigninSiteStatus(siteId, status);
+      return {
+        result: stripSecrets({
+          siteId,
+          name: site.name,
+          status: saved?.status || status,
+          lastChecked: saved?.lastChecked || null,
+          detail,
+          signInUrl: site.loginUrl && site.loginUrl !== "check" ? site.loginUrl : "/signin",
+          humanStepNote: status === "signed_in" ? undefined : HUMAN_STEP_NOTE,
+        }),
+        links: [
+          { label: "Open Sign-in checklist", path: "/signin" },
+          { label: "Open Connected accounts", path: "/connected-accounts" },
+        ],
+      };
+    }
+    if (action === "check_all") {
+      if (!deps.listSigninSites || !deps.checkSigninSite || !deps.saveSigninSiteStatus) {
+        return { result: { error: "Sign-in status checks are not wired right now." } };
+      }
+      const sites = await deps.listSigninSites();
+      const paceMs = typeof deps.signinCheckPaceMs === "number" ? deps.signinCheckPaceMs : 0;
+      const results: any[] = [];
+      let signedIn = 0;
+      let signedOut = 0;
+      let failed = 0;
+      for (let i = 0; i < sites.length; i += 1) {
+        const site = sites[i];
+        let status = "check_failed";
+        let detail = "Check could not complete.";
+        try {
+          const checked = await deps.checkSigninSite(site);
+          status = checked?.status || "check_failed";
+          detail = checked?.detail || detail;
+        } catch (err: any) {
+          detail = `Check could not complete: ${err?.message || "request failed"}`;
+        }
+        const saved = await deps.saveSigninSiteStatus(site.id, status);
+        results.push({
+          siteId: site.id,
+          name: site.name,
+          status: saved?.status || status,
+          lastChecked: saved?.lastChecked || null,
+          detail,
+          signInUrl: site.loginUrl && site.loginUrl !== "check" ? site.loginUrl : "/signin",
+        });
+        if (status === "signed_in") signedIn += 1;
+        else if (status === "signed_out") signedOut += 1;
+        else failed += 1;
+        if (paceMs > 0 && i < sites.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, paceMs));
+        }
+      }
+      return {
+        result: stripSecrets({
+          checked: results.length,
+          signedIn,
+          signedOut,
+          failed,
+          results,
+          humanStepNote: signedOut > 0 ? HUMAN_STEP_NOTE : undefined,
+        }),
+        links: [
+          { label: "Open Sign-in checklist", path: "/signin" },
+          { label: "Open Connected accounts", path: "/connected-accounts" },
+        ],
+      };
+    }
+    // Default: "list" — combine Connections screen (/connected-accounts) checklist + Sign-in Hub sites
+    const groupFilter = String(a.group || "").trim().toLowerCase();
+    const [health, proof, socialPlatforms, pinterestInfo, hubSites] = await Promise.all([
+      deps.getConnectionHealth ? deps.getConnectionHealth().catch(() => ({})) : Promise.resolve({}),
+      deps.loadConnectionProof ? deps.loadConnectionProof().catch(() => ({ lastPosts: {}, tokenExpiry: {} })) : Promise.resolve({ lastPosts: {}, tokenExpiry: {} }),
+      deps.listSocialAccountStatuses ? deps.listSocialAccountStatuses().catch(() => []) : Promise.resolve([]),
+      deps.getPinterestStatusSummary ? deps.getPinterestStatusSummary().catch(() => null) : Promise.resolve(null),
+      deps.listSigninSites ? deps.listSigninSites().catch(() => []) : Promise.resolve([]),
+    ]);
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const connections = buildConnectionsRows({
+      health,
+      proof,
+      socialPlatforms,
+      pinterestInfo,
+      now: nowMs,
+    });
+    const filteredHub = (Array.isArray(hubSites) ? hubSites : [])
+      .filter((s: any) => !groupFilter || String(s.group || "").toLowerCase() === groupFilter)
+      .map((s: any) => ({
+        id: s.id,
+        name: s.name,
+        group: s.group,
+        status: s.status || "never_checked",
+        lastChecked: s.lastChecked || null,
+        signInUrl: s.loginUrl && s.loginUrl !== "check" ? s.loginUrl : null,
+      }));
+    const needsSignIn = connections.rows
+      .filter((r: any) => r.status === "needs_one_tap" || r.status === "expiring_soon")
+      .map((r: any) => ({
+        id: r.id,
+        label: r.label,
+        status: r.status,
+        signInUrl: r.reconnectUrl || "/connected-accounts",
+        detail: r.detail,
+      }));
+    return {
+      result: stripSecrets({
+        connectionsChecklist: connections.rows,
+        connectionsCounts: connections.counts,
+        needsSignIn,
+        signinHubSites: filteredHub,
+        humanStepNote: HUMAN_STEP_NOTE,
+      }),
+      links: [
+        { label: "Open Connected accounts", path: "/connected-accounts" },
+        { label: "Open Sign-in checklist", path: "/signin" },
+      ],
+    };
+  }
+  if (name === "reconnect_account") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const rawPlatform = String(a.platform || a.channel || "").trim();
+    const mode = String(a.mode || "auto").trim().toLowerCase();
+    if (!["auto", "refresh", "link"].includes(mode)) {
+      return { result: { error: "Choose mode: auto, refresh, or link." } };
+    }
+    const target = rawPlatform && rawPlatform.toLowerCase() !== "all" ? resolveAccountPlatform(rawPlatform) : null;
+    if (rawPlatform && rawPlatform.toLowerCase() !== "all" && !target) {
+      return {
+        result: {
+          error: `Unknown account "${rawPlatform}". Open Connected accounts to see all supported sites.`,
+          signInUrl: "/connected-accounts",
+        },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    if (target?.unused) {
+      return {
+        result: {
+          platform: target.id,
+          label: target.label,
+          status: "not_used",
+          detail: `${target.label} is marked not_used for this workspace, so Buddy did not try to reconnect it.`,
+        },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    // Handing a browser sign-in link only (never asks for or enters passwords, codes, or CAPTCHAs).
+    if (mode === "link" || (target && !target.autoRefresh)) {
+      const signInUrl = target ? target.reconnectUrl : "/connected-accounts";
+      const label = target ? target.label : "Connected accounts";
+      const reason = target?.manualTokenInUi
+        ? `${target.label} connects via a personal access token entered directly on the Connections page — never paste tokens into chat.`
+        : target?.manualEnv
+          ? `${target.label} has no browser OAuth flow; its server settings are updated outside chat.`
+          : `Open the sign-in link in your browser to connect or reconnect ${label}.`;
+      return {
+        result: stripSecrets({
+          platform: target?.id || "all",
+          label,
+          needsHumanSignIn: true,
+          signInUrl,
+          detail: reason,
+          humanStepNote: HUMAN_STEP_NOTE,
+        }),
+        links: [{ label: `Sign in to ${label}`, path: signInUrl }],
+      };
+    }
+    if (!deps.autoReconnectRefresh) {
+      const signInUrl = target ? target.reconnectUrl : "/connected-accounts";
+      return {
+        result: {
+          platform: target?.id || "all",
+          needsHumanSignIn: true,
+          signInUrl,
+          detail: "Automatic server refresh is not wired here. Use the sign-in link in your browser.",
+          humanStepNote: HUMAN_STEP_NOTE,
+        },
+        links: [{ label: "Open Connected accounts", path: signInUrl }],
+      };
+    }
+    const refreshOpts: { platforms?: string[]; socialPlatforms?: string[] } = {};
+    if (target) {
+      if (target.kind === "marketplace") {
+        refreshOpts.platforms = [target.id];
+        refreshOpts.socialPlatforms = [];
+      } else if (target.kind === "pinterest") {
+        refreshOpts.platforms = [];
+        refreshOpts.socialPlatforms = ["pinterest"];
+      } else if (target.kind === "social" && target.socialKey) {
+        refreshOpts.platforms = [];
+        refreshOpts.socialPlatforms = [target.socialKey];
+      }
+    }
+    const report = stripSecrets(await deps.autoReconnectRefresh(refreshOpts));
+    const [health, proof] = await Promise.all([
+      deps.getConnectionHealth ? deps.getConnectionHealth().catch(() => null) : Promise.resolve(null),
+      deps.loadConnectionProof ? deps.loadConnectionProof().catch(() => null) : Promise.resolve(null),
+    ]);
+    const consentLinks = (Array.isArray(report?.consent) ? report.consent : []).map((item: any) => ({
+      platform: item.platform,
+      label: item.label || item.platform,
+      reason: item.reason,
+      signInUrl: reconnectLinkFor(item.platform),
+    }));
+    const expiringLinks = (Array.isArray(report?.expiring) ? report.expiring : []).map((item: any) => ({
+      platform: item.platform,
+      label: item.label || item.platform,
+      daysLeft: item.daysLeft,
+      signInUrl: reconnectLinkFor(item.platform),
+    }));
+    const links: PageLink[] = [];
+    for (const entry of [...consentLinks, ...expiringLinks].slice(0, 4)) {
+      if (!links.some((l) => l.path === entry.signInUrl)) {
+        links.push({ label: `Reconnect ${entry.label}`, path: entry.signInUrl });
+      }
+    }
+    if (target && !links.length) {
+      links.push({ label: `Open ${target.label} on Connections`, path: target.reconnectUrl });
+    } else if (!links.length) {
+      links.push({ label: "Open Connected accounts", path: "/connected-accounts" });
+    }
+    const line = autoReconnectMorningLine(report) || (target ? `Checked ${target.label}; nothing needed a refresh right now.` : "Checked logins; nothing needed a refresh right now.");
+    return {
+      result: stripSecrets({
+        platform: target?.id || "all",
+        summary: line,
+        fixed: report?.fixed || [],
+        needsHumanSignIn: consentLinks,
+        expiringSoon: expiringLinks,
+        transient: report?.transient || [],
+        skipped: report?.skipped || [],
+        lastPost: target ? proof?.lastPosts?.[target.id] || null : undefined,
+        healthAlertCount: Array.isArray(health?.alerts) ? health.alerts.length : undefined,
+        humanStepNote: consentLinks.length || expiringLinks.length ? HUMAN_STEP_NOTE : undefined,
+      }),
+      links,
+    };
+  }
+  if (name === "pinterest_boards") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const inferredAction = a.action
+      ? String(a.action).trim().toLowerCase()
+      : a.boardId || a.boardName
+        ? "select"
+        : a.name
+          ? "create"
+          : "list";
+    if (!["list", "select", "create"].includes(inferredAction)) {
+      return { result: { error: "Choose action: list, select, or create." } };
+    }
+    if (inferredAction === "create") {
+      const boardName = String(a.name || a.boardName || "").trim();
+      if (!boardName || boardName.length > 50) {
+        return { result: { error: "Board name must be 1–50 characters." } };
+      }
+      const description = String(a.description || "").trim().slice(0, 500);
+      return {
+        result: {
+          ok: true,
+          name: boardName,
+          description,
+          note: "Confirm card shown to Josh. Creating a new public Pinterest board waits for Confirm.",
+        },
+        action: {
+          type: "pinterest_create_board",
+          name: boardName,
+          description,
+          summary: `Create a new public Pinterest board named "${boardName}"${description ? ` (${description.slice(0, 80)})` : ""}.`,
+        },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    if (!deps.listPinterestBoards) {
+      return {
+        result: { error: "Pinterest board controls are not wired right now." },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts?connect=pinterest" }],
+      };
+    }
+    const listed = stripSecrets(await deps.listPinterestBoards());
+    if (!listed?.connected) {
+      return {
+        result: {
+          connected: false,
+          error: listed?.error || "Connect Pinterest before managing boards.",
+          signInUrl: "/connected-accounts?connect=pinterest",
+          humanStepNote: HUMAN_STEP_NOTE,
+        },
+        links: [{ label: "Connect Pinterest", path: "/connected-accounts?connect=pinterest" }],
+      };
+    }
+    const boards = Array.isArray(listed.boards) ? listed.boards : [];
+    if (inferredAction === "list") {
+      return {
+        result: stripSecrets({
+          connected: true,
+          selectedBoardId: listed.selectedBoardId || null,
+          selectedBoardName: listed.selectedBoardName || boards.find((b: any) => b.id === listed.selectedBoardId)?.name || null,
+          boards: boards.map((b: any) => ({
+            id: String(b.id),
+            name: b.name,
+            description: b.description || "",
+            privacy: b.privacy || "PUBLIC",
+          })),
+          note: boards.length
+            ? "Pick a board by passing boardId or boardName with action:'select'."
+            : "No Pinterest boards found on this account yet.",
+        }),
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    // inferredAction === "select"
+    if (!deps.selectPinterestBoard) {
+      return { result: { error: "Saving a default Pinterest board is not wired right now." } };
+    }
+    let targetBoardId = String(a.boardId || "").trim();
+    if (!targetBoardId && a.boardName) {
+      const wanted = String(a.boardName).trim().toLowerCase();
+      const exact = boards.filter((b: any) => String(b.name || "").trim().toLowerCase() === wanted);
+      const partial = exact.length
+        ? exact
+        : boards.filter((b: any) => String(b.name || "").trim().toLowerCase().includes(wanted));
+      if (partial.length === 1) {
+        targetBoardId = String(partial[0].id);
+      } else if (partial.length > 1) {
+        return {
+          result: {
+            error: `More than one Pinterest board matched "${a.boardName}": ${partial.map((b: any) => b.name).join(", ")}. Pick the exact board name or ID.`,
+            matches: partial.map((b: any) => ({ id: String(b.id), name: b.name })),
+          },
+        };
+      } else {
+        return {
+          result: {
+            error: `No Pinterest board matched "${a.boardName}".`,
+            boards: boards.map((b: any) => ({ id: String(b.id), name: b.name })),
+          },
+        };
+      }
+    }
+    if (!targetBoardId) {
+      return { result: { error: "Choose a Pinterest board first (pass boardId or boardName)." } };
+    }
+    const saved = stripSecrets(await deps.selectPinterestBoard(targetBoardId));
+    if (!saved?.ok) {
+      return { result: { error: saved?.error || "Could not save that Pinterest board." } };
+    }
+    return {
+      result: stripSecrets({
+        ok: true,
+        selectedBoardId: saved.selectedBoardId || targetBoardId,
+        boardName: saved.boardName || boards.find((b: any) => String(b.id) === targetBoardId)?.name || null,
+        note: "Default Pinterest board saved for this workspace. Nothing was posted to Pinterest.",
+      }),
+      links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+    };
+  }
+  if (name === "key_keeper_alerts") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const action = String(a.action || "read").trim().toLowerCase();
+    if (action === "run_checker") {
+      if (!deps.runConnectionChecker) {
+        return {
+          result: { error: "Live Checker is only available to the workspace owner right now." },
+          links: [{ label: "Open Checker", path: "/checker" }],
+        };
+      }
+      const report = stripSecrets(await deps.runConnectionChecker());
+      const rows = Array.isArray(report?.results) ? report.results : [];
+      const broken = rows.filter((r: any) => r.status === "broken");
+      const warnings = Array.isArray(report?.warnings) ? report.warnings : [];
+      return {
+        result: stripSecrets({
+          ok: true,
+          lastRunAt: report?.lastRunAt || null,
+          stoppedWarning: Boolean(report?.stoppedWarning),
+          warning: report?.warning || null,
+          totalChecks: rows.length,
+          brokenCount: broken.length,
+          broken: broken.map((r: any) => ({
+            id: r.id,
+            name: r.name,
+            status: r.status,
+            detail: r.detail,
+            actionUrl: r.actionUrl || "/connected-accounts",
+          })),
+          warnings: warnings.map((w: any) => ({
+            key: w.key,
+            label: w.label,
+            text: w.text,
+            url: w.url || null,
+          })),
+          note: "Read-only live Checker pass finished. No secrets or passwords were read or exposed.",
+        }),
+        links: [
+          { label: "Open Checker", path: "/checker" },
+          { label: "Open Connected accounts", path: "/connected-accounts" },
+        ],
+      };
+    }
+    if (!deps.readKeyKeeperAlerts && !deps.getConnectionHealth) {
+      return {
+        result: { error: "Key-keeper alerts are not wired right now." },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    const [keeperAlerts, health, proof] = await Promise.all([
+      deps.readKeyKeeperAlerts ? deps.readKeyKeeperAlerts().catch(() => []) : Promise.resolve([]),
+      deps.getConnectionHealth ? deps.getConnectionHealth().catch(() => ({})) : Promise.resolve({}),
+      deps.loadConnectionProof ? deps.loadConnectionProof().catch(() => ({ lastPosts: {}, tokenExpiry: {} })) : Promise.resolve({ lastPosts: {}, tokenExpiry: {} }),
+    ]);
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const summary = buildKeyKeeperSummary({ keeperAlerts, health, proof, now: nowMs });
+    return {
+      result: stripSecrets({
+        ...summary,
+        summary: summary.totalAlerts
+          ? `${summary.accountAlerts.length} account alert${summary.accountAlerts.length === 1 ? "" : "s"}, ${summary.expiringSoon.length} expiring soon, ${summary.missingKeyAlerts.length} missing key setting${summary.missingKeyAlerts.length === 1 ? "" : "s"} (names only).`
+          : "All active connections and key checks look healthy.",
+        humanStepNote: summary.accountAlerts.length || summary.expiringSoon.length ? HUMAN_STEP_NOTE : undefined,
+      }),
+      links: [
+        { label: "Open Connected accounts", path: "/connected-accounts" },
+        { label: "Open Checker", path: "/checker" },
+      ],
+    };
+  }
+  if (name === "propose_disconnect_account") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const rawPlatform = String(a.platform || a.channel || "").trim();
+    const target = resolveAccountPlatform(rawPlatform);
+    if (!target) {
+      return {
+        result: { error: `Unknown account "${rawPlatform}". Name the marketplace, Pinterest, or social account to disconnect.` },
+      };
+    }
+    if (target.manualEnv) {
+      return {
+        result: {
+          error: `${target.label} uses server environment settings, not a disconnectable OAuth connection.`,
+        },
+        links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+      };
+    }
+    const kind: "marketplace" | "pinterest" | "social" =
+      target.id === "pinterest" ? "pinterest" : target.kind === "social" ? "social" : "marketplace";
+    const platformKey = kind === "social" ? String(target.socialKey || target.id.replace(/^social-/, "")) : target.id;
+    if (kind === "marketplace" && !DISCONNECTABLE_MARKETPLACES.has(platformKey)) {
+      return { result: { error: `${target.label} cannot be disconnected from chat.` } };
+    }
+    if (kind === "social" && !DISCONNECTABLE_SOCIALS.has(platformKey)) {
+      return { result: { error: `${target.label} cannot be disconnected from chat.` } };
+    }
+    return {
+      result: {
+        ok: true,
+        platform: platformKey,
+        kind,
+        label: target.label,
+        note: "Confirm card shown to Josh. Nothing has been disconnected yet.",
+      },
+      action: {
+        type: "disconnect_account",
+        platform: platformKey,
+        kind,
+        label: target.label,
+        summary: `Disconnect ${target.label} from Boss Listers. Listing, syncing, or posting through ${target.label} will stop until you sign in again.`,
+      },
+      links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
     };
   }
   if (name === "open_page") {

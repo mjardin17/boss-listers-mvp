@@ -63,6 +63,12 @@ const {
   previewListingVideo,
   sendVideoToEbayListing,
 } = require("../../../lib/ebayListingVideo");
+const pinterestTenant = require("../../../lib/pinterestTenant");
+const supabaseCredentials = require("../../../lib/supabaseCredentials");
+const {
+  DISCONNECTABLE_MARKETPLACES,
+  DISCONNECTABLE_SOCIALS,
+} = require("../../../lib/buddy/accounts");
 
 const SKU_RULE = /^[A-Za-z0-9._-]{1,80}$/;
 const ALLOWED_UPLOAD_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
@@ -1481,6 +1487,108 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(status).json({ ...result, message });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Could not attach video to eBay listing." });
+    }
+  }
+  if (action?.type === "pinterest_create_board") {
+    const owner = await requireOwnerSession(req, res);
+    if (!owner) return;
+    const name = typeof action.name === "string" ? action.name.trim() : "";
+    if (!name || name.length > 50) {
+      return res.status(400).json({ ok: false, error: "Board name must be 1–50 characters." });
+    }
+    const description = typeof action.description === "string" ? action.description.trim().slice(0, 500) : "";
+    try {
+      const credentials = await pinterestTenant.refreshPinterestCredentialsIfNeeded(owner.tenantId);
+      if (!credentials?.accessToken) {
+        return res.status(409).json({ ok: false, error: "Connect Pinterest before managing boards." });
+      }
+      const { apiBase } = pinterestTenant.pinterestEnvironment();
+      const response = await fetch(`${apiBase}/boards`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${credentials.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name, description, privacy: "PUBLIC" }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const board = await response.json().catch(() => ({}));
+      if (!response.ok || !board?.id) {
+        return res.status(502).json({
+          ok: false,
+          error: board?.message || board?.error?.message || `Pinterest API returned HTTP ${response.status}.`,
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        board: {
+          id: String(board.id),
+          name: board.name || name,
+          description: board.description || "",
+          privacy: board.privacy || "PUBLIC",
+        },
+        message: `Created Pinterest board "${board.name || name}".`,
+      });
+    } catch (err: any) {
+      return res.status(502).json({ ok: false, error: err?.message || "Could not create Pinterest board." });
+    }
+  }
+  if (action?.type === "disconnect_account") {
+    const owner = await requireOwnerSession(req, res);
+    if (!owner) return;
+    const kind = String(action.kind || "").trim().toLowerCase();
+    const platform = String(action.platform || "").trim().toLowerCase();
+    const label = String(action.label || platform || "account").trim();
+    if (!platform || !["marketplace", "pinterest", "social"].includes(kind)) {
+      return res.status(400).json({ ok: false, error: "Specify a valid account to disconnect." });
+    }
+    try {
+      if (kind === "pinterest") {
+        await pinterestTenant.deletePinterestCredentials(owner.tenantId);
+        return res.status(200).json({ ok: true, disconnected: true, message: "Disconnected Pinterest." });
+      }
+      if (kind === "social") {
+        if (!DISCONNECTABLE_SOCIALS.has(platform)) {
+          return res.status(400).json({ ok: false, error: `Unknown social platform: ${platform}` });
+        }
+        const env = {
+          SUPABASE_URL: process.env.SUPABASE_URL,
+          SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+          SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+          SECRET_KEY: process.env.SECRET_KEY,
+        };
+        await supabaseCredentials.deleteSocialMediaCredentials(env, owner.userId, platform);
+        return res.status(200).json({ ok: true, platform, disconnected: true, message: `Disconnected ${label}.` });
+      }
+      if (!DISCONNECTABLE_MARKETPLACES.has(platform)) {
+        return res.status(400).json({ ok: false, error: `Unknown marketplace: ${platform}` });
+      }
+      const authHeader = req.headers.authorization || "";
+      const userAccessToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+      if (!userAccessToken) {
+        return res.status(401).json({ ok: false, error: "Missing session" });
+      }
+      const rpcRes = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/disconnect_marketplace_connection`, {
+        method: "POST",
+        headers: {
+          apikey: process.env.SUPABASE_ANON_KEY || "",
+          Authorization: `Bearer ${userAccessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          platform === "whatnot"
+            ? { p_marketplace: "whatnot", p_environment: "production" }
+            : { p_marketplace: platform },
+        ),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!rpcRes.ok) {
+        return res.status(502).json({ ok: false, error: `Disconnect failed (HTTP ${rpcRes.status}).` });
+      }
+      const disconnected = Boolean(await rpcRes.json());
+      return res.status(200).json({ ok: true, platform, disconnected, message: `Disconnected ${label}.` });
+    } catch (err: any) {
+      return res.status(502).json({ ok: false, error: err?.message || `Could not disconnect ${label}.` });
     }
   }
   const sku = String(action?.sku || "");

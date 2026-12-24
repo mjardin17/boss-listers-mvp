@@ -45,6 +45,22 @@ const {
   loadDraft: loadVariationDraft,
   createDraftsDb,
 } = require("../variationDrafts");
+const { getConnectionHealth } = require("../connectionKeeper");
+const { readConnectionKeeperAlerts } = require("../connectionKeeperAlerts");
+const { loadConnectionProof } = require("../connectionProof");
+const { refresh: autoReconnectRefresh } = require("./autoReconnect");
+const {
+  listSites: listSigninSites,
+  getSite: getSigninSite,
+  checkSite: checkSigninSite,
+  setSiteStatus: saveSigninSiteStatus,
+  ensureInitialized: ensureSigninInitialized,
+} = require("../signinSites");
+const { PACE_MS: SIGNIN_PACE_MS } = require("../signinWatcher");
+const { API_CONNECTORS } = require("../channels/registry");
+const socialMediaAuth = require("../socialMediaAuth");
+const { checkSocialAccount } = require("../socialAccountHealth");
+const pinterestTenant = require("../pinterestTenant");
 
 export function depsForTenant(tenantId: string, options: { userId?: string } = {}): BuddyDeps {
   const userId = options.userId || null;
@@ -138,6 +154,160 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
       previewListingVideo({ listing, videoPath, tenantId, isOwner }),
     pollEbayListingVideo: ({ listing, idempotencyKey }: { listing: any; idempotencyKey?: string }) =>
       pollEbayListingVideoJob({ tenantId, listing, idempotencyKey, store: createVideoJobStore() }),
+    getConnectionHealth: () =>
+      getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
+    loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),
+    listSocialAccountStatuses: async () => {
+      const ids = Object.keys(socialMediaAuth.OAUTH_CONFIGS);
+      return Promise.all(
+        ids.map(async (id) => {
+          const res = await checkSocialAccount(id, {
+            env: process.env,
+            tenantId,
+            userId,
+            allowSharedSettings: Boolean(isOwner),
+            live: true,
+          });
+          return {
+            id,
+            status: res.status,
+            detail: res.detail,
+            identifier: res.identifier || null,
+            expiresAt: res.expiresAt || null,
+            daysLeft: res.daysLeft ?? null,
+          };
+        }),
+      );
+    },
+    getPinterestStatusSummary: async () => {
+      try {
+        const stored = await pinterestTenant.getPinterestCredentials(tenantId);
+        if (!stored) {
+          const envToken = isOwner ? String(process.env.PINTEREST_ACCESS_TOKEN || process.env.PINTEREST_TOKEN || "").trim() : "";
+          if (!envToken) return { status: "not_connected", detail: "Pinterest is not connected yet." };
+          try {
+            const profile = await pinterestTenant.pinterestProfile(envToken, { apiBase: "https://api.pinterest.com/v5" });
+            return {
+              status: "connected",
+              accountIdentifier: profile.username ? `@${profile.username}` : null,
+              selectedBoardId: process.env.PINTEREST_BOARD_ID || null,
+              selectedBoardName: null,
+              detail: `Pinterest is connected as @${profile.username || "account"} (env token).`,
+            };
+          } catch {
+            return { status: "expired", detail: "Saved Pinterest token was rejected. Tap Reconnect to sign in with OAuth." };
+          }
+        }
+        const credentials = await pinterestTenant.refreshPinterestCredentialsIfNeeded(tenantId);
+        const profile = await pinterestTenant.pinterestProfile(credentials.accessToken, pinterestTenant.pinterestEnvironment());
+        const now = Date.now();
+        const refreshExp = Number(credentials.refreshTokenExpiresAt || 0);
+        const accessExp = Number(credentials.expiresAt || 0);
+        const soonWindow = pinterestTenant.REFRESH_EARLY_WINDOW_MS || 3 * 86400000;
+        const expiringAt = refreshExp > 0 ? refreshExp : (!credentials.refreshToken && accessExp > 0 ? accessExp : 0);
+        const expiringSoon = expiringAt > now && expiringAt <= now + soonWindow;
+        const daysLeft = expiringSoon ? Math.max(1, Math.ceil((expiringAt - now) / 86400000)) : null;
+        return {
+          status: expiringSoon ? "expiring_soon" : "connected",
+          accountIdentifier: profile.username ? `@${profile.username}` : stored.accountIdentifier || null,
+          selectedBoardId: credentials.selectedBoardId || null,
+          selectedBoardName: credentials.selectedBoardName || null,
+          expiresAt: accessExp ? new Date(accessExp).toISOString() : null,
+          daysLeft,
+          detail: expiringSoon
+            ? `Pinterest is connected, expiring in ${daysLeft} day${daysLeft === 1 ? "" : "s"}.`
+            : `Pinterest is connected${credentials.selectedBoardName ? ` (board: ${credentials.selectedBoardName})` : credentials.selectedBoardId ? " (board saved)" : " — pick a default board"}.`,
+        };
+      } catch (err: any) {
+        return { status: "expired", detail: err?.message || "Pinterest check failed." };
+      }
+    },
+    testChannelConnection: async (channel: string) => {
+      if (channel === "whatnot") {
+        return API_CONNECTORS.whatnot.testTenantConnection(tenantId);
+      }
+      const connector = API_CONNECTORS[channel];
+      if (!connector) throw new Error(`Unknown or non-API channel: ${channel}`);
+      if (tenantId && typeof connector.testTenantConnection === "function") {
+        return connector.testTenantConnection(tenantId);
+      }
+      if (typeof connector.testConnection === "function") {
+        return connector.testConnection();
+      }
+      return connector.getConnectionStatus();
+    },
+    autoReconnectRefresh: async (opts: { platforms?: string[]; socialPlatforms?: string[] } = {}) => {
+      const db =
+        process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+          ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)
+          : null;
+      return autoReconnectRefresh(db, tenantId, {
+        userId,
+        request: fetch,
+        ...opts,
+      });
+    },
+    listSigninSites: async () => {
+      await ensureSigninInitialized();
+      return listSigninSites();
+    },
+    getSigninSite: async (siteId: string) => {
+      await ensureSigninInitialized();
+      return getSigninSite(siteId);
+    },
+    checkSigninSite: (site: any) => checkSigninSite(site),
+    saveSigninSiteStatus: (siteId: string, status: string) => saveSigninSiteStatus(siteId, status),
+    signinCheckPaceMs: SIGNIN_PACE_MS,
+    listPinterestBoards: async () => {
+      const credentials = await pinterestTenant.refreshPinterestCredentialsIfNeeded(tenantId);
+      if (!credentials?.accessToken) {
+        return { connected: false, boards: [], selectedBoardId: null, error: "Connect Pinterest before managing boards." };
+      }
+      const { apiBase } = pinterestTenant.pinterestEnvironment();
+      const response = await fetch(`${apiBase}/boards?page_size=100`, {
+        headers: { Authorization: `Bearer ${credentials.accessToken}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || data.error?.message || `Pinterest API returned HTTP ${response.status}.`);
+      const boards = (data.items || data.data || []).map((board: any) => ({
+        id: String(board.id),
+        name: board.name,
+        description: board.description || "",
+        privacy: board.privacy || "PUBLIC",
+      }));
+      return {
+        connected: true,
+        boards,
+        selectedBoardId: credentials.selectedBoardId || null,
+        selectedBoardName: credentials.selectedBoardName || null,
+      };
+    },
+    selectPinterestBoard: async (boardId: string) => {
+      const credentials = await pinterestTenant.refreshPinterestCredentialsIfNeeded(tenantId);
+      if (!credentials?.accessToken) {
+        return { ok: false, error: "Connect Pinterest before managing boards." };
+      }
+      const { apiBase } = pinterestTenant.pinterestEnvironment();
+      const response = await fetch(`${apiBase}/boards/${encodeURIComponent(boardId)}`, {
+        headers: { Authorization: `Bearer ${credentials.accessToken}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const listed = await response.json().catch(() => ({}));
+      if (!response.ok || !listed.id || String(listed.id) !== boardId) {
+        return { ok: false, error: listed.message || "That board could not be verified for this account." };
+      }
+      const updated = { ...credentials, selectedBoardId: boardId, selectedBoardName: listed.name || null };
+      await pinterestTenant.storePinterestCredentials(tenantId, credentials.connectedBy || userId, updated);
+      return { ok: true, selectedBoardId: boardId, boardName: listed.name || null };
+    },
+    readKeyKeeperAlerts: async () => (isOwner ? readConnectionKeeperAlerts(process.env) : []),
+    runConnectionChecker: isOwner
+      ? async () => {
+          const { executeChecker } = await import("../../pages/api/checker");
+          return executeChecker(tenantId, userId || "", true);
+        }
+      : undefined,
     listShelflineStats: async () => {
       try {
         await shelfline.loadStoredSettingsIntoEnv();

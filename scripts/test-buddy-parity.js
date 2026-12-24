@@ -122,7 +122,28 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.deepEqual(coveredByRoute["/api/shelfline/drafts"], ["propose_send_video_to_shelfline"]);
   assert.ok(coveredByRoute["/api/channels/ebay/listing-video"].includes("ebay_listing_video"));
   assert.ok(coveredByRoute["/api/channels/ebay/listing-video"].includes("propose_ebay_listing_video"));
-  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 139, "MAX_MISSING_ACTION_ROUTES must never rise");
+  // Step 4/5 Accounts & Keys batch
+  assert.deepEqual(coveredByRoute["/api/buddy/connection-health"], ["connected_accounts_status"]);
+  assert.deepEqual(coveredByRoute["/api/channels/test"], ["connected_accounts_status"]);
+  assert.deepEqual(coveredByRoute["/api/channels/facebook/test"], ["connected_accounts_status"]);
+  assert.deepEqual(coveredByRoute["/api/signin/sites"], ["signin_checklist"]);
+  assert.deepEqual(coveredByRoute["/api/signin/check"], ["signin_checklist"]);
+  assert.deepEqual(coveredByRoute["/api/signin/check-all"], ["signin_checklist"]);
+  assert.deepEqual(coveredByRoute["/api/channels/pinterest/boards"], ["pinterest_boards"]);
+  assert.deepEqual(coveredByRoute["/api/checker"], ["key_keeper_alerts"]);
+  for (const disconnectRoute of [
+    "/api/channels/amazon/disconnect",
+    "/api/channels/ebay/disconnect",
+    "/api/channels/etsy/disconnect",
+    "/api/channels/pinterest/disconnect",
+    "/api/channels/shopify/disconnect",
+    "/api/channels/tiktok-shop/disconnect",
+    "/api/channels/whatnot/disconnect",
+    "/api/social/disconnect",
+  ]) {
+    assert.deepEqual(coveredByRoute[disconnectRoute], ["propose_disconnect_account"], `Expected disconnect coverage for ${disconnectRoute}`);
+  }
+  assert.ok(parity.MAX_MISSING_ACTION_ROUTES <= 125, "MAX_MISSING_ACTION_ROUTES must never rise");
   for (const [route, expectedTools] of Object.entries(parity.COVERED_READ_ROUTES)) {
     assert.deepEqual(coveredByRoute[route], expectedTools, `COVERED_READ_ROUTES mismatch for ${route}`);
   }

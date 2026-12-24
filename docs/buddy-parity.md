@@ -8,14 +8,14 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Surface | Total | Covered by Buddy tool(s) | `open_page` only | Exempt | MISSING |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Pages in `pages/` | 64 | 13 | 20 | 10 | 21 |
+| Pages in `pages/` | 64 | 17 | 17 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 192 | 30 | — | 46 | 116 |
+| Action routes in `pages/api/` | 192 | 44 | — | 46 | 102 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **218** | **30** | — | **49** | **139** |
+| **Total action routes** | **218** | **44** | — | **49** | **125** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **52**
-- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`), **12** in `app/api/`
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **58**
+- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`), **12** in `app/api/`
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
 ### MISSING Action Routes by Planned Step
@@ -25,7 +25,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Step 2 | 17 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 2 | Photo Studio tools (remove background, pick background, crop & brighten) |
-| Step 5 | 24 | Account & Key tools (status, reconnect, YouTube channel, Key Station; never see/type passwords) |
+| Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
 | Step 6 | 20 | Money & Sync tools (run sync now, counts per site, shipping plan, repricing review, weekly mission approve) |
 | Backlog (post-Step 6) | 63 | Card Brain / Vault / Intel, Assistant Inbox, Sourcing, Research, Dropship, Store Return, KDP Exports, Where-to-Post |
 
@@ -48,16 +48,16 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/card-scanner` | `pages/card-scanner.js` | MISSING | MISSING |
 | `/card-vault` | `pages/card-vault.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/cards` | `pages/cards.js` | `open_page`, `card_draft_preview` | COVERED (partial — see action routes) |
-| `/channels` | `pages/channels.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/channels` | `pages/channels.js` | `open_page`, `connected_accounts_status`, `propose_disconnect_account` | COVERED (partial — see action routes) |
 | `/channels/amazon-callback` | `pages/channels/amazon-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/create-listing` | `pages/channels/create-listing.js` | `open_page`, `propose_post`, `crosspost_draft`, `price_check`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit` | COVERED (partial — see action routes) |
 | `/channels/ebay-callback` | `pages/channels/ebay-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/etsy-callback` | `pages/channels/etsy-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/shopify-callback` | `pages/channels/shopify-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/channels/tiktok-shop-callback` | `pages/channels/tiktok-shop-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
-| `/checker` | `pages/checker.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/checker` | `pages/checker.js` | `open_page`, `key_keeper_alerts` | COVERED |
 | `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `propose_add_draft_photos`, `draft_ebay_matches`, `propose_draft_edit`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `propose_approve_draft`, `send_to_lounge` | COVERED (partial — see action routes) |
-| `/connected-accounts` | `pages/connected-accounts.js` | `open_page` | `open_page` only (action tools MISSING) |
+| `/connected-accounts` | `pages/connected-accounts.js` | `open_page`, `connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_boards`, `key_keeper_alerts`, `propose_disconnect_account` | COVERED (partial — passwords/tokens stay in browser) |
 | `/costs` | `pages/costs.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/creator` | `pages/creator.js` | MISSING | MISSING |
 | `/demand-factory` | `pages/demand-factory.js` | MISSING | MISSING |
@@ -85,7 +85,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/research` | `pages/research.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/set-intelligence` | `pages/set-intelligence.js` | MISSING | MISSING |
 | `/setup-guide` | `pages/setup-guide.js` | `open_page` | `open_page` only (action tools MISSING) |
-| `/signin` | `pages/signin.js` | MISSING | MISSING |
+| `/signin` | `pages/signin.js` | `open_page`, `signin_checklist` | COVERED (partial — browser login stays human) |
 | `/social` | `pages/social.js` | `open_page`, `propose_daily_photo`, `propose_daily_short`, `short_suggestion`, `promotion_capabilities`, `make_video_draft` | COVERED (partial — see action routes) |
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
@@ -178,7 +178,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/card-vault/value` | GET, POST | `pages/api/card-vault/value.js` | MISSING (Backlog) — Refresh Card Vault valuation. |
 | `/api/channel-videos` | GET, PUT | `pages/api/channel-videos/index.js` | MISSING (Step 3) — Update channel-to-category video routing. |
 | `/api/channels/amazon/callback` | POST | `pages/api/channels/amazon/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
-| `/api/channels/amazon/disconnect` | POST | `pages/api/channels/amazon/disconnect.js` | MISSING (Step 5) — Disconnect Amazon account. |
+| `/api/channels/amazon/disconnect` | POST | `pages/api/channels/amazon/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/bonanza/create-listing` | POST | `pages/api/channels/bonanza/create-listing.js` | `propose_post` |
 | `/api/channels/bonanza/fetch-token` | POST | `pages/api/channels/bonanza/fetch-token.js` | MISSING (Step 5) — Start Bonanza account connection (returns auth URL, never exposes token). |
 | `/api/channels/ebay/account-deletion` | GET, POST | `pages/api/channels/ebay/account-deletion.js` | EXEMPT (webhook): eBay Marketplace Account Deletion compliance webhook; external callback only. |
@@ -186,30 +186,30 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/ebay/callback` | POST | `pages/api/channels/ebay/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
 | `/api/channels/ebay/card-draft-preview` | POST | `pages/api/channels/ebay/card-draft-preview.js` | `card_draft_preview` |
 | `/api/channels/ebay/create-listing` | POST | `pages/api/channels/ebay/create-listing.js` | `propose_post` |
-| `/api/channels/ebay/disconnect` | POST | `pages/api/channels/ebay/disconnect.js` | MISSING (Step 5) — Disconnect eBay account. |
+| `/api/channels/ebay/disconnect` | POST | `pages/api/channels/ebay/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | `ebay_listing_video`, `propose_ebay_listing_video` |
 | `/api/channels/ebay/listing-video-upload` | POST | `pages/api/channels/ebay/listing-video-upload.js` | MISSING (Step 3) — Upload video file to eBay listing. |
 | `/api/channels/ebay/sync` | GET, POST | `pages/api/channels/ebay/sync.js` | MISSING (Step 6) — Run eBay inventory/order sync now. |
 | `/api/channels/etsy/callback` | POST | `pages/api/channels/etsy/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
 | `/api/channels/etsy/create-listing` | POST | `pages/api/channels/etsy/create-listing.js` | `propose_post`, `crosspost_draft` |
-| `/api/channels/etsy/disconnect` | POST | `pages/api/channels/etsy/disconnect.js` | MISSING (Step 5) — Disconnect Etsy account. |
+| `/api/channels/etsy/disconnect` | POST | `pages/api/channels/etsy/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/facebook/create-listing` | POST | `pages/api/channels/facebook/create-listing.js` | `propose_post`, `crosspost_draft` |
-| `/api/channels/facebook/test` | POST | `pages/api/channels/facebook/test.js` | MISSING (Step 5) — Test Facebook connection. |
+| `/api/channels/facebook/test` | POST | `pages/api/channels/facebook/test.js` | `connected_accounts_status` |
 | `/api/channels/manual-package` | POST | `pages/api/channels/manual-package.js` | MISSING (Step 2) — Build manual marketplace copy-paste listing package. |
 | `/api/channels/manual-status` | POST | `pages/api/channels/manual-status.js` | MISSING (Step 2) — Mark manual marketplace listing status. |
 | `/api/channels/payhip/webhook` | POST | `pages/api/channels/payhip/webhook.js` | EXEMPT (webhook): External Payhip sale webhook; machine-to-machine only. |
-| `/api/channels/pinterest/boards` | GET, POST, PATCH | `pages/api/channels/pinterest/boards.js` | MISSING (Step 5) — Create/select Pinterest board. |
-| `/api/channels/pinterest/disconnect` | POST | `pages/api/channels/pinterest/disconnect.js` | MISSING (Step 5) — Disconnect Pinterest account. |
+| `/api/channels/pinterest/boards` | GET, POST, PATCH | `pages/api/channels/pinterest/boards.js` | `pinterest_boards` |
+| `/api/channels/pinterest/disconnect` | POST | `pages/api/channels/pinterest/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/shopify/callback` | POST | `pages/api/channels/shopify/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
-| `/api/channels/shopify/disconnect` | POST | `pages/api/channels/shopify/disconnect.js` | MISSING (Step 5) — Disconnect Shopify account. |
-| `/api/channels/test` | POST | `pages/api/channels/test.js` | MISSING (Step 5) — Test a selling-site connection. |
+| `/api/channels/shopify/disconnect` | POST | `pages/api/channels/shopify/disconnect.js` | `propose_disconnect_account` |
+| `/api/channels/test` | POST | `pages/api/channels/test.js` | `connected_accounts_status` |
 | `/api/channels/tiktok-shop/callback` | POST | `pages/api/channels/tiktok-shop/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
-| `/api/channels/tiktok-shop/disconnect` | POST | `pages/api/channels/tiktok-shop/disconnect.js` | MISSING (Step 5) — Disconnect TikTok Shop account. |
-| `/api/channels/whatnot/connect` | POST | `pages/api/channels/whatnot/connect.js` | MISSING (Step 5) — Connect Whatnot account (Key Station / guided connect, never expose secrets). |
+| `/api/channels/tiktok-shop/disconnect` | POST | `pages/api/channels/tiktok-shop/disconnect.js` | `propose_disconnect_account` |
+| `/api/channels/whatnot/connect` | POST | `pages/api/channels/whatnot/connect.js` | MISSING (Step 5) — Connect Whatnot account via personal access token (tokens stay on /connected-accounts, never in chat). |
 | `/api/channels/whatnot/create-listing` | POST | `pages/api/channels/whatnot/create-listing.js` | `propose_post`, `crosspost_draft` |
-| `/api/channels/whatnot/disconnect` | POST | `pages/api/channels/whatnot/disconnect.js` | MISSING (Step 5) — Disconnect Whatnot account. |
+| `/api/channels/whatnot/disconnect` | POST | `pages/api/channels/whatnot/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/whatnot/settings` | POST | `pages/api/channels/whatnot/settings.js` | MISSING (Step 5) — Update non-secret Whatnot draft defaults. |
-| `/api/checker` | GET, POST | `pages/api/checker.ts` | MISSING (Step 5) — Run live Checker connection/health pass. |
+| `/api/checker` | GET, POST | `pages/api/checker.ts` | `key_keeper_alerts` |
 | `/api/costs` | GET, POST | `pages/api/costs.js` | MISSING (Step 6) — Add or update item costs and business expenses. |
 | `/api/costs/import` | POST | `pages/api/costs/import.js` | MISSING (Step 6) — Import costs CSV. |
 | `/api/costs/profit` | GET, POST | `pages/api/costs/profit.js` | MISSING (Step 6) — Recalculate true profit ledger. |
@@ -293,11 +293,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/setup/progress` | POST | `pages/api/setup/progress.js` | MISSING (Step 5) — Record setup checklist progress. |
 | `/api/shelfline/drafts` | POST | `pages/api/shelfline/drafts/index.js` | `propose_send_video_to_shelfline` |
 | `/api/shelfline/settings` | GET, PUT | `pages/api/shelfline/settings.js` | MISSING (Step 5) — Configure Shelfline connection settings. |
-| `/api/signin/browser` | POST | `pages/api/signin/browser.js` | MISSING (Step 5) — Open Buddy browser to a site sign-in page (Buddy never types passwords). |
-| `/api/signin/check` | POST | `pages/api/signin/check.js` | MISSING (Step 5) — Check sign-in status for one site. |
-| `/api/signin/check-all` | POST | `pages/api/signin/check-all.js` | MISSING (Step 5) — Check sign-in status across all sites. |
+| `/api/signin/browser` | POST | `pages/api/signin/browser.js` | MISSING (Step 5) — Launch Buddy browser window to a site login page (chat hands Joshua the sign-in link instead). |
+| `/api/signin/check` | POST | `pages/api/signin/check.js` | `signin_checklist` |
+| `/api/signin/check-all` | POST | `pages/api/signin/check-all.js` | `signin_checklist` |
 | `/api/signin/signout-everywhere` | POST | `pages/api/signin/signout-everywhere.js` | MISSING (Step 5) — Sign out of saved browser sessions everywhere. |
-| `/api/social/disconnect` | POST | `pages/api/social/disconnect.js` | MISSING (Step 5) — Disconnect a social media account. |
+| `/api/social/disconnect` | POST | `pages/api/social/disconnect.js` | `propose_disconnect_account` |
 | `/api/social/make-commercial` | GET, POST | `pages/api/social/make-commercial.js` | `make_video_draft` |
 | `/api/social/post-video` | GET, POST | `pages/api/social/post-video.js` | `propose_daily_short` |
 | `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
@@ -368,6 +368,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Read Route | Methods | File | Buddy Tool |
 | --- | --- | --- | --- |
 | `/api/intake/ebay-preview` | GET | `pages/api/intake/ebay-preview.ts` | `lounge_ebay_preview` |
+| `/api/buddy/connection-health` | GET | `pages/api/buddy/connection-health.js` | `connected_accounts_status` |
+| `/api/signin/sites` | GET | `pages/api/signin/sites.js` | `signin_checklist` |
 
 ---
 
@@ -465,3 +467,9 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `crosspost_draft` -> covers `/api/inventory/post-to-platforms`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`
 - `propose_post` -> covers `/api/inventory/post-to-platforms`, `/api/channels/ebay/create-listing`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`, `/api/channels/bonanza/create-listing`
 - `set_label_cap` (read-only / advisory / navigation / confirm-card helper)
+- `connected_accounts_status` -> covers `/api/buddy/connection-health` (read-only), `/api/channels/test`, `/api/channels/facebook/test`
+- `signin_checklist` -> covers `/api/signin/sites` (read-only), `/api/signin/check`, `/api/signin/check-all`
+- `reconnect_account` (server-side auto-reconnect refresh & browser sign-in link handoff; never handles passwords/tokens)
+- `pinterest_boards` -> covers `/api/channels/pinterest/boards`
+- `key_keeper_alerts` -> covers `/api/checker` (plus Connection Keeper alerts & key names only)
+- `propose_disconnect_account` -> covers `/api/channels/amazon/disconnect`, `/api/channels/ebay/disconnect`, `/api/channels/etsy/disconnect`, `/api/channels/pinterest/disconnect`, `/api/channels/shopify/disconnect`, `/api/channels/tiktok-shop/disconnect`, `/api/channels/whatnot/disconnect`, `/api/social/disconnect`
