@@ -87,6 +87,24 @@ Branch: `feat/card-showcase-mode`
 - Added `tests/channelRoutingCheck.test.js` verifying default routing, renamed-channel routing ("Outpost Card Vault" / "Outpost Diecast" via settings, never hard-coded in source), title-only die-cast detection, unmapped "other" items, Buddy `make_video_draft`, and UI channel display.
 - Verified with `npm run typecheck` (0 errors) and `npm test` (2205/2205 Node + 13/13 Python passing).
 
+### Step 6 — Real End-to-End Stock Commercial Render Proof (Voiceover + Burned-In Captions)
+- Created a real `stock-commercial` draft (`6d9f1481-bd55-41c6-8522-f757d156e86c`) via `lib/videoDraft.js` (`createDraft`) from real stock item `card-oddish-lost-origin-001` in `data/card-vault.json` (`Pokemon Oddish Sword & Shield - Lost Origin #001/196`, Near Mint, `$1.19`, real photo `/uploads/1788198862494-70707600-2813-47da-9b72-4251a81957cb.jpg`, background `cards-holo-sweep-1`, routed to channel `Cards`).
+- Rendered via `node scripts/render-stock-commercial.mjs 6d9f1481-bd55-41c6-8522-f757d156e86c` (Remotion failed on frame 0 in this environment with FFmpeg exit `3221225477` and fell back cleanly to `scripts/render_stock_background.py`).
+- **Voiceover (Kokoro TTS, local CPU, Apache-2.0)**:
+  - Voice: `michael` (`Michael (Warm)` -> Kokoro `am_michael`, speed `1`, `fallbackUsed = false`)
+  - Spoken script: 74 words (estimated 29.6s)
+  - Output WAV (`data/videoDrafts/6d9f1481-bd55-41c6-8522-f757d156e86c.voice.wav`): **1,450,844 bytes**, **30.225s**, 24,000 Hz, 1 channel, 16-bit PCM (725,400 samples), `rms = 0.06719`, `peak = 0.79434`, `nonSilent = true`
+- **Burned-in captions + SRT sidecar**:
+  - Timing source: `audio-length` (aligned to `30.225s`), **13 cues**, style `big` / `lower` / `white` (`fontSize = 64`, `yCenter = 1320`)
+  - Sidecar SRT (`data/videoDrafts/6d9f1481-bd55-41c6-8522-f757d156e86c.srt`): **836 bytes**
+  - Visual frame check (extracted via `ffmpeg` at `t=5.0s` and `t=15.0s`): real card photo centered in the holo-sweep frame with high-contrast dark-pill burned-in captions clearly visible (`"Origin #001/196."` at `5.0s` matching cue #2 `4.813s–6.417s`; `"listed at $1.19."` at `15.0s` matching cue #6 `14.015s–15.535s`) and title + `$1.19` price pill below with zero overlap.
+- **Rendered MP4 inspection (`lib/videoMux.js` `inspectRenderedMp4`)**:
+  - File: `data/videoDrafts/6d9f1481-bd55-41c6-8522-f757d156e86c.mp4` (**5,730,974 bytes** / ~5,597 KB, `formatDurationSeconds = 30.225`)
+  - Video stream: `hasVideo = true`, codec `h264`, **1080x1920**, `24/1` fps, duration `30.208333s`
+  - Audio stream: `hasAudio = true`, codec `aac`, **48,000 Hz**, **2 channels** (stereo), duration `30.225s`
+  - Decoded MP4 audio amplitude check: `rms = 0.04738`, `peak = 0.55746`, `nonSilent = true`
+- **Approval gate intact**: draft status remains `"drafting"` (nothing posted or uploaded; waits for Approve in `/video-drafts`).
+
 ## NEXT
 
-- **Final Verification**: prove one real end-to-end render with Kokoro voiceover + burned-in captions (inspect output MP4: video stream, audio stream, non-silent) and load `/stock`, `/video-drafts`, `/command`.
+- **UI smoke check**: load `/stock`, `/video-drafts`, and `/command` to finish UI verification.
