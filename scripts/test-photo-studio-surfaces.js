@@ -34,5 +34,5 @@ test("Lounge draft modal mounts the studio behind one Edit photo button per phot
   const route = read("pages/api/intake/index.ts");
   assert.match(route, /method === "PATCH"/);
   assert.match(route, /photoIndex/);
-  assert.match(route, /updateItem/);
+  assert.match(route, /replaceItemPhoto/);
 });

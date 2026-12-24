@@ -162,7 +162,36 @@ claimed as verified that wasn't.
   the single Edit photo wiring in both surfaces, the apply-to-all control
   gating, and the PATCH replace-photo route.
 
-## NEXT — none specified (job steps 1–4 complete)
+## DONE — Step 5: edited photo is what eBay/other sites receive; original kept
+
+- Verified end-to-end that every downstream path reads the draft's live
+  `photos` (Step 4's PATCH already swapped the edited URL in):
+  eBay preview (`dryRunEbayDraft` → `show.photos`), the eBay post payload
+  (`inventory_item.product.imageUrls`), the stock-link row created at post
+  time (`image_url: item.photos[0]`), and the pipeline draft product row.
+- **Original kept explicitly**: new store helper `replaceItemPhoto()`
+  snapshots the pre-edit `photos` into `originalPhotos` on the first studio
+  replacement (later edits never overwrite that first snapshot) and swaps
+  in the edited URL. `PATCH /api/intake` now goes through it (same existing
+  route; no new route, no new Buddy tool — already covered).
+- **Other sites in step**: the PATCH handler also best-effort updates the
+  linked stock row's `image_url` to the edited first photo (only when
+  Supabase is configured; never fails the draft save), so cross-site
+  publishing sends the edited photo too.
+- **Preview freshness**: the Lounge modal now reloads "See what eBay will
+  show" (`loadPreview`) right after a single-photo save and after
+  apply-background-to-all, so the preview always shows the edited photo.
+- **Nothing uploads to eBay/sites until approval**: PATCH only updates the
+  local draft store (+ local stock row image pointer). eBay posting still
+  happens only through the existing approve → Confirm-card post flow,
+  which sends the then-current (edited) photos. The Base Set 2
+  Charizard 4/130 was not touched.
+- Tests: `scripts/test-photo-studio-step5.js` (in `npm test`) — store
+  snapshot semantics, and a fake-eBay dry run proving `show.photos` and
+  the post payload carry the edited URL while the original stays only on
+  the draft.
+
+## NEXT — none specified (job steps 1–5 complete)
 
 Future candidates if asked: polish pass on the studio layout, remembering
 the last-used background/edit per surface, or applying edits (not just
