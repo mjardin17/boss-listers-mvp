@@ -60,16 +60,42 @@ Branch: `feat/card-showcase-mode`
   - `npm test`: exit 0 (2153/2153 Node tests + 13/13 Python tests passed).
   - Live routes loaded on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200).
 
-## NEXT — Step 2 (Items 5–6): Remaining Lounge and Listing Tools
+## DONE — Step 3 & Step 4 (Previously Landed on Branch)
 
-Extend `lib/buddy/tools.ts` (and `/api/buddy/confirm` where actions go live) for the remaining Step 2 items (preserving `lib/listingGuards.js`, suggest-never-set pricing unless Joshua gives the number, and a single Confirm card for actions changing data or going live):
+- **Step 3 (`b7e4d2a`)**: Added Video, Stock Commercials, Calendar, eBay Listing Video, and Card Draft Preview tools (`card_draft_preview`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `video_drafts_list`, `video_draft_manage`, `propose_send_video_to_shelfline`, `video_calendar`, `ebay_listing_video`, `propose_ebay_listing_video`).
+- **Step 4 (`12a72ad`)**: Added Connected Accounts, Sign-in Checklist, Auto-Reconnect, Pinterest Boards, Key Keeper Alerts, and Disconnect tools (`connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_boards`, `key_keeper_alerts`, `propose_disconnect_account`), lowering `MAX_MISSING_ACTION_ROUTES` to `125` (58 registered Buddy tools).
 
-5. Preview "What eBay will show" for card drafts (`/api/channels/ebay/card-draft-preview`; `/api/intake/ebay-preview` already covered by `lounge_ebay_preview`).
-6. Post approved drafts and variation drafts to eBay (aligned with `JOB-DRAFT-TO-EBAY` and `JOB-VARIATIONS-TO-EBAY`, plus remaining Step 2 routes), updating `BUDDY_TOOL_ROUTES`, shrinking `MISSING_ACTION_ROUTES` + `MAX_MISSING_ACTION_ROUTES`, and refreshing `docs/buddy-parity.md`.
+## DONE — Step 5: Money & Sync Batch (Sales/Orders, Stock Counts & Sync, Suggest-Only Repricing, Shipping & eBay Sold-Link)
 
-### Remaining Steps After Step 2
-- **Step 3:** Video and Commercial tools (item video, stock commercial with category/style/banner, roundup of ticked items, approve/decline/schedule video draft, attach video to eBay listing).
-- **Step 4:** Photo tools (remove background, pick background, crop & brighten).
-- **Step 5:** Account and Key tools (connection status, reconnect a site, add a YouTube channel, open Key Station; Buddy never types or sees passwords).
-- **Step 6:** Money and Sync tools (run sync now, sold & stock counts per site, shipping plan, repricing review, weekly mission approve in chat).
-- **Step 7 + Upgrade:** Voice read-aloud friendly replies (no code blocks) across all tools, plus a `"What can you do?"` answer generated directly from `lib/buddy/tools.ts`.
+- Added shared pure helper module `lib/buddy/moneySync.js` and extended the single Buddy tool registry in `lib/buddy/tools.ts` (`BUDDY_TOOL_NAMES` now 70 tools, `BUDDY_TOOL_ROUTES`, `TOOL_HELP`, `runTool`), wired real tenant deps in `lib/buddy/server.ts`, added Confirm-card handlers in `pages/api/buddy/confirm.ts`, and updated `lib/buddy/brain.ts`, `lib/buddy/turnData.js`, `lib/buddy/chatStore.js`, and `components/BuddyBubble.js` — every tool calls the exact same underlying functions as the UI routes:
+  1. **Sales, Orders, True Profit & Costs**:
+     - `orders_list` -> `/api/orders`, `/api/orders/[id]`: read-only filtered orders/sales lookup with per-marketplace totals and unshipped counts (`paidOrder`, `waitsToShip`).
+     - `propose_order_update` -> `/api/orders/[id]`: Confirm-gated local update of order status, tracking number, carrier, or notes (`action.type === "order_update"` in `confirm.ts`, setting `shipped_at` when marking shipped).
+     - `sales_profit_summary` -> `/api/costs/profit`, `/api/costs`: cached true profit by week and per sale (`loadTrueProfit`, `groupByWeek`, `feedProfit`), missing item costs (`missingCostProducts`, `suggestCostFor`), and unsure eBay sale-match confirm/reject (`decideSaleMatch`).
+     - `set_item_cost` -> `/api/costs`: saves real local item cost (`parseCost` + `updateStockItem`), refusing comp/guess cost sources.
+  2. **Stock Counts, Stock Sync Status & Run, Outbound Sync & Alerts**:
+     - `stock_counts_and_sync_status` -> `/api/inventory/ebay-sync-status`: per-stage and per-site stock counts, last sync run (`InventorySyncService`, `describeSyncRun`), sync history, automatic sync schedule (`getScheduleStatus`, `describeSchedule`), and local sync proof report (`readLastSyncReport`, `formatSyncReportLine`).
+     - `run_stock_sync` -> `/api/inventory/sync-ebay`, `/api/inventory/sync-shopify`: runs inbound stock sync now (or `dryRun: true`) via `runEbayInventorySync`, `runShopifyInventorySync`, and `runWhatnotInventorySync` with `assertTrialAvailable` / `recordTrialAction`.
+     - `propose_outbound_stock_sync` -> `/api/inventory/sync-facebook`, `/api/inventory/sync-instagram`, `/api/inventory/sync-shopify-outbound`: dry-run preview or ONE Confirm card (`action.type === "outbound_stock_sync"`) calling `assertListable` + `syncToFacebook`, `syncToInstagram`, or `ShopifyConnector.createListing` with `LIVE_CONFIRM`.
+     - `stock_alerts` -> `/api/stock-alerts`, `/api/stock-alert-settings`: reads/acknowledges low-stock alerts and reads/updates low-stock threshold settings (`validateThreshold`).
+  3. **Repricing Suggestions (Suggest Only)**:
+     - `repricing_suggestions` -> `/api/buddy/repricing`: reads today's repricing suggestions via `pricing(tenantId).snapshot()`, filters out blocked items via `lib/listingGuards.js`, allows declining a suggestion or configuring the minimum margin floor (`validMargin` + `configure(marginPct)`), and **explicitly refuses** any `approve`/`apply`/`set_price` action — prices are NEVER set without Joshua giving the exact number and confirming via `propose_price` + Confirm card. Hardened `propose_price` and `confirm.ts` `set_price` to also refuse non-owner price sources (`repricing`, `comp`, `suggested`, etc.) and block Base Set 2 Charizard 4/130.
+  4. **Shipping**:
+     - `shipping_plan` -> `/api/market/shipping`: reads today's Shippo/eBay shipping plans (`shippingSaver.snapshot`), flags unshipped orders missing weight/box size via `parcelFor`, checks daily label cap/spend, estimates shipping risk (`estimateShippingRisk`), and supports declining a pending plan (`shippingSaver.decide(..., false)`).
+     - `propose_shipping_label`: validates a pending buyable Shippo plan against the daily cap and prepares ONE Confirm card (`action.type === "shipping_decision"`, `decision: "approve"`) routed into the existing `confirm.ts` `labelBuyer.approveAndBuy` handler; refuses estimate-only plans and cap overages.
+  5. **eBay Sold-Link & Weekly Mission**:
+     - `ebay_sold_link`: builds the exact read-only `"See sold on eBay"` link (`https://www.ebay.com/sch/i.html?_nkw=...&LH_Sold=1&LH_Complete=1`, plus per-grade Raw/PSA 10/9/8 links for cards via `lib/research/cardTeam.js` & `lib/cardPricingEbay.js`). Never sets a price.
+     - Extended `weekly_mission` -> `/api/mission` with `action: "approve" | "decline"` (`approveMission` + `createDraftsForMission` / `declineMission`, drafts only, never posts live).
+- Burned down **12** `MISSING_ACTION_ROUTES` in `lib/buddy/parity.js` and lowered `MAX_MISSING_ACTION_ROUTES` from `125` to **`113`** (218 action routes: 56 covered, 49 exempt, 113 missing; Step 6 remaining: 8), plus tracked 3 new covered read routes (`/api/orders`, `/api/inventory/ebay-sync-status`, `/api/market/shipping`). Refreshed `docs/buddy-parity.md` and `scripts/test-buddy-parity.js`.
+- Added fake-client tests in `tests/buddyMoneyAndSync.test.js` covering every Money & Sync tool, Confirm-card gating, repricing suggest-only enforcement, Base Set 2 Charizard 4/130 blocking, shipping cap/estimate checks, eBay sold-link, and weekly mission approve/decline.
+- Verified:
+  - `npm run typecheck`: passed with 0 errors.
+  - `npm test`: exit 0 (2178/2178 Node tests + 13/13 Python tests passed).
+  - Secret/PII scan across all added/modified files: clean.
+  - Live routes loaded on local Next.js server: `/command` (HTTP 200), `/start` (HTTP 200), `/stock` (HTTP 200).
+
+## NEXT — Remaining Parity Steps
+
+- **Photo Studio tools**: remove background (`/api/omni-lister/remove-bg`), pick background, crop & brighten (`/api/omni-lister/styleframe`).
+- **Remaining Step 2 / Step 6 routes**: variation posting (when Arena finishes), Best Offers (`/api/buddy/offers`, `/api/channels/ebay/best-offers`), Sell-API eBay sync, CSV cost import, Meta catalog refresh, Post Checker (`/api/post-check/run`, `/api/post-check/retry`).
+- **Voice + Upgrade**: voice read-aloud friendly replies (no code blocks) across all tools, plus a `"What can you do?"` answer generated directly from `lib/buddy/tools.ts`.
