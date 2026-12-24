@@ -43,8 +43,23 @@ Branch: `feat/card-showcase-mode`
   - Output WAV: **1,380,044 bytes**, **28.75s**, 24,000 Hz, 1 channel, 16-bit PCM (690,000 samples)
   - Non-silent audio check: `rms = 0.06287`, `peak = 0.79434`, `nonSilent = true`, `fallbackUsed = false`
 
+### Step 3 — Timed Burned-In Captions
+- Added `lib/captions.js`:
+  - Splits spoken scripts into short, phone-readable 1–2 line caption cues (`splitCaptionChunks`, `wrapCaptionLines`) respecting sentence/clause boundaries and balanced line wraps.
+  - Builds strictly monotonic, non-overlapping timed cues (`buildTimedCaptions`) aligned to the real voiceover WAV duration (or optional local STT segments), plus standard `.srt` export (`formatSrt`, `writeSrtFile`).
+  - License note: `bosslisters-script-align` is 100% first-party CPU code with zero paid APIs or third-party model weights required.
+  - Hard-blocks Base Set 2 Charizard 4/130 via `lib/listingGuards.js`.
+- Saved **caption style (size, position, colour)** in **My Styles**:
+  - Extended `lib/stockCommercials.js` with `CAPTION_SIZES` (`medium`, `big`, `extra`), `CAPTION_POSITIONS` (`lower`, `middle`, `top`), `CAPTION_COLORS` (`white`, `yellow`, `cyan`), `DEFAULT_CAPTION_STYLE`, `normalizeCaptionStyle`, and `captionStyleForStyle` (backwards-compatible for legacy styles without `captionStyle`).
+  - Added caption style pickers in `components/StockCommercialChoice.js` and exposed/persisted them in Buddy `stock_commercial_options` and `stock_commercial_styles`.
+- Burned phone-readable captions into BOTH video paths + SVG preview:
+  - Remotion: added `CaptionsOverlay` (`data-layer="captions"`) to `video/StockCommercialComposition.tsx` and wired `captions` in `scripts/render-stock-commercial.mjs`.
+  - Python: added `draw_captions` (high-contrast rounded pill + bold stroked text) to `scripts/render_stock_background.py`.
+  - Live SVG preview: added `captionsSvg` in `lib/stockCommercialPlacement.js`.
+- Added `tests/captions.test.js` (covering chunking, monotonic audio-length timings, STT segment timings, SRT export, My Styles persistence, Base Set 2 Charizard block, SVG preview, Python frame pixel burn-in verification, and Buddy tools).
+- Verified with `npm run typecheck` (0 errors) and `npm test` (2199/2199 Node + 13/13 Python passing).
+
 ## NEXT
 
-- **Step 3 — Captions**: timed captions from the script + audio length (or free local CPU speech-to-text pass, license checked), burned into the Remotion composition and the Python video path, big and readable on a phone; caption style (size, position, colour) in My Styles; tests.
 - **Step 4 — Mux & Preview**: mux voiceover + captions into stock commercials and channel videos; add Voiceover and Captions checkboxes on the Make video screen (default on for channel videos); add Buddy tools for both; load `/stock`, `/video-drafts`, `/command` and prove one real render.
 - **Step 5 — Channel Routing Check**: confirm a card item routes to Cards and a die-cast item routes to Diecast through `lib/channelVideos.js` (without hard-coding renamed channel names) and confirm the video draft displays the chosen channel.

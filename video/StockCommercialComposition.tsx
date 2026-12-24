@@ -59,6 +59,30 @@ export interface StockBanner {
   contactSize: number;
 }
 
+export interface StockCaptionCue {
+  index?: number;
+  start: number;
+  end: number;
+  text: string;
+  lines?: string[];
+}
+
+export interface StockCaptionStyle {
+  size?: string;
+  position?: string;
+  color?: string;
+  fontSize?: number;
+  yCenter?: number;
+  fill?: string;
+  stroke?: string;
+  box?: string;
+}
+
+export interface StockCaptionsLayer {
+  cues: StockCaptionCue[];
+  style?: StockCaptionStyle;
+}
+
 export interface StockCommercialProps {
   pattern: string;
   palette: StockPalette;
@@ -76,6 +100,7 @@ export interface StockCommercialProps {
   totalSeconds: number;
   segments: StockSegment[];
   banner?: StockBanner | null;
+  captions?: StockCaptionsLayer | null;
 }
 
 const W = 1080;
@@ -561,6 +586,70 @@ function BannerView({ banner, palette, totalSeconds }: { banner: StockBanner; pa
   );
 }
 
+// Burned-in timed captions, sized and high-contrast for phone viewing.
+function CaptionsOverlay({ captions }: { captions: StockCaptionsLayer }) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = frame / fps;
+  const cues = Array.isArray(captions?.cues) ? captions.cues : [];
+  const active = cues.find((c) => t >= c.start && t < c.end);
+  if (!active) return null;
+  const lines = Array.isArray(active.lines) && active.lines.length ? active.lines : [active.text].filter(Boolean);
+  if (!lines.length) return null;
+  const style = captions.style || {};
+  const fontSize = Math.max(36, Math.min(84, Number(style.fontSize) || 64));
+  const yCenter = Math.max(180, Math.min(1760, Number(style.yCenter) || 1320));
+  const fill = style.fill || "#ffffff";
+  const stroke = style.stroke || "#000000";
+  const box = style.box || "rgba(8,10,18,0.82)";
+
+  return (
+    <div
+      data-layer="captions"
+      style={{
+        position: "absolute",
+        left: 48,
+        right: 48,
+        top: yCenter,
+        transform: "translateY(-50%)",
+        display: "flex",
+        justifyContent: "center",
+        pointerEvents: "none",
+      }}
+    >
+      <div
+        style={{
+          backgroundColor: box,
+          borderRadius: 22,
+          padding: "18px 34px",
+          maxWidth: 980,
+          textAlign: "center",
+          boxShadow: "0 14px 36px rgba(0,0,0,0.68)",
+        }}
+      >
+        {lines.map((line, idx) => (
+          <div
+            key={idx}
+            style={{
+              color: fill,
+              fontFamily: "Arial, sans-serif",
+              fontWeight: 900,
+              fontSize,
+              lineHeight: 1.18,
+              letterSpacing: 0.4,
+              WebkitTextStroke: `3px ${stroke}`,
+              paintOrder: "stroke fill",
+              textShadow: `0 4px 12px ${stroke}, 0 0 6px ${stroke}`,
+            }}
+          >
+            {line}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCommercialProps> }> = ({ commercial = {} }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -679,6 +768,9 @@ export const StockCommercialComposition: React.FC<{ commercial?: Partial<StockCo
       ) : null}
 
       {commercial.banner ? <BannerView banner={commercial.banner} palette={palette} totalSeconds={Number(commercial.totalSeconds) || 0} /> : null}
+      {commercial.captions && Array.isArray(commercial.captions.cues) && commercial.captions.cues.length ? (
+        <CaptionsOverlay captions={commercial.captions} />
+      ) : null}
     </AbsoluteFill>
   );
 };

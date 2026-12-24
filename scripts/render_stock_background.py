@@ -480,6 +480,64 @@ def draw_banner(frame, banner, t, total_seconds, accent, accent2):
     frame.paste(strip, (int(box["x"] + (shown - 1) * w), box["y"]))
 
 
+def draw_captions(frame, captions, t):
+    """Burned-in phone-readable timed captions (matches CaptionsOverlay in Remotion)."""
+    if not isinstance(captions, dict):
+        return
+    cues = captions.get("cues") or []
+    active = next((c for c in cues if float(c.get("start", 0)) <= t < float(c.get("end", 0))), None)
+    if active is None:
+        return
+    lines = active.get("lines") or ([str(active.get("text") or "").strip()] if active.get("text") else [])
+    lines = [str(ln).strip() for ln in lines if str(ln).strip()]
+    if not lines:
+        return
+
+    style = captions.get("style") or {}
+    font_size = max(36, min(84, int(style.get("fontSize") or 64)))
+    y_center = max(180, min(1760, int(style.get("yCenter") or 1320)))
+    fill_rgb = hex_rgb(style.get("fill") or "#ffffff")
+    stroke_rgb = hex_rgb(style.get("stroke") or "#000000")
+
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    max_text_w = W - 156
+    # Fit font size so the longest line stays inside the 1080px phone frame.
+    longest = max(lines, key=len)
+    font = fit_font(od, longest, font_size, max_text_w)
+    line_heights = []
+    line_widths = []
+    for ln in lines:
+        bbox = od.textbbox((0, 0), ln, font=font, stroke_width=4)
+        line_widths.append(bbox[2] - bbox[0])
+        line_heights.append(max(font_size, bbox[3] - bbox[1]))
+
+    line_gap = max(10, int(font_size * 0.22))
+    content_h = sum(line_heights) + line_gap * (len(lines) - 1)
+    pad_x, pad_y = 34, 22
+    box_w = min(W - 88, max(line_widths) + pad_x * 2)
+    box_h = content_h + pad_y * 2
+    box_x = int((W - box_w) / 2)
+    box_y = int(max(60, min(H - box_h - 60, y_center - box_h / 2)))
+
+    od.rounded_rectangle([box_x, box_y, box_x + box_w, box_y + box_h], radius=22, fill=(8, 10, 18, 212))
+    cursor_y = box_y + pad_y
+    for idx, ln in enumerate(lines):
+        cy = cursor_y + line_heights[idx] / 2
+        od.text(
+            (W / 2, cy),
+            ln,
+            font=font,
+            fill=fill_rgb + (255,),
+            anchor="mm",
+            stroke_width=4,
+            stroke_fill=stroke_rgb + (255,),
+        )
+        cursor_y += line_heights[idx] + line_gap
+
+    frame.alpha_composite(overlay)
+
+
 def render_commercial(props, out_path, background_path=None, fps=24):
     """props: {background: spec, segments:[...], introText, outroText, segmentSeconds, totalSeconds,
     and optionally fontScale and motion (font size and speed picked on the Make video screen)}"""
@@ -601,6 +659,8 @@ def render_commercial(props, out_path, background_path=None, fps=24):
                 draw_center_text(draw, text, outro_font, 960 - lines_high / 2, max_width=840, line_height=sized(62))
             if props.get("banner"):
                 draw_banner(bg, props["banner"], t, total_seconds, accent, accent2)
+            if props.get("captions"):
+                draw_captions(bg, props["captions"], t)
             yield bg.convert("RGB")
 
     encode_mp4(gen(), frames, fps, out_path, find_ffmpeg())

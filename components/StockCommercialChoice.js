@@ -31,6 +31,10 @@ const {
   SPEEDS,
   VOICES,
   DEFAULT_VOICE_ID,
+  CAPTION_SIZES,
+  CAPTION_POSITIONS,
+  CAPTION_COLORS,
+  DEFAULT_CAPTION_STYLE,
   INTRO_TEXT_MAX,
   OUTRO_TEXT_MAX,
   STYLE_NAME_MAX,
@@ -41,6 +45,7 @@ const {
   findBackground,
   normalizeBannerSettings,
   voiceForStyle,
+  captionStyleForStyle,
 } = stockCommercials;
 const { buildStockCommercialProps, buildPreviewSvg } = stockPlacement;
 
@@ -52,8 +57,18 @@ const BANNER_CHOICES = [
 const FONT_SIZE_CHOICES = Object.entries(FONT_SIZES).map(([id, { label }]) => ({ id, label }));
 const SPEED_CHOICES = Object.entries(SPEEDS).map(([id, { label }]) => ({ id, label }));
 const VOICE_CHOICES = Object.entries(VOICES).map(([id, { label }]) => ({ id, label }));
+const CAPTION_SIZE_CHOICES = Object.entries(CAPTION_SIZES).map(([id, { label }]) => ({ id, label }));
+const CAPTION_POSITION_CHOICES = Object.entries(CAPTION_POSITIONS).map(([id, { label }]) => ({ id, label }));
+const CAPTION_COLOR_CHOICES = Object.entries(CAPTION_COLORS).map(([id, { label }]) => ({ id, label }));
 // No words yet means the category's usual words, which also fill the boxes.
-const USUAL_LOOK = { introText: null, outroText: null, fontSize: "medium", speed: "normal", voice: DEFAULT_VOICE_ID };
+const USUAL_LOOK = {
+  introText: null,
+  outroText: null,
+  fontSize: "medium",
+  speed: "normal",
+  voice: DEFAULT_VOICE_ID,
+  captionStyle: { ...DEFAULT_CAPTION_STYLE },
+};
 
 const overlayStyle = {
   position: "fixed",
@@ -279,6 +294,7 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
       fontSize: look.fontSize,
       speed: look.speed,
       voice: look.voice || DEFAULT_VOICE_ID,
+      captionStyle: captionStyleForStyle(look),
       bannerMode: settingsReady ? banner.mode : "off",
       bannerText: banner.texts[category],
     }),
@@ -361,6 +377,7 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
       fontSize: style.fontSize,
       speed: style.speed,
       voice: voiceForStyle(style),
+      captionStyle: captionStyleForStyle(style),
     });
     setBanner((prev) => ({ ...prev, mode: style.bannerMode, texts: { ...prev.texts, [style.category]: style.bannerText } }));
     setStyleId(style.id);
@@ -510,7 +527,7 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
                             <b style={{ display: "block", fontSize: 14, overflowWrap: "anywhere" }}>{style.name}</b>
                             <span style={hintStyle}>
                               {style.ready ? "Ready-made. " : ""}
-                              {bg?.label}, {style.fontSize} words, {style.speed} speed, {VOICES[voiceForStyle(style)]?.label || DEFAULT_VOICE_ID} voice{style.bannerMode === "off" ? "" : ", banner on"}
+                              {bg?.label}, {style.fontSize} words, {style.speed} speed, {VOICES[voiceForStyle(style)]?.label || DEFAULT_VOICE_ID} voice, {captionStyleForStyle(style).size}/{captionStyleForStyle(style).color} captions{style.bannerMode === "off" ? "" : ", banner on"}
                             </span>
                           </span>
                         </button>
@@ -660,6 +677,32 @@ export default function StockCommercialChoice({ items = [], onJustItems, onStock
                 <div>
                   <p style={headingStyle}>Voice</p>
                   <Choices label="Voice" choices={VOICE_CHOICES} value={look.voice || DEFAULT_VOICE_ID} disabled={Boolean(busy)} onPick={(voice) => editLook({ voice })} />
+                </div>
+                <div>
+                  <p style={headingStyle}>Caption style</p>
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <Choices
+                      label="Caption size"
+                      choices={CAPTION_SIZE_CHOICES}
+                      value={setup.captionStyle.size}
+                      disabled={Boolean(busy)}
+                      onPick={(size) => editLook({ captionStyle: { ...setup.captionStyle, size } })}
+                    />
+                    <Choices
+                      label="Caption position"
+                      choices={CAPTION_POSITION_CHOICES}
+                      value={setup.captionStyle.position}
+                      disabled={Boolean(busy)}
+                      onPick={(position) => editLook({ captionStyle: { ...setup.captionStyle, position } })}
+                    />
+                    <Choices
+                      label="Caption color"
+                      choices={CAPTION_COLOR_CHOICES}
+                      value={setup.captionStyle.color}
+                      disabled={Boolean(busy)}
+                      onPick={(color) => editLook({ captionStyle: { ...setup.captionStyle, color } })}
+                    />
+                  </div>
                 </div>
 
                 <form

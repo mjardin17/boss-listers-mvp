@@ -129,6 +129,7 @@ async function renderWithRemotion() {
       totalSeconds: commercial.totalSeconds,
       segments: resolvedCommercial.segments,
       banner: commercial.banner || null,
+      captions: commercial.captions || null,
     },
   };
   const serveUrl = await bundle({ entryPoint: path.join(ROOT, "video", "index.ts"), webpackOverride: (c) => c });
