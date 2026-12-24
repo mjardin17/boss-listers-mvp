@@ -15,6 +15,7 @@ const { createClient } = require("@supabase/supabase-js");
 const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
 const { removeBackground: removePhotoBackgroundLocal } = require("../backgroundRemoval");
+const { isPhotoBackgroundId, applyPhotoBackground } = require("../photoBackgrounds");
 const {
   InventorySyncService,
   runEbayInventorySync,
@@ -653,7 +654,7 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
         }
       : undefined,
     removePhotoBackground: isOwner
-      ? async ({ photoUrl }: { photoUrl: string }) => {
+      ? async ({ photoUrl, backgroundId }: { photoUrl: string; backgroundId?: string }) => {
           const url = new URL(photoUrl);
           if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only http(s) product photo URLs can be cut out.");
           const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
@@ -661,10 +662,20 @@ export function depsForTenant(tenantId: string, options: { userId?: string } = {
           const buffer = Buffer.from(await res.arrayBuffer());
           if (!buffer.length || buffer.length > 12 * 1024 * 1024) throw new Error("Product photo is empty or over 12 MB.");
           const output = await removePhotoBackgroundLocal(buffer);
+          let backgroundDataUrl: string | null = null;
+          let appliedBackgroundId = "original";
+          if (backgroundId && backgroundId !== "original") {
+            if (!isPhotoBackgroundId(backgroundId)) throw new Error(`Unknown background "${backgroundId}".`);
+            const applied = await applyPhotoBackground(output.transparent, backgroundId);
+            backgroundDataUrl = `data:image/png;base64,${applied.buffer.toString("base64")}`;
+            appliedBackgroundId = applied.backgroundId;
+          }
           return {
             provider: output.provider,
             model: output.model || null,
             coveragePct: output.coveragePct,
+            backgroundId: appliedBackgroundId,
+            backgroundDataUrl,
             cutoutDataUrl: `data:image/png;base64,${output.transparent.toString("base64")}`,
           };
         }

@@ -72,19 +72,43 @@ Joshua's machine the first cutout downloads the model once (needs normal
 internet) and the Python real-photo test then runs for real. Nothing is
 claimed as verified that wasn't.
 
-## NEXT — Step 2: background picker
+## DONE — Step 2: background picker
 
-Background choices for the cutout (item pixels still untouched):
+- New `lib/photoBackgrounds.js`: eight generic backgrounds, all generated
+  procedurally in code (flat color, gradients, deterministic seeded
+  wood-grain/marble-vein/felt-noise textures — no stock art, no brand
+  imagery): **white** (marketplace standard), **light grey**,
+  **soft gradient**, **wood**, **marble**, **felt**, **black display**, and
+  **keep original** (applies nothing; the user's original photo is always
+  kept untouched).
+- `applyPhotoBackground()` composites the transparent cutout over the
+  chosen background with a **soft contact shadow** (blurred, softened
+  offset silhouette of the cutout's own alpha). Item RGB pixels under the
+  opaque mask are composited untouched — verified byte-identical in tests.
+- `POST /api/omni-lister/remove-bg` gained an optional `backgroundId`
+  (validated against the list; unknown ids get a 400 listing the choices).
+  Response adds `backgroundId`, `backgroundDataUrl` (null for keep-original),
+  and the `backgrounds` list. No new route.
+- `components/BackgroundRemovalTool.js`: background picker buttons
+  (White … Keep original) above the existing Remove button, plus a
+  **before/after preview** — "Before (original)" tile next to the
+  white-square, transparent-cutout, and "After — <background>" tiles. The
+  applied result also carries a `backgroundFile` for the existing
+  use/undo flow. Original photo is always retained (Undo / keep original).
+- Buddy: the existing `photo_background_remove` tool (Step 1) gained an
+  optional `backgroundId` argument — same tool/route coverage, no new
+  route, `MAX_MISSING_ACTION_ROUTES` unchanged. Wired through
+  `lib/buddy/server.ts` using the same `lib/photoBackgrounds.js`.
+- Tests: new `scripts/test-photo-backgrounds.js` (in `npm test`) on a
+  cutout derived from the real `oddish-handheld-test.png` fixture —
+  exact 8-id list, UI picker ids in sync, every background renders as an
+  opaque 1024px PNG, white/black/grey character checks, item pixels
+  byte-identical where opaque, contact shadow visibly darkens below the
+  item, keep-original returns the cutout unchanged, unknown ids rejected.
 
-- white
-- light grey
-- soft gradient
-- wood
-- marble
-- felt
-- black display
-- keep original (no background swap — original photo as-is)
+## NEXT — Step 3: crop, rotate, brightness sliders
 
-Plus: soft contact shadow under the item, and a before/after comparison
-view. (Step 3 candidate after that: crop & brighten, per the existing
-Photo Studio parity backlog.)
+Simple editors over the kept original/cutout (item pixels still only
+changed by the user's explicit crop/rotate/brightness choices): crop to
+the item or a chosen aspect, rotate (90° steps / fine angle), and
+brightness sliders, with the before/after preview retained.
