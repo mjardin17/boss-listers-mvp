@@ -7,12 +7,35 @@ const sharp = require("sharp");
 const {
   PHOTOROOM_URL,
   LEONARDO_SYNC_URL,
+  LOCAL_DEFAULT_MODEL,
   LEONARDO_MAX_BASE64_INPUT_BYTES,
   getProviderAvailability,
+  localModelForEnv,
   prepareProviderInput,
+  runLocalRembg,
   normalizeCutout,
   removeBackground,
 } = require("../lib/backgroundRemoval");
+
+// Stub with the same contract as the local rembg engine: given the REAL
+// photo bytes it returns a PNG whose RGB pixels are the photo's own pixels
+// with a transparency mask applied (center subject kept, edges transparent).
+async function realPhotoLocalImpl(inputBuffer) {
+  const meta = await sharp(inputBuffer).metadata();
+  const w = Math.max(10, Math.round(meta.width * 0.5));
+  const h = Math.max(10, Math.round(meta.height * 0.5));
+  const subject = await sharp(inputBuffer)
+    .extract({ left: Math.round((meta.width - w) / 2), top: Math.round((meta.height - h) / 2), width: w, height: h })
+    .png()
+    .toBuffer();
+  const cutout = await sharp({
+    create: { width: meta.width, height: meta.height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+  })
+    .composite([{ input: subject, left: Math.round((meta.width - w) / 2), top: Math.round((meta.height - h) / 2) }])
+    .png()
+    .toBuffer();
+  return { buffer: cutout, provider: `Local rembg (${LOCAL_DEFAULT_MODEL})`, model: LOCAL_DEFAULT_MODEL };
+}
 
 async function cutoutPng() {
   const object = await sharp({
@@ -102,12 +125,49 @@ test("large source photos are compressed below Leonardo's documented Base64 inpu
   assert.ok(base64Length < 7_500_000, "base64 expansion stays below Leonardo's approximate 7.5 MB cap");
 });
 
-test("two unavailable engines return a service-unavailable status", async () => {
+test("no engine available (local disabled, no paid key set) returns 503", async () => {
   await assert.rejects(
-    removeBackground(await cutoutPng(), { env: {}, fetchImpl: async () => { throw new Error("must not fetch"); } }),
+    removeBackground(await cutoutPng(), { env: { BG_REMOVE_LOCAL: "0" }, fetchImpl: async () => { throw new Error("must not fetch"); } }),
     (error) => error.status === 503 && /not configured/i.test(error.message),
   );
-  assert.deepEqual(getProviderAvailability({}), { photoroom: false, leonardo: false });
+  assert.deepEqual(getProviderAvailability({}), { local: true, photoroom: false, leonardo: false });
+  assert.deepEqual(getProviderAvailability({ BG_REMOVE_LOCAL: "0" }), { local: false, photoroom: false, leonardo: false });
+});
+
+test("free local rembg is the DEFAULT: real fixture photo, no paid call, no key needed", async () => {
+  const fixturePath = path.join(__dirname, "fixtures", "bg-removal", "oddish-handheld-test.png");
+  const realPhoto = await fs.readFile(fixturePath);
+  let paidCalls = 0;
+  const result = await removeBackground(realPhoto, {
+    env: {},
+    localImpl: realPhotoLocalImpl,
+    fetchImpl: async () => { paidCalls += 1; throw new Error("paid provider must not be called by default"); },
+  });
+  assert.equal(paidCalls, 0);
+  assert.equal(result.provider, `Local rembg (${LOCAL_DEFAULT_MODEL})`);
+  assert.equal(result.model, LOCAL_DEFAULT_MODEL);
+  assert.equal(result.width, 1024);
+  assert.ok(result.coveragePct > 0 && result.coveragePct < 100);
+  const white = await sharp(result.whiteSquare).raw().toBuffer({ resolveWithObject: true });
+  assert.equal(white.data[0], 255, "white-square preview stays opaque white");
+});
+
+test("runLocalRembg spawns scripts/bg_remove_service.py with the allowed model and never BRIA", async () => {
+  const calls = [];
+  const fakeExec = async (cmd, args) => {
+    calls.push({ cmd, args });
+    const outputPath = args[args.indexOf("--output") + 1];
+    await fs.writeFile(outputPath, await cutoutPng());
+    return { stdout: JSON.stringify({ ok: true, model: "isnet-general-use" }) };
+  };
+  const result = await runLocalRembg(await cutoutPng(), {}, { execFileImpl: fakeExec });
+  assert.equal(result.provider, `Local rembg (${LOCAL_DEFAULT_MODEL})`);
+  assert.ok(calls[0].args.some((a) => String(a).endsWith("bg_remove_service.py")));
+  assert.equal(calls[0].args[calls[0].args.indexOf("--model") + 1], "isnet-general-use");
+  // u2net is allowed; anything else (e.g. a BRIA model) falls back to the default.
+  assert.equal(localModelForEnv({ REMBG_MODEL: "u2net" }), "u2net");
+  assert.equal(localModelForEnv({ REMBG_MODEL: "bria-rmbg-2.0" }), LOCAL_DEFAULT_MODEL);
+  assert.equal(localModelForEnv({}), LOCAL_DEFAULT_MODEL);
 });
 
 test("synthetic handheld and cluttered card photos exist for opt-in live provider checks", async () => {

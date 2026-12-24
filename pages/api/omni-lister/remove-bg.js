@@ -1,26 +1,22 @@
 // POST /api/omni-lister/remove-bg
-// Prefer the configured hosted PhotoRoom/Leonardo pipeline; preserve the
-// existing customer-scoped local sidecar / Pinokio / CLI fallback.
+// Photo Studio Step 1: FREE local cutout is the default (rembg +
+// isnet-general-use/u2net via scripts/bg_remove_service.py, see
+// lib/backgroundRemoval.js). Paid PhotoRoom/Leonardo run only if Joshua set
+// his own API key, and only after the local engine fails. The original photo
+// is never altered; only its background is removed.
 
 import path from "path";
 import fs from "fs";
-import crypto from "crypto";
-import { execFile } from "child_process";
-import { promisify } from "util";
 import { resolveConfined, publicRoots } from "../../../lib/safePaths";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceCustomerRateLimit } = require("../../../lib/customerRateLimit");
 const {
   removeBackground,
-  normalizeCutout,
   MAX_INPUT_BYTES,
-  getProviderAvailability,
 } = require("../../../lib/backgroundRemoval");
 const sharp = require("sharp");
 
-const execFileAsync = promisify(execFile);
-const SIDECAR_URL = "http://127.0.0.1:8765/remove-bg";
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
 const ALLOWED_ROOTS = publicRoots("uploads", "cutouts", "styleframes");
@@ -44,66 +40,6 @@ function mediaTypeForExtension(filePath) {
   return extension === ".png" ? "image/png" : extension === ".webp" ? "image/webp" : extension === ".gif" ? "image/gif" : "image/jpeg";
 }
 
-async function tryLegacyLocalRemoval({ input, inputBase64, inputPath, inputMediaType }) {
-  const cutoutsDir = path.join(process.cwd(), "public", "cutouts");
-  fs.mkdirSync(cutoutsDir, { recursive: true });
-  const suffix = crypto.randomBytes(5).toString("hex");
-  const outputPath = path.join(cutoutsDir, `cutout-${Date.now()}-${suffix}.png`);
-  let tempInput = null;
-
-  try {
-    const safeInputPath = inputPath || (() => {
-      const extension = inputMediaType === "image/png" ? ".png" : inputMediaType === "image/webp" ? ".webp" : inputMediaType === "image/gif" ? ".gif" : ".jpg";
-      tempInput = path.join(cutoutsDir, `input-${Date.now()}-${suffix}${extension}`);
-      fs.writeFileSync(tempInput, input);
-      return tempInput;
-    })();
-    const base64 = inputBase64 || input.toString("base64");
-
-    // Existing customer-local Python sidecar (if running).
-    try {
-      const sidecarRes = await fetch(SIDECAR_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input_path: safeInputPath, image_base64: base64, output_path: outputPath }),
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (sidecarRes.ok) await sidecarRes.json().catch(() => ({}));
-    } catch {
-      // No sidecar; continue to the existing Pinokio and local CLI adapters.
-    }
-
-    if (!fs.existsSync(outputPath)) {
-      try {
-        const { tryPinokioRemoveBg } = require("../../../lib/localAi");
-        await tryPinokioRemoveBg({ imageBase64: base64, inputPath: safeInputPath, outputPath });
-      } catch {
-        // Pinokio is optional; continue to the local CLI.
-      }
-    }
-
-    if (!fs.existsSync(outputPath)) {
-      const scriptPath = path.join(process.cwd(), "scripts", "bg_remove_service.py");
-      if (fs.existsSync(scriptPath)) {
-        const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
-        await execFileAsync(python, [scriptPath, "--input", safeInputPath, "--output", outputPath], {
-          timeout: 120_000,
-          maxBuffer: 1024 * 1024,
-        });
-      }
-    }
-
-    if (!fs.existsSync(outputPath)) return null;
-    const normalized = await normalizeCutout(fs.readFileSync(outputPath));
-    return { ...normalized, provider: "Local background remover" };
-  } finally {
-    for (const temporaryPath of [tempInput, outputPath]) {
-      if (!temporaryPath) continue;
-      try { fs.unlinkSync(temporaryPath); } catch { /* already removed */ }
-    }
-  }
-}
-
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -116,11 +52,10 @@ export default async function handler(req, res) {
 
   const { imagePath, imageBase64, imageMediaType } = req.body || {};
   let input;
-  let resolvedInputPath = null;
   let declaredMediaType = imageMediaType;
 
   if (typeof imagePath === "string" && imagePath) {
-    resolvedInputPath = resolveConfined(imagePath, ALLOWED_ROOTS, ALLOWED_FILES);
+    const resolvedInputPath = resolveConfined(imagePath, ALLOWED_ROOTS, ALLOWED_FILES);
     if (!resolvedInputPath || !IMAGE_EXT.test(resolvedInputPath)) {
       return sendError(res, 400, "imagePath is not an allowed image location");
     }
@@ -164,36 +99,14 @@ export default async function handler(req, res) {
     }
 
     const startedAt = Date.now();
-    const availability = getProviderAvailability();
-    let output = null;
-    let hostedFailure = null;
-
-    if (availability.photoroom || availability.leonardo) {
-      try {
-        output = await removeBackground(input);
-      } catch (error) {
-        hostedFailure = error;
-      }
-    }
-
-    // Keep the prior local providers as a fallback, including when no paid
-    // provider key is configured on this server.
-    if (!output) {
-      try {
-        output = await tryLegacyLocalRemoval({ input, inputBase64: imageBase64, inputPath: resolvedInputPath, inputMediaType: actualMediaType });
-      } catch (error) {
-        if (!hostedFailure) hostedFailure = error;
-      }
-    }
-
-    if (!output) {
-      if (!availability.photoroom && !availability.leonardo) {
-        return sendError(res, 503, "Background removal is not connected. Configure a hosted provider or start a supported local remover.");
-      }
-      const status = Number.isInteger(hostedFailure?.status) && hostedFailure.status === 429 ? 429 : 502;
-      if (hostedFailure?.providerFailures) console.warn("[remove-bg] configured providers and local fallback failed");
-      else console.warn("[remove-bg] processing failed", status);
-      return sendError(res, status, "Background removal is temporarily unavailable. Your original photo is unchanged.");
+    let output;
+    try {
+      // Local rembg first (free default); paid providers only if Joshua set a key.
+      output = await removeBackground(input);
+    } catch (error) {
+      const status = Number.isInteger(error?.status) && error.status === 429 ? 429 : 502;
+      console.warn("[remove-bg] processing failed", status);
+      return sendError(res, status, "Background removal is temporarily unavailable (free local engine: pip install -r scripts/requirements-bg-removal.txt). Your original photo is unchanged.");
     }
 
     const cutoutDataUrl = `data:image/png;base64,${output.transparent.toString("base64")}`;
@@ -201,6 +114,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       provider: output.provider,
+      model: output.model || null,
       elapsed_sec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
       coverage_pct: output.coveragePct,
       foreground_pixels: output.foregroundPixels,
