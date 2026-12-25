@@ -302,6 +302,8 @@ export type BuddyDeps = {
   runSocialAccountChecks?: (() => Promise<any>) | null;
   readPostingPhoneAlerts?: () => Promise<any>;
   runPostingPhoneAlerts?: () => Promise<any>;
+  loadConnectionKeyStatuses?: () => Promise<any>;
+  retestConnectionKey?: ((siteId: string) => Promise<any>) | null;
   /** Money, orders, costs, stock sync, stock alerts, repricing (suggest-only), shipping plans, and weekly mission decisions. */
   getOrderById?: (orderId: string) => Promise<any | null>;
   loadTrueProfit?: (opts?: { days?: number }) => Promise<{
@@ -610,6 +612,7 @@ export const BUDDY_TOOL_NAMES = [
   "key_keeper_alerts",
   "social_account_checks",
   "posting_phone_alerts",
+  "connection_keys",
   "propose_disconnect_account",
   "orders_list",
   "propose_order_update",
@@ -708,6 +711,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   key_keeper_alerts: ["/api/checker"],
   social_account_checks: ["/api/buddy/social-check"],
   posting_phone_alerts: ["/api/buddy/social-check"],
+  connection_keys: ["/api/buddy/connection-keys"],
   propose_disconnect_account: [
     "/api/channels/amazon/disconnect",
     "/api/channels/ebay/disconnect",
@@ -813,6 +817,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - key_keeper_alerts {"action":"read|run_checker"} : read Connection Keeper / Key Keeper alerts (broken, expired, missing permissions, stale checks, 3-day expiry warnings, and missing server key NAMES only — never values), or run the live read-only Checker pass. Never flags unused sites (Amazon, Etsy, TikTok Shop).
 - social_account_checks {"action":"read|check"} : read the last saved read-only check for every posting account (Facebook Page, Instagram, Threads, LinkedIn, Pinterest, TikTok, X, YouTube, Bluesky when connected), or run that cheap read-only check now (ONE safe who-am-I GET per account — never posts). Shows a plain-words reason (expired / needs sign-in again / app in Testing mode / missing board), when each account last worked, and the one-tap fix link. Amazon, Etsy and TikTok Shop are not used and are never checked. Never returns passwords or tokens.
 - posting_phone_alerts {"action":"read|check"} : owner-only phone alert history (sent and fixed, never recipient or secrets), or run the real Step 2 posting-login checks now and send at most one alert per site per 24 hours through the existing phone path. Unreachable, unconnected and unused sites never alert; nothing is posted.
+- connection_keys {"action":"status|test|add","site":"optional bonanza or facebook"} : paste-once key sites (Bonanza, Facebook Marketplace Page) — status shows whether a key is saved in the secure vault (last 4 characters only, where it is stored, last read-only test); test re-runs that cheap read-only check on the saved key (owner only); add hands Josh the Connections Add key steps. Keys are NEVER pasted, printed, or stored in chat, and Josh never edits .env files.
 - propose_disconnect_account {"platform":"ebay|shopify|whatnot|pinterest|tiktok|twitter|youtube|threads|linkedin|instagram|facebook|etsy|amazon|tiktok-shop"} : prepare ONE Confirm card to disconnect a connected marketplace, Pinterest, or social account. Nothing disconnects before Josh presses Confirm.
 - orders_list {"days":30,"status":"optional unshipped|paid|shipped|delivered|cancelled","marketplace":"optional ebay|shopify|whatnot","search":"optional text","orderId":"optional exact order id","limit":20} : read-only list or inspect of real sales and orders with per-site counts, paid revenue, and unshipped totals. Never changes orders or buys labels.
 - propose_order_update {"orderId":"exact order id or marketplace order id","orderStatus":"optional pending|paid|processing|shipped|delivered|cancelled|refunded","trackingNumber":"optional tracking number","carrier":"optional carrier like USPS","notes":"optional note"} : prepare ONE Confirm card to save order status, tracking number, carrier, or notes locally. Nothing changes before Josh presses Confirm.
@@ -4317,18 +4322,24 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
       };
     }
-    const [health, proof, socialPlatforms, pinterestInfo] = await Promise.all([
+    const [health, proof, socialPlatforms, pinterestInfo, keyStatuses] = await Promise.all([
       deps.getConnectionHealth(),
       deps.loadConnectionProof ? deps.loadConnectionProof().catch(() => ({ lastPosts: {}, tokenExpiry: {} })) : Promise.resolve({ lastPosts: {}, tokenExpiry: {} }),
       deps.listSocialAccountStatuses ? deps.listSocialAccountStatuses().catch(() => []) : Promise.resolve([]),
       deps.getPinterestStatusSummary ? deps.getPinterestStatusSummary().catch(() => null) : Promise.resolve(null),
+      deps.loadConnectionKeyStatuses ? deps.loadConnectionKeyStatuses().catch(() => []) : Promise.resolve([]),
     ]);
+    const keyVault: Record<string, any> = {};
+    for (const site of Array.isArray(keyStatuses) ? keyStatuses : []) {
+      if (site?.id) keyVault[String(site.id)] = site;
+    }
     const nowMs = deps.now ? deps.now() : Date.now();
     const { rows, counts } = buildConnectionsRows({
       health,
       proof,
       socialPlatforms,
       pinterestInfo,
+      keyVault,
       now: nowMs,
     });
     const filtered = requestedChannel
@@ -4439,19 +4450,25 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     }
     // Default: "list" — combine Connections screen (/connected-accounts) checklist + Sign-in Hub sites
     const groupFilter = String(a.group || "").trim().toLowerCase();
-    const [health, proof, socialPlatforms, pinterestInfo, hubSites] = await Promise.all([
+    const [health, proof, socialPlatforms, pinterestInfo, hubSites, keyStatuses] = await Promise.all([
       deps.getConnectionHealth ? deps.getConnectionHealth().catch(() => ({})) : Promise.resolve({}),
       deps.loadConnectionProof ? deps.loadConnectionProof().catch(() => ({ lastPosts: {}, tokenExpiry: {} })) : Promise.resolve({ lastPosts: {}, tokenExpiry: {} }),
       deps.listSocialAccountStatuses ? deps.listSocialAccountStatuses().catch(() => []) : Promise.resolve([]),
       deps.getPinterestStatusSummary ? deps.getPinterestStatusSummary().catch(() => null) : Promise.resolve(null),
       deps.listSigninSites ? deps.listSigninSites().catch(() => []) : Promise.resolve([]),
+      deps.loadConnectionKeyStatuses ? deps.loadConnectionKeyStatuses().catch(() => []) : Promise.resolve([]),
     ]);
+    const keyVault: Record<string, any> = {};
+    for (const site of Array.isArray(keyStatuses) ? keyStatuses : []) {
+      if (site?.id) keyVault[String(site.id)] = site;
+    }
     const nowMs = deps.now ? deps.now() : Date.now();
     const connections = buildConnectionsRows({
       health,
       proof,
       socialPlatforms,
       pinterestInfo,
+      keyVault,
       now: nowMs,
     });
     const filteredHub = (Array.isArray(hubSites) ? hubSites : [])
@@ -4525,7 +4542,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       const label = target ? target.label : "Connected accounts";
       const reason = appFix ? pinterestStatus?.detail || "Open the Pinterest developer app and request Standard access and approval." : target?.manualTokenInUi
         ? `${target.label} connects via a personal access token entered directly on the Connections page — never paste tokens into chat.`
-        : target?.manualEnv
+        : target?.keySite
+          ? `${target.label} connects with a key pasted once on the Connections page (Add key) — it is tested right away and saved in the secure vault. Never paste keys into chat, and no .env editing is needed.`
+          : target?.manualEnv
           ? `${target.label} has no browser OAuth flow; its server settings are updated outside chat.`
           : `Open the sign-in link in your browser to connect or reconnect ${label}.`;
       return {
@@ -4854,6 +4873,86 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     }
     return { result: stripSecrets({ ok: report?.ok !== false, ...(report?.ok === false ? { error: "Posting-login checks could not complete right now." } : {}), checkedAt: report?.checkedAt || null, checked: accounts.length, accounts, alerts: output?.alerts || null, note: output?.alerts?.configured === false ? "Phone delivery is not configured; set CHECKER_ALERT_EMAIL, RESEND_API_KEY and STOCK_ALERT_FROM_EMAIL. Nothing was posted." : "Real read-only posting-login checks only. Nothing was posted; repeated phone alerts are limited to once per 24 hours per site." }), links };
   }
+  if (name === "connection_keys") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const action = String(a.action || "status").trim().toLowerCase();
+    const links = [{ label: "Open Connections", path: "/connected-accounts" }];
+    const pasteKeySites = ["bonanza", "facebook"];
+    const requestedSite = String(a.site || a.siteId || a.platform || a.channel || "").trim().toLowerCase();
+    let siteId: string | null = null;
+    if (requestedSite) {
+      const target = resolveAccountPlatform(requestedSite);
+      if (!target || !pasteKeySites.includes(target.id)) {
+        return {
+          result: { error: `Unknown paste-key site "${requestedSite}". Paste-key sites are Bonanza and Facebook Marketplace (Page). Sign-in sites use Reconnect on the Connections screen.` },
+          links,
+        };
+      }
+      siteId = target.id;
+    }
+    if (action === "add") {
+      const label = siteId === "facebook" ? "Facebook Marketplace" : "Bonanza";
+      return {
+        result: {
+          ok: true,
+          site: siteId,
+          step: `Open Connections, tap Add key on ${label}, paste the key once there, and tap Save and test. The site is checked right away with a read-only call and the key is saved in the secure vault. Never paste a key in chat${siteId ? "" : " — name the site (bonanza or facebook) and Buddy will point at the right row"}.`,
+          note: "No .env editing. Only the last 4 characters are ever shown after a successful test.",
+        },
+        links,
+      };
+    }
+    if (!["status", "test"].includes(action)) {
+      return { result: { error: "Use status to see saved paste-once keys, test to re-check the saved key, or add for the Add key steps." }, links };
+    }
+    if (action === "test") {
+      if (!deps.retestConnectionKey) {
+        return { result: { error: "Re-checking a saved key is only available to the workspace owner right now." }, links };
+      }
+      if (!siteId) return { result: { error: "Name the site to re-check: bonanza or facebook." }, links };
+      const out = stripSecrets(await deps.retestConnectionKey(siteId));
+      return {
+        result: stripSecrets({
+          ok: out?.ok === true,
+          site: siteId,
+          status: out?.status || "needs_signin",
+          detail: out?.ok ? out.detail : out?.error || "The saved key did not pass its read-only check.",
+          last4: out?.last4 || null,
+          testedAt: out?.testedAt || null,
+          storageText: out?.storageText || null,
+          note: "Read-only re-check of the key already in the vault. Nothing was posted; no key value is shown.",
+        }),
+        links,
+      };
+    }
+    if (!deps.loadConnectionKeyStatuses) {
+      return { result: { error: "Saved key status is not available right now. Open Connections to see each site." }, links };
+    }
+    const statuses = stripSecrets(await deps.loadConnectionKeyStatuses());
+    const sites = (Array.isArray(statuses) ? statuses : [])
+      .filter((s: any) => !siteId || s.id === siteId)
+      .map((s: any) => ({
+        id: s.id,
+        label: s.label,
+        status: s.status,
+        configured: Boolean(s.configured),
+        last4: s.last4 || null,
+        testedAt: s.testedAt || null,
+        detail: s.detail,
+        storageText: s.storageText,
+        actionKind: "add_key",
+        fields: (Array.isArray(s.fields) ? s.fields : []).map((f: any) => ({ key: f.key, label: f.label, required: Boolean(f.required) })),
+      }));
+    return {
+      result: stripSecrets({
+        ok: true,
+        sites,
+        note: "Paste-once keys only (Bonanza, Facebook Page). Values never appear here — last 4 characters after a passing test at most. Sites that sign in with a browser show Reconnect on Connections instead. Josh never edits .env files.",
+      }),
+      links,
+    };
+  }
   if (name === "key_keeper_alerts") {
     const secretRefusal = detectSecretInput(a);
     if (secretRefusal) return { result: { error: secretRefusal } };
@@ -4938,7 +5037,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     if (target.manualEnv) {
       return {
         result: {
-          error: `${target.label} uses server environment settings, not a disconnectable OAuth connection.`,
+          error: target.keySite
+            ? `${target.label} uses a key pasted once on Connections (Add key) and saved in the secure vault, not a disconnectable OAuth connection.`
+            : `${target.label} uses server environment settings, not a disconnectable OAuth connection.`,
         },
         links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
       };

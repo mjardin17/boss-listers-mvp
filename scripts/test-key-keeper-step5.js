@@ -6,6 +6,11 @@
 // fake behind the real encryptor. Nothing posts to a real site.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const ts = require("typescript");
+const { loadTsModule } = require("./helpers/load-ts");
 
 const { decryptToken } = require("../lib/tokenManager");
 const {
@@ -15,6 +20,7 @@ const {
 const { KEY_SITES, getKeySite, last4, actionKindForRow, storageTextForRow } = require("../lib/connectionKeySites");
 const { keyHealth, getConnectionHealth } = require("../lib/connectionKeeper");
 const { buildConnectionsRows } = require("../lib/buddy/accounts");
+const tools = loadTsModule("lib/buddy/tools.ts");
 
 const NOW = Date.parse("2026-12-25T10:00:00.000Z");
 const ENV = {
@@ -335,4 +341,150 @@ test("Buddy rows: every site says where its key is stored; paste-key sites show 
   assert.equal(savedFacebook.actionKind, "add_key");
   assert.equal(saved.find((r) => r.id === "etsy").actionKind, "none");
   assert.equal(JSON.stringify(saved).includes(GOOD_CERT), false);
+});
+
+function routeWith(stubs = {}) {
+  const filename = path.resolve(__dirname, "../pages/api/buddy/connection-keys.js");
+  const source = fs.readFileSync(filename, "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const mod = new Module(filename, module);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(path.dirname(filename));
+  const originalRequire = mod.require.bind(mod);
+  mod.require = (id) => Object.hasOwn(stubs, id) ? stubs[id] : originalRequire(id);
+  mod._compile(compiled, filename);
+  return mod.exports.default;
+}
+
+function fakeResponse() {
+  return { code: null, body: null, headers: {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; }, setHeader(key, value) { this.headers[key] = value; return this; } };
+}
+
+const ROUTE_VAULT_ID = "../../../lib/connectionKeyVault";
+const ROUTE_SESSION_ID = "../../../lib/requireSession";
+
+test("route: GET lists saved key status for the signed-in user and never values", async () => {
+  const seen = [];
+  const handler = routeWith({
+    [ROUTE_SESSION_ID]: {
+      requireSession: async () => ({ userId: USER }),
+      requireOwnerSession: async () => ({ userId: USER }),
+    },
+    [ROUTE_VAULT_ID]: {
+      listSiteKeyStatuses: async (opts) => { seen.push(opts); return [{ id: "bonanza", status: "working", last4: "2222" }]; },
+      saveAndTestSiteKey: async () => { throw new Error("must not save on GET"); },
+      retestSiteKey: async () => { throw new Error("must not retest on GET"); },
+    },
+  });
+  const res = fakeResponse();
+  await handler({ method: "GET", query: {} }, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(seen[0].userId, USER);
+
+  const denied = fakeResponse();
+  await handler({ method: "DELETE", query: {} }, denied);
+  assert.equal(denied.code, 405);
+});
+
+test("route: POST is owner-only, tests+saves via the vault, and validation is a 400", async () => {
+  const calls = [];
+  const vault = {
+    listSiteKeyStatuses: async () => [],
+    saveAndTestSiteKey: async (opts) => {
+      calls.push(["save", opts.siteId, opts.userId]);
+      if (opts.values?.certId === "bad") return { ok: false, status: "needs_signin", error: "Bonanza did not accept those keys." };
+      if (!opts.values?.certId) return { ok: false, status: "needs_signin", error: "Paste the Cert ID first.", errors: ["Paste the Cert ID first."] };
+      return { ok: true, status: "working", siteId: opts.siteId, last4: "2222" };
+    },
+    retestSiteKey: async (opts) => { calls.push(["retest", opts.siteId, opts.userId]); return { ok: true, status: "working", siteId: opts.siteId, last4: "2222" }; },
+  };
+  const owner = routeWith({
+    [ROUTE_SESSION_ID]: {
+      requireSession: async () => ({ userId: USER }),
+      requireOwnerSession: async () => ({ userId: USER }),
+    },
+    [ROUTE_VAULT_ID]: vault,
+  });
+
+  let res = fakeResponse();
+  await owner({ method: "POST", body: { siteId: "bonanza", values: { devId: GOOD_DEV, certId: GOOD_CERT } } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(JSON.stringify(res.body).includes(GOOD_CERT), false);
+
+  res = fakeResponse();
+  await owner({ method: "POST", body: { siteId: "bonanza", values: { devId: GOOD_DEV, certId: "bad" } } }, res);
+  assert.equal(res.code, 200);
+  assert.match(res.body.error, /did not accept/);
+
+  res = fakeResponse();
+  await owner({ method: "POST", body: { siteId: "bonanza", values: { devId: GOOD_DEV } } }, res);
+  assert.equal(res.code, 400);
+  assert.match(res.body.error, /Paste the Cert ID/);
+
+  res = fakeResponse();
+  await owner({ method: "POST", body: { siteId: "bonanza", action: "retest" } }, res);
+  assert.equal(res.body.ok, true);
+  assert.deepEqual(calls.at(-1), ["retest", "bonanza", USER]);
+
+  const deniedOwner = routeWith({
+    [ROUTE_SESSION_ID]: {
+      requireSession: async () => ({ userId: USER }),
+      requireOwnerSession: async (req2, res2) => { res2.status(403).json({ ok: false, error: "owner only" }); return null; },
+    },
+    [ROUTE_VAULT_ID]: vault,
+  });
+  const before = calls.length;
+  res = fakeResponse();
+  await deniedOwner({ method: "POST", body: { siteId: "bonanza", values: { devId: GOOD_DEV, certId: GOOD_CERT } } }, res);
+  assert.equal(res.code, 403);
+  assert.equal(calls.length, before, "non-owner must never reach save/test");
+});
+
+test("Buddy connection_keys: status/add/test are plain, secret-free, and owner-gated for test", async () => {
+  const deps = {
+    loadConnectionKeyStatuses: async () => ([
+      { id: "bonanza", label: "Bonanza", status: "working", configured: true, last4: "2222", testedAt: new Date(NOW).toISOString(), detail: "Bonanza accepted the Developer ID.", storageText: "Saved encrypted in Boss Listers' secure vault.", fields: [{ key: "devId", label: "Developer ID", required: true }], accessToken: "fixture-must-never-survive" },
+      { id: "facebook", label: "Facebook Marketplace", status: "needs_signin", configured: false, last4: null, testedAt: null, detail: "No key saved yet — tap Add key and paste it once.", storageText: "Saved encrypted in Boss Listers' secure vault.", fields: [] },
+    ]),
+    retestConnectionKey: async (siteId) => ({ ok: true, status: "working", siteId, last4: "2222", testedAt: new Date(NOW).toISOString(), detail: "Bonanza accepted the Developer ID.", storageText: "Saved encrypted in Boss Listers' secure vault." }),
+  };
+
+  const status = await tools.runTool("connection_keys", { action: "status" }, deps);
+  assert.equal(status.result.ok, true);
+  assert.equal(status.result.sites.length, 2);
+  assert.equal(status.result.sites[0].actionKind, "add_key");
+  const statusJson = JSON.stringify(status);
+  assert.equal(statusJson.includes("fixture-must-never-survive"), false, "Buddy output must strip key-shaped fields");
+  assert.equal(statusJson.includes(GOOD_CERT), false);
+  assert.match(statusJson, /secure vault/);
+
+  const add = await tools.runTool("connection_keys", { action: "add", site: "Bonanza" }, deps);
+  assert.match(add.result.step, /Add key/);
+  assert.match(add.result.step, /Never paste a key in chat/);
+
+  const tested = await tools.runTool("connection_keys", { action: "test", site: "bonanza" }, deps);
+  assert.equal(tested.result.ok, true);
+  assert.equal(tested.result.last4, "2222");
+
+  const notOwner = await tools.runTool("connection_keys", { action: "test", site: "bonanza" }, { retestConnectionKey: null });
+  assert.match(notOwner.result.error, /owner/);
+
+  const secretInChat = await tools.runTool("connection_keys", { action: "status", accessToken: "fixture-secret-value" }, deps);
+  assert.match(secretInChat.result.error, /human step/i);
+
+  const unknown = await tools.runTool("connection_keys", { action: "status", site: "ebay" }, deps);
+  assert.match(unknown.result.error, /paste-key site/i);
+
+  assert.ok(tools.BUDDY_TOOL_NAMES.includes("connection_keys"));
+  assert.deepEqual(tools.BUDDY_TOOL_ROUTES.connection_keys, ["/api/buddy/connection-keys"]);
+});
+
+test("route source: no .env writes, no key logging, owner guard on POST", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../pages/api/buddy/connection-keys.js"), "utf8");
+  assert.match(source, /requireOwnerSession/);
+  assert.equal(source.includes("upsertEnvLocal"), false);
+  assert.equal(source.includes(".env.local"), false);
+  assert.doesNotMatch(source, /console\.(log|error)\([^)]*(values|token|secret)/i);
 });

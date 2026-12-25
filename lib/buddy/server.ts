@@ -231,6 +231,11 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
     runPostingPhoneAlerts: isOwner
       ? async () => require("../connectionKeeperAlerts").runPostingAccountPhoneCheck({ env: process.env, userId, tenantId })
       : undefined,
+    loadConnectionKeyStatuses: () =>
+      require("../connectionKeyVault").listSiteKeyStatuses({ env: process.env, userId }),
+    retestConnectionKey: isOwner
+      ? async (siteId: string) => require("../connectionKeyVault").retestSiteKey({ env: process.env, userId, siteId })
+      : null,
     getConnectionHealth: () =>
       getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
     loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),
