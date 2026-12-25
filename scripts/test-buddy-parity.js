@@ -127,6 +127,8 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.ok(coveredByRoute["/api/channels/ebay/listing-video"].includes("propose_ebay_listing_video"));
   // Step 4/5 Accounts & Keys batch
   assert.deepEqual(coveredByRoute["/api/buddy/connection-health"], ["connected_accounts_status"]);
+  // JOB-KEY-KEEPER Step 2: scheduled read-only posting-account checks
+  assert.deepEqual(coveredByRoute["/api/buddy/social-check"], ["social_account_checks"]);
   assert.deepEqual(coveredByRoute["/api/channels/test"], ["connected_accounts_status"]);
   assert.deepEqual(coveredByRoute["/api/channels/facebook/test"], ["connected_accounts_status"]);
   assert.deepEqual(coveredByRoute["/api/signin/sites"], ["signin_checklist"]);

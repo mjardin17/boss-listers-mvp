@@ -599,6 +599,7 @@ export const BUDDY_TOOL_NAMES = [
   "reconnect_account",
   "pinterest_boards",
   "key_keeper_alerts",
+  "social_account_checks",
   "propose_disconnect_account",
   "orders_list",
   "propose_order_update",
@@ -693,6 +694,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   ],
   pinterest_boards: ["/api/channels/pinterest/boards"],
   key_keeper_alerts: ["/api/checker"],
+  social_account_checks: ["/api/buddy/social-check"],
   propose_disconnect_account: [
     "/api/channels/amazon/disconnect",
     "/api/channels/ebay/disconnect",
@@ -795,6 +797,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - reconnect_account {"platform":"optional site name like ebay, pinterest, youtube, tiktok, x, or all","mode":"auto|refresh|link"} : run server-side auto-reconnect token refresh (lib/buddy/autoReconnect.js) where supported, check health/proof, and hand Joshua the one-tap browser sign-in link whenever human consent, password, code, or CAPTCHA is required. Never prints or stores tokens or passwords.
 - pinterest_boards {"action":"list|select|create","boardId":"optional board id","boardName":"optional board name to match","name":"optional new board name (1-50 chars)","description":"optional new board description"} : list Pinterest boards and current default board, pick/save a default Pinterest board locally, or prepare ONE Confirm card to create a new public Pinterest board. Never returns tokens.
 - key_keeper_alerts {"action":"read|run_checker"} : read Connection Keeper / Key Keeper alerts (broken, expired, missing permissions, stale checks, 3-day expiry warnings, and missing server key NAMES only — never values), or run the live read-only Checker pass. Never flags unused sites (Amazon, Etsy, TikTok Shop).
+- social_account_checks {"action":"read|check"} : read the last saved read-only check for every posting account (Facebook Page, Instagram, Threads, LinkedIn, Pinterest, TikTok, X, YouTube, Bluesky when connected), or run that cheap read-only check now (ONE safe who-am-I GET per account — never posts). Shows a plain-words reason (expired / needs sign-in again / app in Testing mode / missing board), when each account last worked, and the one-tap fix link. Amazon, Etsy and TikTok Shop are not used and are never checked. Never returns passwords or tokens.
 - propose_disconnect_account {"platform":"ebay|shopify|whatnot|pinterest|tiktok|twitter|youtube|threads|linkedin|instagram|facebook|etsy|amazon|tiktok-shop"} : prepare ONE Confirm card to disconnect a connected marketplace, Pinterest, or social account. Nothing disconnects before Josh presses Confirm.
 - orders_list {"days":30,"status":"optional unshipped|paid|shipped|delivered|cancelled","marketplace":"optional ebay|shopify|whatnot","search":"optional text","orderId":"optional exact order id","limit":20} : read-only list or inspect of real sales and orders with per-site counts, paid revenue, and unshipped totals. Never changes orders or buys labels.
 - propose_order_update {"orderId":"exact order id or marketplace order id","orderStatus":"optional pending|paid|processing|shipped|delivered|cancelled|refunded","trackingNumber":"optional tracking number","carrier":"optional carrier like USPS","notes":"optional note"} : prepare ONE Confirm card to save order status, tracking number, carrier, or notes locally. Nothing changes before Josh presses Confirm.
@@ -4704,6 +4707,64 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         note: "Default Pinterest board saved for this workspace. Nothing was posted to Pinterest.",
       }),
       links: [{ label: "Open Connected accounts", path: "/connected-accounts" }],
+    };
+  }
+  if (name === "social_account_checks") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const action = String(a.action || "read").trim().toLowerCase();
+    const links = [{ label: "Open Connected accounts", path: "/connected-accounts" }];
+    if (action === "check") {
+      if (!deps.runSocialAccountChecks) {
+        return {
+          result: { error: "A live posting-account check is only available to the workspace owner right now." },
+          links,
+        };
+      }
+      const report = stripSecrets(await deps.runSocialAccountChecks());
+      const rows = Array.isArray(report?.results) ? report.results : [];
+      return {
+        result: stripSecrets({
+          ok: report?.ok !== false,
+          checkedAt: report?.checkedAt || null,
+          checked: rows.length,
+          working: rows.filter((r: any) => r.status === "ok").length,
+          needsYou: rows.filter((r: any) => r.status === "needs_reconnect" || r.status === "down").length,
+          accounts: rows.map((r: any) => ({
+            id: r.id,
+            label: r.label,
+            status: r.status,
+            reason: r.reason,
+            lastOkAt: r.lastOkAt || null,
+            checkedAt: r.checkedAt || null,
+            fixUrl: r.fixUrl || "/connected-accounts",
+          })),
+          note: "Read-only account check finished — one safe GET per account, nothing was posted. Amazon, Etsy and TikTok Shop are not used and are never checked.",
+        }),
+        links,
+      };
+    }
+    if (!deps.readSocialAccountChecks) {
+      return { result: { error: "Saved posting-account checks are not available right now." }, links };
+    }
+    const stored = stripSecrets(await deps.readSocialAccountChecks());
+    return {
+      result: stripSecrets({
+        ok: stored?.ok !== false,
+        fromStore: true,
+        checkedAt: stored?.checkedAt || null,
+        accounts: (Array.isArray(stored?.results) ? stored.results : []).map((r: any) => ({
+          id: r.id,
+          label: r.label,
+          status: r.status,
+          reason: r.reason,
+          lastOkAt: r.lastOkAt || null,
+          checkedAt: r.checkedAt || null,
+          fixUrl: r.fixUrl || "/connected-accounts",
+        })),
+        note: stored?.note || "Last saved read-only check per posting account. Nothing was posted.",
+      }),
+      links,
     };
   }
   if (name === "key_keeper_alerts") {
