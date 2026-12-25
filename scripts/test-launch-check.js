@@ -71,7 +71,7 @@ test("scheduled connection monitor detects broken/expiring accounts without retu
     ebay: { testTenantConnection: async () => ({ status: "configuration_required", detail: "refresh token expired; reconnect" }) },
     etsy: { testTenantConnection: async () => ({ status: "configuration_required", detail: "Etsy did not respond" }) },
     pinterestApi: {
-      refreshPinterestCredentialsIfNeeded: async () => ({ accessToken: "access-secret", refreshTokenExpiresAt: Date.now() + 1000 }),
+      refreshPinterestCredentialsIfNeeded: async () => ({ accessToken: "access-secret", refreshTokenExpiresAt: monitorNow + 1000 }),
       pinterestProfile: async () => { throw new Error("must not call profile while refresh token is expiring"); },
       pinterestEnvironment: () => ({ mode: "standard" }),
     },
