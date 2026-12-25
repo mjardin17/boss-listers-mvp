@@ -20,6 +20,20 @@ Manual = Boss Listers generates platform-optimized copy/fields/CSV; **you**
 paste and submit on the marketplace. No browser automation, no scraping, no
 credential collection — that's a hard platform-safety rule, not a gap.
 
+## Posting-login phone alerts (Key Keeper)
+
+The existing phone path is Resend email: set `RESEND_API_KEY`, `STOCK_ALERT_FROM_EMAIL` (a verified
+sender), and `CHECKER_ALERT_EMAIL` (Josh’s phone email address) in the app server environment. Set
+`APP_URL` to the public HTTPS app origin so reconnect links in an email open on the phone. Render
+already supplies persistent `DATA_DIR=/var/data/store`; state defaults there unless
+`CHECKER_ALERT_STATE_FILE` is explicitly set. No phone number or credential belongs in the repo.
+
+Step 2’s scheduled read-only checks send at most one broken-login alert per posting site per 24
+hours and a separate recovery alert after a prior broken alert. Unreachable/unconnected accounts,
+Amazon, Etsy and TikTok Shop are never alerted. The same checks are available to the owner through
+Buddy (`posting_phone_alerts`) and `POST /api/buddy/social-check`; `GET /api/buddy/social-check?alerts=1`
+returns owner-only delivery history. Nothing in these checks posts to a site.
+
 ## Already complete (no action needed)
 
 - Shared Supabase inventory DB ("Boss listers prod", ref `irslzufsqjveyibkfjtz`), migrations 0001–0003 applied.

@@ -79,6 +79,12 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: STOCK_ALERT_FROM_EMAIL
+        sync: false
+      - key: CHECKER_ALERT_EMAIL
+        sync: false
       - key: STOCK_SYNC_CRON_SECRET
         sync: false
       - key: POST_CHECK_CRON_SECRET

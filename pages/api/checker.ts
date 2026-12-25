@@ -11,6 +11,7 @@ const { createFreeReadProbes } = require("../../lib/checker/freeReads");
 const { lockedDoorProbe } = require("../../lib/checker/lockedDoorProbe");
 const { loadResults, saveResults, isCheckerStale } = require("../../lib/checker/storage");
 const { sendCheckerAlert, sendWarningAlerts, markCheckerAlertOk } = require("../../lib/checker/alerts");
+const { isPostingCheckerTransition } = require("../../lib/connectionKeeperAlerts");
 const { readWarnings } = require("../../lib/buddy/postOrderWatch");
 const { EbayConnector } = require("../../lib/channels/apiConnectors");
 import { buildMorningSteps } from "./cron/morning-run";
@@ -130,7 +131,12 @@ async function performChecker(tenantId: string, userId: string, manual: boolean,
   const outcome = await runChecker({ probes, previous, timeoutMs:25_000, force:manual, persist: async (results: any[]) => { persistStatus=await saveResults(db,tenantId,results,{lastRunAt:runStartedAt}); if(!persistStatus.available)throw new Error("Checker history is unavailable."); }, onTransition: async ({type,result}:any) => {
     const accountId = result.id.startsWith("channel:") || result.id.startsWith("social:");
     if (accountId && !isVerifiedAccountTransition(result)) return;
-    try { await sendCheckerAlert({ type, result }); } catch (error:any) { console.error("[checker] alert delivery failed:", error.message); }
+    const marketplaceIssue = (health.checks || []).some((row:any) => ["ebay", "whatnot-account"].includes(row.id) && (["broken", "expired", "missing_scope", "stale"].includes(row.status) || (row.scheduledCheckedAt && isConnectionCheckStale(row.scheduledCheckedAt))));
+    // Step 2 owns posting-login phone alerts. Keep the Checker status and
+    // snapshot, but don't send a second generic message for the same site.
+    if (!isPostingCheckerTransition(result, marketplaceIssue, type === "recovered" ? previous[result.id] : null)) {
+      try { await sendCheckerAlert({ type, result, ...(type === "recovered" && result.id === "connection:owner" ? { requirePreviousStatus: "broken" } : {}) }); } catch (error:any) { console.error("[checker] alert delivery failed:", error.message); }
+    }
     const id = result.id.startsWith("channel:") ? result.id.slice("channel:".length) : result.id.startsWith("social:") ? `social-${result.id.slice("social:".length)}` : null;
     if (!id || !db || !isVerifiedAccountTransition(result)) return;
     try { await db.from("connection_keeper_status").upsert({ id, label:result.name, status:type === "broken" ? "broken" : "ok", detail:type === "broken" ? "Checker saw two consecutive failures for a previously confirmed account." : "Live account check recovered.", checked_at:result.checkedAt },{onConflict:"id"}); } catch { /* Existing Keeper status is best effort. */ }

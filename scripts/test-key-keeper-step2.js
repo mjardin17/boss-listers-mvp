@@ -314,7 +314,7 @@ test("the new check route is owner-guarded, read-only, and wired to a Buddy tool
   assert.match(refused.result.error, /only available to the workspace owner/);
 
   const parity = require("../lib/buddy/parity");
-  assert.deepEqual(parity.COVERED_READ_ROUTES["/api/buddy/social-check"], ["social_account_checks"]);
+  assert.deepEqual(parity.COVERED_READ_ROUTES["/api/buddy/social-check"], ["social_account_checks", "posting_phone_alerts"]);
 });
 
 test("a failing check still maps to plain words and never to a raw provider error", () => {

@@ -14,7 +14,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
 | **Total action routes** | **220** | **58** | — | **49** | **113** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **76**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **83**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -57,7 +57,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/channels/tiktok-shop-callback` | `pages/channels/tiktok-shop-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/checker` | `pages/checker.js` | `open_page`, `key_keeper_alerts` | COVERED |
 | `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `propose_add_draft_photos`, `draft_ebay_matches`, `propose_draft_edit`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `propose_approve_draft`, `send_to_lounge` | COVERED (partial — see action routes) |
-| `/connected-accounts` | `pages/connected-accounts.js` | `open_page`, `connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_connect`, `pinterest_boards`, `key_keeper_alerts`, `propose_disconnect_account` | COVERED (partial — passwords/tokens stay in browser) |
+| `/connected-accounts` | `pages/connected-accounts.js` | `open_page`, `connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_connect`, `pinterest_boards`, `key_keeper_alerts`, `posting_phone_alerts`, `propose_disconnect_account` | COVERED (partial — passwords/tokens stay in browser) |
 | `/costs` | `pages/costs.js` | `open_page`, `sales_profit_summary`, `set_item_cost` | COVERED (partial — CSV import MISSING) |
 | `/creator` | `pages/creator.js` | MISSING | MISSING |
 | `/demand-factory` | `pages/demand-factory.js` | MISSING | MISSING |
@@ -156,7 +156,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/buddy/memory` | GET, POST, DELETE | `pages/api/buddy/memory.js` | EXEMPT (buddy-runtime): Internal Buddy memory store read and written automatically by chat. |
 | `/api/buddy/offers` | GET, POST | `pages/api/buddy/offers.js` | MISSING (Step 6) — Create or toggle Best Offer auto-responder rules. |
 | `/api/buddy/photo` | POST | `pages/api/buddy/photo.ts` | MISSING (Step 2) — Photo-to-draft analysis (chat attachment flow exists; no direct Buddy tool yet). |
-| `/api/buddy/social-check` | GET, POST | `pages/api/buddy/social-check.js` | `social_account_checks` |
+| `/api/buddy/social-check` | GET, POST | `pages/api/buddy/social-check.js` | `social_account_checks`, `posting_phone_alerts` |
 | `/api/buddy/repeat-buyer-preference` | POST | `pages/api/buddy/repeat-buyer-preference.ts` | MISSING (Backlog) — Mark a repeat buyer as opted out. |
 | `/api/buddy/repricing` | GET, POST | `pages/api/buddy/repricing.js` | `repricing_suggestions` |
 | `/api/buddy/variation` | POST | `pages/api/buddy/variation.ts` | MISSING (Step 2) — Photo chunk analysis and variation grouping (handoff only; no Buddy tool yet). |
@@ -374,7 +374,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | --- | --- | --- |
 | `/api/intake/ebay-preview` | GET | `pages/api/intake/ebay-preview.ts` | `lounge_ebay_preview` |
 | `/api/buddy/connection-health` | GET | `pages/api/buddy/connection-health.js` | `connected_accounts_status` |
-| `/api/buddy/social-check` | GET | `pages/api/buddy/social-check.js` | `social_account_checks` |
+| `/api/buddy/social-check` | GET | `pages/api/buddy/social-check.js` | `social_account_checks`, `posting_phone_alerts` (owner-only `?alerts=1` history) |
 | `/api/signin/sites` | GET | `pages/api/signin/sites.js` | `signin_checklist` |
 | `/api/orders` | GET | `pages/api/orders/index.js` | `orders_list` |
 | `/api/inventory/ebay-sync-status` | GET | `pages/api/inventory/ebay-sync-status.js` | `stock_counts_and_sync_status` |
@@ -483,6 +483,7 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `set_label_cap` (read-only / advisory / navigation / confirm-card helper)
 - `connected_accounts_status` -> covers `/api/buddy/connection-health` (read-only), `/api/channels/test`, `/api/channels/facebook/test`, `/api/channels/pinterest/status` (read-only)
 - `social_account_checks` -> covers `/api/buddy/social-check` (read-only GET of the last saved check, POST runs one safe read-only GET per posting account)
+- `posting_phone_alerts` -> covers `/api/buddy/social-check` (owner-only `GET ?alerts=1` delivery history; POST runs the real Step 2 checks and sends one login alert per site per 24 hours)
 - `signin_checklist` -> covers `/api/signin/sites` (read-only), `/api/signin/check`, `/api/signin/check-all`
 - `reconnect_account` (server-side auto-reconnect refresh & browser sign-in link handoff; never handles passwords/tokens)
 - `pinterest_connect` -> covers `/api/channels/pinterest/connect` and `/api/channels/pinterest/callback` (browser sign-in and completion; no secrets in chat)

@@ -298,6 +298,10 @@ export type BuddyDeps = {
   }>;
   readKeyKeeperAlerts?: () => Promise<any[]>;
   runConnectionChecker?: () => Promise<any>;
+  readSocialAccountChecks?: () => Promise<any>;
+  runSocialAccountChecks?: (() => Promise<any>) | null;
+  readPostingPhoneAlerts?: () => Promise<any>;
+  runPostingPhoneAlerts?: () => Promise<any>;
   /** Money, orders, costs, stock sync, stock alerts, repricing (suggest-only), shipping plans, and weekly mission decisions. */
   getOrderById?: (orderId: string) => Promise<any | null>;
   loadTrueProfit?: (opts?: { days?: number }) => Promise<{
@@ -605,6 +609,7 @@ export const BUDDY_TOOL_NAMES = [
   "pinterest_boards",
   "key_keeper_alerts",
   "social_account_checks",
+  "posting_phone_alerts",
   "propose_disconnect_account",
   "orders_list",
   "propose_order_update",
@@ -702,6 +707,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   pinterest_boards: ["/api/channels/pinterest/boards"],
   key_keeper_alerts: ["/api/checker"],
   social_account_checks: ["/api/buddy/social-check"],
+  posting_phone_alerts: ["/api/buddy/social-check"],
   propose_disconnect_account: [
     "/api/channels/amazon/disconnect",
     "/api/channels/ebay/disconnect",
@@ -806,6 +812,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - pinterest_boards {"action":"list|select|create","boardId":"optional board id","boardName":"optional board name to match","name":"optional new board name (1-50 chars)","description":"optional new board description"} : list Pinterest boards and current default board, pick/save a default Pinterest board locally, or prepare ONE Confirm card to create a new public Pinterest board. Never returns tokens.
 - key_keeper_alerts {"action":"read|run_checker"} : read Connection Keeper / Key Keeper alerts (broken, expired, missing permissions, stale checks, 3-day expiry warnings, and missing server key NAMES only — never values), or run the live read-only Checker pass. Never flags unused sites (Amazon, Etsy, TikTok Shop).
 - social_account_checks {"action":"read|check"} : read the last saved read-only check for every posting account (Facebook Page, Instagram, Threads, LinkedIn, Pinterest, TikTok, X, YouTube, Bluesky when connected), or run that cheap read-only check now (ONE safe who-am-I GET per account — never posts). Shows a plain-words reason (expired / needs sign-in again / app in Testing mode / missing board), when each account last worked, and the one-tap fix link. Amazon, Etsy and TikTok Shop are not used and are never checked. Never returns passwords or tokens.
+- posting_phone_alerts {"action":"read|check"} : owner-only phone alert history (sent and fixed, never recipient or secrets), or run the real Step 2 posting-login checks now and send at most one alert per site per 24 hours through the existing phone path. Unreachable, unconnected and unused sites never alert; nothing is posted.
 - propose_disconnect_account {"platform":"ebay|shopify|whatnot|pinterest|tiktok|twitter|youtube|threads|linkedin|instagram|facebook|etsy|amazon|tiktok-shop"} : prepare ONE Confirm card to disconnect a connected marketplace, Pinterest, or social account. Nothing disconnects before Josh presses Confirm.
 - orders_list {"days":30,"status":"optional unshipped|paid|shipped|delivered|cancelled","marketplace":"optional ebay|shopify|whatnot","search":"optional text","orderId":"optional exact order id","limit":20} : read-only list or inspect of real sales and orders with per-site counts, paid revenue, and unshipped totals. Never changes orders or buys labels.
 - propose_order_update {"orderId":"exact order id or marketplace order id","orderStatus":"optional pending|paid|processing|shipped|delivered|cancelled|refunded","trackingNumber":"optional tracking number","carrier":"optional carrier like USPS","notes":"optional note"} : prepare ONE Confirm card to save order status, tracking number, carrier, or notes locally. Nothing changes before Josh presses Confirm.
@@ -4811,6 +4818,41 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       }),
       links,
     };
+  }
+  if (name === "posting_phone_alerts") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const action = String(a.action || "read").trim().toLowerCase();
+    const baseLinks = [{ label: "Open Connected accounts", path: "/connected-accounts" }];
+    if (!["read", "check"].includes(action)) return { result: { error: "Use read for phone alert history or check to run the real posting-login checks." }, links: baseLinks };
+    if (action === "read") {
+      if (!deps.readPostingPhoneAlerts) return { result: { error: "Posting-login phone alerts are only available to the workspace owner." }, links: baseLinks };
+      const history = stripSecrets(await deps.readPostingPhoneAlerts());
+      const { postingAccountForId, postingFixUrl } = require("../connectionKeeperAlerts");
+      const rows = Array.isArray(history?.alerts) ? history.alerts : [];
+      const links = [...baseLinks];
+      for (const row of rows) {
+        const account = postingAccountForId(row.id);
+        if (account && row.status === "broken") {
+          const path = postingFixUrl(account, { fixUrl: row.reconnectUrl });
+          if (!links.some((item) => item.path === path)) links.push({ label: `Reconnect ${account.label}`, path });
+        }
+      }
+      return { result: stripSecrets({ ok: history?.ok !== false, ...(history?.ok === false ? { error: "Phone alert history could not be read right now." } : {}), configured: Boolean(history?.configured), publicLinkConfigured: Boolean(history?.publicLinkConfigured), windowHours: history?.windowHours || 24, alerts: rows.map((row: any) => ({ id: row.id, label: row.label, status: row.status, sentAt: row.sentAt || null, lastBrokenAt: row.lastBrokenAt || null, lastRecoveredAt: row.lastRecoveredAt || null, ...(row.status === "broken" && postingAccountForId(row.id) ? { reconnectUrl: postingFixUrl(postingAccountForId(row.id), { fixUrl: row.reconnectUrl }) } : {}) })), note: history?.error || history?.note || (rows.length ? "Real phone delivery history only; repeated login alerts are limited to once per 24 hours per site." : "No posting-login phone alerts have been sent yet.") }), links };
+    }
+    if (!deps.runPostingPhoneAlerts) return { result: { error: "A live posting-login phone check is only available to the workspace owner." }, links: baseLinks };
+    const output = stripSecrets(await deps.runPostingPhoneAlerts());
+    const report = output?.report || output || {};
+    const { postingAccountForId, postingFixUrl, postingAlertKind } = require("../connectionKeeperAlerts");
+    const accounts = (Array.isArray(report?.results) ? report.results : []).flatMap((row: any) => {
+      const account = postingAccountForId(row.id);
+      return account ? [{ id: account.id, label: account.label, status: row.status, reasonCode: row.reasonCode || null, reason: row.reason || null, lastOkAt: row.lastOkAt || null, checkedAt: row.checkedAt || null, fixUrl: postingFixUrl(account, row) }] : [];
+    });
+    const links = [...baseLinks];
+    for (const row of accounts.filter((row: any) => postingAlertKind(row) === "broken")) {
+      if (!links.some((item) => item.path === row.fixUrl)) links.push({ label: `Reconnect ${row.label}`, path: row.fixUrl });
+    }
+    return { result: stripSecrets({ ok: report?.ok !== false, ...(report?.ok === false ? { error: "Posting-login checks could not complete right now." } : {}), checkedAt: report?.checkedAt || null, checked: accounts.length, accounts, alerts: output?.alerts || null, note: output?.alerts?.configured === false ? "Phone delivery is not configured; set CHECKER_ALERT_EMAIL, RESEND_API_KEY and STOCK_ALERT_FROM_EMAIL. Nothing was posted." : "Real read-only posting-login checks only. Nothing was posted; repeated phone alerts are limited to once per 24 hours per site." }), links };
   }
   if (name === "key_keeper_alerts") {
     const secretRefusal = detectSecretInput(a);

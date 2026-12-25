@@ -558,10 +558,13 @@ export function buildMorningSteps({
       const brokenCount = channels.filter((c: any) => c.status && !["ok", "connected", "not_used"].includes(c.status)).length;
       if (!dryRun) {
         try {
-          const { sendConnectionKeeperPhoneAlerts } = require("../../../lib/connectionKeeperAlerts");
+          const { sendConnectionKeeperPhoneAlerts, isPostingKeeperId } = require("../../../lib/connectionKeeperAlerts");
+          // Posting logins are alerted only from Step 2's real checks. The
+          // generic snapshot can be stale or refer to a different social login.
+          const nonPosting = (id: any) => !isPostingKeeperId(id);
           const alertCandidates = [
-            ...channels.map((c: any) => ({ id: c.id, label: c.label, status: c.status, detail: c.detail })),
-            ...needsYou.map((n: any) => ({ id: n.checkId || n.id, label: n.label, status: n.status, detail: n.text })),
+            ...channels.filter((c: any) => nonPosting(c.id)).map((c: any) => ({ id: c.id, label: c.label, status: c.status, detail: c.detail })),
+            ...needsYou.filter((n: any) => nonPosting(n.checkId || n.id)).map((n: any) => ({ id: n.checkId || n.id, label: n.label, status: n.status, detail: n.text })),
           ];
           await sendConnectionKeeperPhoneAlerts(alertCandidates, { env: process.env });
         } catch { /* phone alert failure never stops Morning Run */ }

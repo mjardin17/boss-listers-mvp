@@ -220,13 +220,17 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
         tenantId: process.env.PLATFORM_OWNER_TENANT_ID || tenantId,
       }),
     runSocialAccountChecks: isOwner
-      ? () =>
-          require("../socialAccountProbes").runPostingAccountChecks({
-            env: process.env,
-            userId,
-            tenantId,
-          })
+      ? async () => {
+          const { report, alerts } = await require("../connectionKeeperAlerts").runPostingAccountPhoneCheck({ env: process.env, userId, tenantId });
+          return { ...report, alerts };
+        }
       : null,
+    readPostingPhoneAlerts: isOwner
+      ? async () => require("../connectionKeeperAlerts").readPostingPhoneAlertHistory({ env: process.env })
+      : undefined,
+    runPostingPhoneAlerts: isOwner
+      ? async () => require("../connectionKeeperAlerts").runPostingAccountPhoneCheck({ env: process.env, userId, tenantId })
+      : undefined,
     getConnectionHealth: () =>
       getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
     loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),

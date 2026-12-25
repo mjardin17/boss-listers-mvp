@@ -6,9 +6,15 @@
 // worked, and the one-tap fix link. Tokens never appear in a response.
 const { requireSession, requireOwnerSession } = require("../../../lib/requireSession");
 const { runPostingAccountChecks, readStoredAccountChecks } = require("../../../lib/socialAccountProbes");
+const { readPostingPhoneAlertHistory, runPostingAccountPhoneCheck } = require("../../../lib/connectionKeeperAlerts");
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
+    if (req.query?.alerts === "1") {
+      const session = await requireOwnerSession(req, res);
+      if (!session) return;
+      return res.status(200).json(readPostingPhoneAlertHistory({ env: process.env }));
+    }
     const session = await requireSession(req, res);
     if (!session) return;
     try {
@@ -37,12 +43,13 @@ export default async function handler(req, res) {
   const session = await requireOwnerSession(req, res);
   if (!session) return;
   try {
-    const report = await runPostingAccountChecks({
+    const { report, alerts } = await runPostingAccountPhoneCheck({
       env: process.env,
       userId: session.userId || null,
       tenantId: session.tenantId,
+      runPostingChecks: runPostingAccountChecks,
     });
-    return res.status(200).json(report);
+    return res.status(200).json({ ...report, alerts });
   } catch {
     console.error("[social-check] live read-only account check failed");
     return res.status(500).json({ ok: false, error: "social_account_check_failed" });

@@ -179,9 +179,45 @@ no real Pinterest request or post was made. `npm test` and Buddy parity pass.
 
 ---
 
+## DONE — Step 4: phone alerts from real posting-login checks
+
+The existing phone path (`lib/checker/alerts.js` via Resend) now sends one plain-words alert to
+Josh when **Step 2** reports that a posting login really needs reconnecting. The scheduled social
+checker and owner-only Buddy/live `POST /api/buddy/social-check` share `runPostingAccountPhoneCheck`;
+`GET /api/buddy/social-check?alerts=1` is owner-only and returns delivery history without the
+recipient or credentials. The existing generic Checker and Morning Run no longer send duplicate
+posting-login alerts or falsely clear a posting failure. Generic Checker/Keeper severity escalation
+is unchanged for its own alerts; the posting 24-hour policy is opt-in and separate.
+
+* At most **one broken-login alert per site in a rolling 24 hours**; a real recovery sends a separate
+  “working again” alert once, only after a prior posting broken alert. Concurrent calls in the same
+  process share a state lock; failed delivery is not recorded and can retry. The state uses
+  `CHECKER_ALERT_STATE_FILE` if set, otherwise `DATA_DIR/checker-alert-state.json` (Render already
+  supplies the persistent `/var/data/store`). The existing Resend idempotency header also separates
+  sites and alert types per UTC date; the local state enforces the full 24-hour window.
+* Unreachable, unconnected, no saved login, Pinterest Trial/app-access and unused **Amazon, Etsy,
+  TikTok Shop** never alert. Pinterest’s missing board is not a failed login: it never sends a broken
+  alert and may clear an earlier failed-login alert only after Step 2 actually verified the login.
+  Generic social status and old snapshots cannot send or clear posting alerts.
+* Each broken alert includes a safe reconnect link: Facebook Page uses Meta Graph API Explorer
+  (the shared Page token is renewed manually in server settings), Bluesky opens `https://bsky.app/`,
+  and Pinterest keeps its picker or developer-app/board-write link when Step 2 supplies it. Other
+  posting accounts use their existing Connected accounts OAuth link. Set `APP_URL` (or a supported
+  public app URL) so those in-app links are tappable from the phone. No password or token is sent.
+* Buddy has **`posting_phone_alerts`** (`read` or `check`). It is owner-only, reports actual delivery
+  history or runs the same read-only Step 2 pass, and provides reconnect links. It is registered in
+  the tool list, API map, help and parity; `MAX_MISSING_ACTION_ROUTES` remains **113**. No new
+  scheduler, Connections screen, or posting operation was added.
+
+**Verification:** `scripts/test-key-keeper-step4.js` (wired into `npm test`) fakes Resend and
+provider requests. It covers rolling deduplication per site, concurrent callers, retries, true
+recovery versus generic false recovery, unused/unreachable/unconnected exclusions, Pinterest’s
+missing board, Facebook/Bluesky fix links, hourly wiring, Buddy, route guards and safe history.
+No live phone alert or post was sent by tests.
+
+---
+
 ## NEXT
 
-* **4 — phone alerts**: one plain-words phone alert when something really needs Josh (and one when it
-  is fixed), never for Amazon/Etsy/TikTok Shop.
 * **5 — one Connections screen with last real post proof**: a single screen that shows each site, its
-  state, and the proof of the last real post that went out through it.
+  state, and the proof of the last real post that went out through it. Not part of Step 4.
