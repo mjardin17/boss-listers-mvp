@@ -323,7 +323,7 @@ test("history and Buddy expose only safe delivery facts, fix links and owner-onl
   assert.match(denied.result.error, /only available to the workspace owner/);
   const secret = await tools.runTool("posting_phone_alerts", { action: "read", accessToken: "fixture-secret" }, { readPostingPhoneAlerts: async () => { throw new Error("must not run"); } });
   assert.match(secret.result.error, /Passwords, verification codes, and CAPTCHAs stay a human step/);
-  assert.equal(statePath({ DATA_DIR: "/var/data/store" }), "/var/data/store/checker-alert-state.json");
+  assert.equal(statePath({ DATA_DIR: "/var/data/store" }), path.join("/var/data/store", "checker-alert-state.json"));
   assert.equal(statePath({ CHECKER_ALERT_STATE_FILE: "/custom/alerts.json" }), "/custom/alerts.json");
 });
 
