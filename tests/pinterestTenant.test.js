@@ -8,7 +8,7 @@ const response = (body, status = 200) => new Response(JSON.stringify(body), { st
 
 test.afterEach(() => { global.fetch = originalFetch; });
 
-test("Pinterest OAuth URL requests all five review scopes and binds localhost/live redirect URI", () => {
+test("Pinterest OAuth URL requests the three sign-in scopes and binds localhost/live redirect URI", () => {
   const local = pinterest.pinterestRedirectUri({ headers: { host: "localhost:3001" } }, {});
   assert.equal(local, "http://localhost:3001/api/channels/pinterest/callback");
   const live = pinterest.pinterestRedirectUri({ headers: { host: "ignored-preview.vercel.app" } }, { NEXT_PUBLIC_BASE_URL: "https://boss-listers-mvp.vercel.app" });

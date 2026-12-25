@@ -51,7 +51,7 @@ test("Shelfline maps each status and only exposes fixed reconnect paths and safe
   assert.deepEqual(feed.counts, { OK: 1, expiring: 1, broken: 2, missing: 1 });
   assert.equal(feed.items[0].lastChecked, "2026-12-12T10:00:00.000Z");
   assert.equal(feed.items[0].reconnectUrl, "https://boss.test/connected-accounts?connect=ebay");
-  assert.equal(feed.items[1].reconnectUrl, "https://boss.test/social?connect=pinterest");
+  assert.equal(feed.items[1].reconnectUrl, "https://boss.test/connected-accounts?connect=pinterest");
   assert.doesNotMatch(JSON.stringify(feed), /SECRET|bad.test/);
 });
 test("loss finder uses live channel price and net postage; the penny floor includes price-dependent fees", () => {

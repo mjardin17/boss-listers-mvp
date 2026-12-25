@@ -21,6 +21,9 @@ const CONNECT_REASON = {
   session_invalid: "you are not signed in here",
 };
 
+const PINTEREST_REVIEW_URL = "https://developers.pinterest.com/apps/";
+const pinterestFixHref = (value) => value === PINTEREST_REVIEW_URL || (typeof value === "string" && value.startsWith("/connected-accounts") && !value.startsWith("//")) ? value : null;
+
 const STATUS_META = {
   connected: { label: "Connected", color: "#16a34a" },
   configured: { label: "Configured — not connected", color: "#d97706" },
@@ -86,6 +89,7 @@ export default function SocialConnectionsPage() {
       const res = await authedFetch(`/api/oauth/authorize?platform=${encodeURIComponent(platformId)}`);
       const data = await res.json();
       if (!data.ok || !data.authUrl) {
+        if (platformId === "pinterest") setPlatforms((prev) => prev.map((item) => item.id === platformId ? { ...item, reasonCode: data.reasonCode, detail: data.error || item.detail, fixUrl: data.fixUrl } : item));
         throw new Error(data.error || "Could not start the connect flow");
       }
       window.location.href = data.authUrl;
@@ -98,7 +102,9 @@ export default function SocialConnectionsPage() {
   useEffect(() => {
     if (!router.isReady || !requireSession()) return;
     const target = typeof router.query.connect === "string" ? router.query.connect : "";
-    if (!target || !platforms.some((platform) => platform.id === target) || reconnectStarted.current) return;
+    const platform = platforms.find((item) => item.id === target);
+    if (!platform || reconnectStarted.current) return;
+    if (target === "pinterest" && platform.reasonCode === "trial") return;
     reconnectStarted.current = true;
     startConnect(target);
   }, [router.isReady, router.query.connect, platforms]);
@@ -176,20 +182,21 @@ export default function SocialConnectionsPage() {
                 </div>
 
                 <p style={{ fontSize: 13, color: "#4b5563", minHeight: 40 }}>
-                  {p.status === "connected" && (
+                  {p.detail && <>{p.detail} {pinterestFixHref(p.fixUrl) && <a href={pinterestFixHref(p.fixUrl)} target={p.fixUrl === PINTEREST_REVIEW_URL ? "_blank" : undefined} rel="noreferrer" style={{ textDecoration: "underline" }}>{p.fixUrl === PINTEREST_REVIEW_URL ? "Open Pinterest developer app" : "Open Pinterest sign-in"}</a>}</>}
+                  {!p.detail && p.status === "connected" && (
                     <>Connected{p.accountIdentifier ? ` as ${p.accountIdentifier}` : ""}.</>
                   )}
-                  {p.status === "configured" && (
+                  {!p.detail && p.status === "configured" && (
                     <>App credentials are set up, but no account is connected yet.</>
                   )}
-                  {p.status === "not_configured" && (
+                  {!p.detail && p.status === "not_configured" && (
                     <>App credentials for {p.label} are not set in the environment yet.</>
                   )}
                 </p>
 
                 <button
                   type="button"
-                  disabled={!p.configured || connecting === p.id}
+                  disabled={!p.configured || p.reasonCode === "trial" || connecting === p.id}
                   onClick={() => startConnect(p.id)}
                   title={!p.configured ? `${p.label} app credentials are not configured` : undefined}
                 >

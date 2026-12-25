@@ -135,6 +135,9 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.deepEqual(coveredByRoute["/api/signin/check"], ["signin_checklist"]);
   assert.deepEqual(coveredByRoute["/api/signin/check-all"], ["signin_checklist"]);
   assert.deepEqual(coveredByRoute["/api/channels/pinterest/boards"], ["pinterest_boards"]);
+  assert.deepEqual(coveredByRoute["/api/channels/pinterest/connect"], ["pinterest_connect"]);
+  assert.deepEqual(coveredByRoute["/api/channels/pinterest/callback"], ["pinterest_connect"]);
+  assert.deepEqual(coveredByRoute["/api/channels/pinterest/status"], ["connected_accounts_status"]);
   assert.deepEqual(coveredByRoute["/api/checker"], ["key_keeper_alerts"]);
   for (const disconnectRoute of [
     "/api/channels/amazon/disconnect",

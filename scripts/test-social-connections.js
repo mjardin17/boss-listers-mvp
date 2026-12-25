@@ -72,7 +72,7 @@ test('all eight posting-account refreshers call their provider and retain any ro
     youtube: ['https://oauth2.googleapis.com/token', { YOUTUBE_CLIENT_ID: 'id', YOUTUBE_CLIENT_SECRET: 'secret' }],
     threads: ['https://graph.threads.net/refresh_access_token?', { THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret' }],
     linkedin: ['https://www.linkedin.com/oauth/v2/accessToken', { LINKEDIN_CLIENT_ID: 'id', LINKEDIN_CLIENT_SECRET: 'secret' }],
-    pinterest: ['https://api-sandbox.pinterest.com/v5/oauth/token', { PINTEREST_APP_ID: 'id', PINTEREST_APP_SECRET: 'secret' }],
+    pinterest: ['https://api.pinterest.com/v5/oauth/token', { PINTEREST_APP_ID: 'id', PINTEREST_APP_SECRET: 'secret' }],
     instagram: ['https://graph.instagram.com/refresh_access_token?', {}],
     facebook: ['https://graph.facebook.com/v18.0/oauth/access_token', { FB_APP_ID: 'id', FB_APP_SECRET: 'secret' }],
   };

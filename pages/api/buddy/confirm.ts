@@ -1559,39 +1559,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const description = typeof action.description === "string" ? action.description.trim().slice(0, 500) : "";
     try {
-      const credentials = await pinterestTenant.refreshPinterestCredentialsIfNeeded(owner.tenantId);
-      if (!credentials?.accessToken) {
-        return res.status(409).json({ ok: false, error: "Connect Pinterest before managing boards." });
-      }
-      const { apiBase } = pinterestTenant.pinterestEnvironment();
-      const response = await fetch(`${apiBase}/boards`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${credentials.accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ name, description, privacy: "PUBLIC" }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      const board = await response.json().catch(() => ({}));
-      if (!response.ok || !board?.id) {
-        return res.status(502).json({
-          ok: false,
-          error: board?.message || board?.error?.message || `Pinterest API returned HTTP ${response.status}.`,
-        });
-      }
-      return res.status(200).json({
-        ok: true,
-        board: {
-          id: String(board.id),
-          name: board.name || name,
-          description: board.description || "",
-          privacy: board.privacy || "PUBLIC",
-        },
-        message: `Created Pinterest board "${board.name || name}".`,
-      });
+      const data = await pinterestTenant.createPinterestBoard(owner.tenantId, { name, description });
+      if (!data.ok) return res.status(data.reasonCode === "not_connected" ? 409 : data.reasonCode === "missing_board_write" ? 403 : 502).json(data);
+      return res.status(200).json({ ...data, message: `Created Pinterest board "${data.board.name}".` });
     } catch (err: any) {
-      return res.status(502).json({ ok: false, error: err?.message || "Could not create Pinterest board." });
+      const failure = pinterestTenant.pinterestFailure(err, "Could not create Pinterest board. Try again shortly.");
+      return res.status(failure.statusCode).json({ ok: false, error: failure.detail, reasonCode: failure.reasonCode, ...(failure.fixUrl ? { fixUrl: failure.fixUrl } : {}) });
     }
   }
   if (action?.type === "disconnect_account") {

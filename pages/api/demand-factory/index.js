@@ -58,7 +58,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         channels: listings.CHANNELS.map((c) => ({ ...c, status: listings.channelStatus(c.id) })),
-        pinterest: pins.pinterestStatus(),
+        pinterest: pins.pinterestStatus(process.env, await pins.pinterestConnection(tenantId)),
         printful: pod.printfulStatus(),
       });
     }
@@ -98,10 +98,11 @@ export default async function handler(req, res) {
     if (action === "make-pins") {
       const product = await store.get("products", body.productId);
       if (!product) return res.status(404).json({ ok: false, error: "Product not found" });
-      const drafts = pins.buildPinDrafts({ product });
+      const connection = await pins.pinterestConnection(tenantId);
+      const drafts = pins.buildPinDrafts({ product, connection });
       const saved = [];
       for (const d of drafts) saved.push(await store.insert("pins", { tenantId, ...d, productId: product.id }));
-      return res.status(201).json({ ok: true, pins: saved, pinterest: pins.pinterestStatus(), note: "Pin drafts only, spread over weeks. Nothing posts without Approve." });
+      return res.status(201).json({ ok: true, pins: saved, pinterest: pins.pinterestStatus(process.env, connection), note: "Pin drafts only, spread over weeks. Nothing posts without Approve." });
     }
     if (action === "make-promo") {
       const product = await store.get("products", body.productId);

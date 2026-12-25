@@ -34,6 +34,13 @@ export default async function handler(req, res) {
     });
   }
 
+  // Pinterest has one tenant-bound OAuth flow and credential store. The
+  // generic Social entry point must not create a separate Pinterest login.
+  if (platform.toLowerCase() === 'pinterest') {
+    const pinterestConnect = require('../channels/pinterest/connect');
+    return (pinterestConnect.default || pinterestConnect)(req, res);
+  }
+
   // Verify user is authenticated
   const session = await requireSession(req, res);
   if (!session) return;

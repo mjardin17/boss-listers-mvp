@@ -198,7 +198,7 @@ test("3. Confirmation: No v1 URLs appear anywhere in poster or auth config", () 
   assert.equal(oauth.tokenUrl, "https://api.pinterest.com/v5/oauth/token");
   assert.equal(oauth.apiBase, "https://api.pinterest.com/v5");
   assert.match(oauth.redirectUri, /\/api\/channels\/pinterest\/callback$/);
-  assert.deepEqual(oauth.scope.split(","), ["boards:read", "boards:write", "pins:read", "pins:write", "user_accounts:read"]);
+  assert.deepEqual(oauth.scope.split(","), ["boards:read", "pins:read", "pins:write"]);
 
   // Static check on code files
   const postersCode = fs.readFileSync(path.join(__dirname, "../lib/socialMediaPosters.js"), "utf8");

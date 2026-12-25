@@ -189,21 +189,20 @@ SNAPCHAT_CLIENT_SECRET=your_client_secret
 
 ### Pinterest
 
-**Required Scopes:**
+**Standard OAuth scopes:**
+- `boards:read` — List and verify the account's boards
 - `pins:read` — Read pins
 - `pins:write` — Create/edit pins
-- `user_accounts:read` — Read user account info
 
 **Setup:**
-1. Go to [Pinterest Developers](https://developers.pinterest.com/)
-2. Create an app
-3. Get App ID and App Secret
-4. Redirect URI: `http://localhost:3001/api/oauth/pinterest/callback`
+1. Go to [Pinterest Developers](https://developers.pinterest.com/apps/) and open the app.
+2. Request Standard access and approval for the three scopes above; Trial/sandbox cannot access real account boards.
+3. Register the exact callback: `https://<your-live-origin>/api/channels/pinterest/callback` and, if used, `http://localhost:3001/api/channels/pinterest/callback`. Set `PINTEREST_REDIRECT_URI` to that exact URL if you use a fixed origin.
+4. Save the app ID and app secret in the server environment (never in the public repo); `PINTEREST_CLIENT_ID` / `PINTEREST_CLIENT_SECRET` are supported aliases. `PINTEREST_API_ENV` defaults to `standard`.
+5. Josh opens `/connected-accounts`, taps Connect, signs in on Pinterest himself, and picks a board. The access and refresh tokens are encrypted in the existing tenant connection store; no `PINTEREST_BOARD_ID` is needed. The picker verifies and saves the chosen board ID.
+6. Optional: creating boards from the app additionally requests `boards:write` and `user_accounts:read` through an explicit reconnect. Ordinary sign-in does not require them.
 
-```env
-PINTEREST_CLIENT_ID=your_client_id
-PINTEREST_CLIENT_SECRET=your_client_secret
-```
+Use the server-only settings named `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET`.
 
 ## API Usage
 

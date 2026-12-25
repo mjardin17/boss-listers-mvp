@@ -57,7 +57,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/channels/tiktok-shop-callback` | `pages/channels/tiktok-shop-callback.js` | — | EXEMPT (OAuth browser redirect callback) |
 | `/checker` | `pages/checker.js` | `open_page`, `key_keeper_alerts` | COVERED |
 | `/command` | `pages/command.js` | `open_page`, `lounge_summary`, `lounge_search`, `lounge_activity`, `propose_lounge_action`, `lounge_ebay_preview`, `ebay_shipping_policy`, `propose_lounge_ebay_post`, `propose_add_draft_photos`, `draft_ebay_matches`, `propose_draft_edit`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `propose_approve_draft`, `send_to_lounge` | COVERED (partial — see action routes) |
-| `/connected-accounts` | `pages/connected-accounts.js` | `open_page`, `connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_boards`, `key_keeper_alerts`, `propose_disconnect_account` | COVERED (partial — passwords/tokens stay in browser) |
+| `/connected-accounts` | `pages/connected-accounts.js` | `open_page`, `connected_accounts_status`, `signin_checklist`, `reconnect_account`, `pinterest_connect`, `pinterest_boards`, `key_keeper_alerts`, `propose_disconnect_account` | COVERED (partial — passwords/tokens stay in browser) |
 | `/costs` | `pages/costs.js` | `open_page`, `sales_profit_summary`, `set_item_cost` | COVERED (partial — CSV import MISSING) |
 | `/creator` | `pages/creator.js` | MISSING | MISSING |
 | `/demand-factory` | `pages/demand-factory.js` | MISSING | MISSING |
@@ -200,6 +200,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/manual-status` | POST | `pages/api/channels/manual-status.js` | MISSING (Step 2) — Mark manual marketplace listing status. |
 | `/api/channels/payhip/webhook` | POST | `pages/api/channels/payhip/webhook.js` | EXEMPT (webhook): External Payhip sale webhook; machine-to-machine only. |
 | `/api/channels/pinterest/boards` | GET, POST, PATCH | `pages/api/channels/pinterest/boards.js` | `pinterest_boards` |
+| `/api/channels/pinterest/connect` | GET | `pages/api/channels/pinterest/connect.js` | `pinterest_connect` — browser sign-in link only; no codes or secrets in chat. |
+| `/api/channels/pinterest/callback` | GET | `pages/api/channels/pinterest/callback.js` | `pinterest_connect` — tenant-bound browser OAuth completion; no codes or secrets in chat. |
+| `/api/channels/pinterest/status` | GET | `pages/api/channels/pinterest/status.js` | `connected_accounts_status` — read-only login and saved board status. |
 | `/api/channels/pinterest/disconnect` | POST | `pages/api/channels/pinterest/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/shopify/callback` | POST | `pages/api/channels/shopify/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
 | `/api/channels/shopify/disconnect` | POST | `pages/api/channels/shopify/disconnect.js` | `propose_disconnect_account` |
@@ -478,10 +481,11 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `crosspost_draft` -> covers `/api/inventory/post-to-platforms`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`
 - `propose_post` -> covers `/api/inventory/post-to-platforms`, `/api/channels/ebay/create-listing`, `/api/channels/etsy/create-listing`, `/api/channels/facebook/create-listing`, `/api/channels/whatnot/create-listing`, `/api/channels/bonanza/create-listing`
 - `set_label_cap` (read-only / advisory / navigation / confirm-card helper)
-- `connected_accounts_status` -> covers `/api/buddy/connection-health` (read-only), `/api/channels/test`, `/api/channels/facebook/test`
+- `connected_accounts_status` -> covers `/api/buddy/connection-health` (read-only), `/api/channels/test`, `/api/channels/facebook/test`, `/api/channels/pinterest/status` (read-only)
 - `social_account_checks` -> covers `/api/buddy/social-check` (read-only GET of the last saved check, POST runs one safe read-only GET per posting account)
 - `signin_checklist` -> covers `/api/signin/sites` (read-only), `/api/signin/check`, `/api/signin/check-all`
 - `reconnect_account` (server-side auto-reconnect refresh & browser sign-in link handoff; never handles passwords/tokens)
+- `pinterest_connect` -> covers `/api/channels/pinterest/connect` and `/api/channels/pinterest/callback` (browser sign-in and completion; no secrets in chat)
 - `pinterest_boards` -> covers `/api/channels/pinterest/boards`
 - `key_keeper_alerts` -> covers `/api/checker` (plus Connection Keeper alerts & key names only)
 - `propose_disconnect_account` -> covers `/api/channels/amazon/disconnect`, `/api/channels/ebay/disconnect`, `/api/channels/etsy/disconnect`, `/api/channels/pinterest/disconnect`, `/api/channels/shopify/disconnect`, `/api/channels/tiktok-shop/disconnect`, `/api/channels/whatnot/disconnect`, `/api/social/disconnect`

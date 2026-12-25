@@ -10,8 +10,7 @@ export default async function handler(req, res) {
   try {
     await deletePinterestCredentials(session.tenantId);
     return res.status(200).json({ ok: true, disconnected: true });
-  } catch (error) {
-    console.error("[pinterest/disconnect]", error.message);
+  } catch {
     return res.status(502).json({ ok: false, error: "Could not disconnect Pinterest." });
   }
 }

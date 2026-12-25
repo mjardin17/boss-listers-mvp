@@ -138,7 +138,7 @@ test("pin drafts: 3-5 pins, spread over weeks, tracked UTM, draft-only", () => {
   }
   const st = pins.pinterestStatus({});
   assert.equal(st.connected, false);
-  assert.equal(st.signinHubUrl, "/signin");
+  assert.equal(st.signinHubUrl, "/connected-accounts?connect=pinterest");
 });
 
 test("promo draft is 15-30s vertical with tracked link and captions", () => {

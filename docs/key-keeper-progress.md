@@ -147,10 +147,40 @@ its Buddy tool returns plain words with no token in the output. One existing tes
 
 ---
 
+## DONE — Step 3: Pinterest OAuth + board picker
+
+Josh signs in to Pinterest himself from **Connected accounts → Pinterest**. The existing tenant-bound
+OAuth and encrypted `pinterest_connections` store are reused; there is no second connection system.
+The standard authorization-code flow requests `boards:read,pins:read,pins:write`. The optional
+`boardsWrite=1` reconnect requests `boards:write` and `user_accounts:read` only when board creation
+is needed. Both the dedicated and generic OAuth entry points use the same handlers and callback.
+The one-time state is tenant-bound and consumed atomically; tokens never go to the browser or logs.
+
+* Access tokens default to **30 days** and refresh tokens to **365 days**; provider-provided expiry
+  values are honored. The existing keeper and on-demand reads refresh before expiry, request
+  `continuous_refresh=true`, and save rotated tokens in the existing encrypted store.
+* The picker lists boards across pages, verifies the chosen board belongs to the signed-in account,
+  and saves its ID and name with that tenant. Reconnect preserves the selection. OAuth never needs
+  or silently falls back to `PINTEREST_BOARD_ID`; legacy env-token compatibility remains separate.
+  Creator routing, demand drafts, analytics, the Pinterest shop connector and ads use the saved login
+  and board rather than requiring a hand-set board ID.
+* Trial/sandbox or unapproved apps get plain language and a safe link to the Pinterest developer app;
+  missing app configuration is separate from a human sign-in or permission issue. A saved login is
+  not falsely marked disconnected if only the live check could not run.
+* Buddy has `pinterest_connect` for sign-in and the existing board-list, board-select and board-create
+  tools for the picker; it offers the same developer-app fix link when applicable. The dedicated
+  connect, callback and status routes are covered without raising `MAX_MISSING_ACTION_ROUTES` (113).
+
+**Verification:** Fake HTTP tests cover OAuth state, callback replay, the exact scopes, encrypted
+access/refresh tokens, expiry and refresh, board listing and selection, tenant isolation, and the
+creator/demand/analytics/connector/ads surfaces. Browser smoke (mocked API responses) loaded
+`/command`, `/start`, `/stock` and `/connected-accounts` and saved a board through the picker;
+no real Pinterest request or post was made. `npm test` and Buddy parity pass.
+
+---
+
 ## NEXT
 
-* **3 — Pinterest OAuth + board picker**: connect Pinterest once from the app and pick the board in a
-  picker (no more hand-set `PINTEREST_BOARD_ID`).
 * **4 — phone alerts**: one plain-words phone alert when something really needs Josh (and one when it
   is fixed), never for Amazon/Etsy/TikTok Shop.
 * **5 — one Connections screen with last real post proof**: a single screen that shows each site, its

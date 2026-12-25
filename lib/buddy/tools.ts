@@ -285,12 +285,16 @@ export type BuddyDeps = {
     selectedBoardId: string | null;
     selectedBoardName?: string | null;
     error?: string;
+    reasonCode?: string;
+    fixUrl?: string;
   }>;
   selectPinterestBoard?: (boardId: string) => Promise<{
     ok: boolean;
     selectedBoardId?: string;
     boardName?: string | null;
     error?: string;
+    reasonCode?: string;
+    fixUrl?: string;
   }>;
   readKeyKeeperAlerts?: () => Promise<any[]>;
   runConnectionChecker?: () => Promise<any>;
@@ -597,6 +601,7 @@ export const BUDDY_TOOL_NAMES = [
   "connected_accounts_status",
   "signin_checklist",
   "reconnect_account",
+  "pinterest_connect",
   "pinterest_boards",
   "key_keeper_alerts",
   "social_account_checks",
@@ -686,12 +691,14 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
     "/api/buddy/connection-health",
     "/api/channels/test",
     "/api/channels/facebook/test",
+    "/api/channels/pinterest/status",
   ],
   signin_checklist: [
     "/api/signin/sites",
     "/api/signin/check",
     "/api/signin/check-all",
   ],
+  pinterest_connect: ["/api/channels/pinterest/connect", "/api/channels/pinterest/callback"],
   pinterest_boards: ["/api/channels/pinterest/boards"],
   key_keeper_alerts: ["/api/checker"],
   social_account_checks: ["/api/buddy/social-check"],
@@ -795,6 +802,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - connected_accounts_status {"channel":"optional single site like ebay, facebook, whatnot, pinterest, youtube"} : read-only live status of every connected marketplace and social account from /connected-accounts, with last real post/listing proof and 3-day expiry warnings (Amazon, Etsy, TikTok Shop shown as not_used). Never returns passwords or tokens.
 - signin_checklist {"action":"list|check|check_all","siteId":"optional site id for check","group":"optional marketplace|social|ai|infrastructure|other"} : read the Connections (/connected-accounts) and Sign-in Hub (/signin) checklists, or check one/all sites' sign-in status. Never reads, types, or stores passwords, codes, or CAPTCHAs; browser sign-ins only hand Joshua the sign-in link.
 - reconnect_account {"platform":"optional site name like ebay, pinterest, youtube, tiktok, x, or all","mode":"auto|refresh|link"} : run server-side auto-reconnect token refresh (lib/buddy/autoReconnect.js) where supported, check health/proof, and hand Joshua the one-tap browser sign-in link whenever human consent, password, code, or CAPTCHA is required. Never prints or stores tokens or passwords.
+- pinterest_connect {"action":"connect|status"} : hand Josh the Pinterest browser sign-in link (he signs in himself), or show the saved connection and a fix link when the app is in Trial/unapproved. Never asks for, prints, or stores codes or tokens in chat.
 - pinterest_boards {"action":"list|select|create","boardId":"optional board id","boardName":"optional board name to match","name":"optional new board name (1-50 chars)","description":"optional new board description"} : list Pinterest boards and current default board, pick/save a default Pinterest board locally, or prepare ONE Confirm card to create a new public Pinterest board. Never returns tokens.
 - key_keeper_alerts {"action":"read|run_checker"} : read Connection Keeper / Key Keeper alerts (broken, expired, missing permissions, stale checks, 3-day expiry warnings, and missing server key NAMES only — never values), or run the live read-only Checker pass. Never flags unused sites (Amazon, Etsy, TikTok Shop).
 - social_account_checks {"action":"read|check"} : read the last saved read-only check for every posting account (Facebook Page, Instagram, Threads, LinkedIn, Pinterest, TikTok, X, YouTube, Bluesky when connected), or run that cheap read-only check now (ONE safe who-am-I GET per account — never posts). Shows a plain-words reason (expired / needs sign-in again / app in Testing mode / missing board), when each account last worked, and the one-tap fix link. Amazon, Etsy and TikTok Shop are not used and are never checked. Never returns passwords or tokens.
@@ -823,7 +831,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - bundle_suggestions {"limit":10} : suggest bundles from real slow stock; suggestions only, no listing is created.
 - shipping_status {"orderId":"..."} : inspect real orders; labels are bought only from the daily shipping plan approval (Buddy Live), never from chat, so never claim a label or shipment was made.
 - set_parcel {"sku":"...","weightLb":1.2,"lengthIn":9,"widthIn":6,"heightIn":4} : save the real package weight and box size for an item so Shippo can price its labels; requires a Confirm card. Ask for these whenever a shipping plan says they are missing.
-- propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after PINTEREST_ACCESS_TOKEN and PINTEREST_BOARD_ID are configured.
+- propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after Josh signs in and picks a board in Connected accounts.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - photo_background_remove {"sku":"...","backgroundId":"optional white|light-grey|soft-gradient|wood|marble|felt|black-display|original","brightness":100,"contrast":100,"rotate":0,"cropAspect":"optional free|1:1|4:3|3:2|16:9"} : free LOCAL cutout of that item's first real photo (rembg isnet-general-use/u2net on this computer; paid engines only if Joshua set his own key), optionally placed on a code-generated generic background with a soft contact shadow, and optionally edited with brightness/contrast percents (50-150), rotate (-45 to 45 degrees) and a center crop aspect. Returns the transparent cutout (and the background/edited versions when picked); the original photo is never altered. No cost.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
@@ -3633,7 +3641,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       },
     };
   }
-  if (name === "promotion_capabilities")
+  if (name === "promotion_capabilities") {
+    let pinterestStatus: any = null;
+    if (deps.getPinterestStatusSummary) { try { pinterestStatus = await deps.getPinterestStatusSummary(); } catch { /* show honest fallback */ } }
     return {
       result: {
         storeFeed: "https://jardinsoutpost.pages.dev/feed.csv",
@@ -3643,15 +3653,16 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           process.env.FB_ACCESS_TOKEN && process.env.FB_PAGE_ID && process.env.ADS_ORGANIC !== "OFF",
         ),
         facebookInstagramPhotoPosting: true,
-        pinterestPhotoPosting: Boolean((process.env.PINTEREST_ACCESS_TOKEN || process.env.PINTEREST_TOKEN) && process.env.PINTEREST_BOARD_ID),
+        pinterestPhotoPosting: Boolean(pinterestStatus ? ["connected", "expiring_soon", "working"].includes(pinterestStatus.status) && pinterestStatus.selectedBoardId : (process.env.PINTEREST_ACCESS_TOKEN || process.env.PINTEREST_TOKEN) && process.env.PINTEREST_BOARD_ID),
         tiktokInboxUpload: true,
         dailyScheduler: Boolean(process.env.MORNING_RUN_SECRET || process.env.CRON_SECRET),
         saleAttributionCapture: Boolean(process.env.ADS_WEBHOOK_SECRET),
         bookEngine: true,
         tiktokDraftCsv: "/my-store",
-        note: "Pinterest photo posting requires Pinterest Business credentials and a board; Google feed registration is manual. Ads uses signed store events and tagged orders. Scheduled daily execution runs through Morning Run.",
+        note: "Pinterest photo posting requires Josh to sign in and pick a board in Connected accounts; Google feed registration is manual. Ads uses signed store events and tagged orders. Scheduled daily execution runs through Morning Run.",
       },
     };
+  }
   if (name === "propose_daily_photo" || name === "propose_daily_short") {
     const items = (await deps.listProducts()).filter(
       (p) => p.status === "active" && p.published === true && Number(p.quantity) > 0 && p.image_url,
@@ -3668,7 +3679,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
             type: "daily_social_post" as const,
             sku: item.sku,
             title: item.title || item.sku,
-            summary: `Post “${item.title || item.sku}” with its real price, photo, store link, and attribution tags to Facebook and Instagram, plus Pinterest when its board credentials are configured.`,
+            summary: `Post “${item.title || item.sku}” with its real price, photo, store link, and attribution tags to Facebook and Instagram, plus Pinterest when Josh has signed in and picked a board.`,
           }
         : {
             type: "tiktok_inbox_short" as const,
@@ -4500,9 +4511,12 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     }
     // Handing a browser sign-in link only (never asks for or enters passwords, codes, or CAPTCHAs).
     if (mode === "link" || (target && !target.autoRefresh)) {
-      const signInUrl = target ? target.reconnectUrl : "/connected-accounts";
+      let pinterestStatus: any = null;
+      if (target?.id === "pinterest" && deps.getPinterestStatusSummary) { try { pinterestStatus = stripSecrets(await deps.getPinterestStatusSummary()); } catch { /* use the safe sign-in link */ } }
+      const appFix = target?.id === "pinterest" && ["trial", "app_access", "app_not_configured", "missing_permission"].includes(pinterestStatus?.reasonCode);
+      const signInUrl = appFix ? pinterestStatus?.fixUrl || "https://developers.pinterest.com/apps/" : target ? target.reconnectUrl : "/connected-accounts";
       const label = target ? target.label : "Connected accounts";
-      const reason = target?.manualTokenInUi
+      const reason = appFix ? pinterestStatus?.detail || "Open the Pinterest developer app and request Standard access and approval." : target?.manualTokenInUi
         ? `${target.label} connects via a personal access token entered directly on the Connections page — never paste tokens into chat.`
         : target?.manualEnv
           ? `${target.label} has no browser OAuth flow; its server settings are updated outside chat.`
@@ -4511,12 +4525,13 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         result: stripSecrets({
           platform: target?.id || "all",
           label,
-          needsHumanSignIn: true,
-          signInUrl,
+          needsHumanSignIn: !appFix,
+          signInUrl: appFix ? undefined : signInUrl,
+          fixUrl: appFix ? signInUrl : undefined,
           detail: reason,
           humanStepNote: HUMAN_STEP_NOTE,
         }),
-        links: [{ label: `Sign in to ${label}`, path: signInUrl }],
+        links: [{ label: appFix ? "Open Pinterest developer app" : `Sign in to ${label}`, path: signInUrl }],
       };
     }
     if (!deps.autoReconnectRefresh) {
@@ -4554,7 +4569,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       platform: item.platform,
       label: item.label || item.platform,
       reason: item.reason,
-      signInUrl: reconnectLinkFor(item.platform),
+      signInUrl: item.platform === "social-pinterest" && item.reconnectUrl === "https://developers.pinterest.com/apps/" ? item.reconnectUrl : reconnectLinkFor(item.platform),
     }));
     const expiringLinks = (Array.isArray(report?.expiring) ? report.expiring : []).map((item: any) => ({
       platform: item.platform,
@@ -4565,7 +4580,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     const links: PageLink[] = [];
     for (const entry of [...consentLinks, ...expiringLinks].slice(0, 4)) {
       if (!links.some((l) => l.path === entry.signInUrl)) {
-        links.push({ label: `Reconnect ${entry.label}`, path: entry.signInUrl });
+        links.push({ label: entry.signInUrl === "https://developers.pinterest.com/apps/" ? "Open Pinterest developer app" : `Reconnect ${entry.label}`, path: entry.signInUrl });
       }
     }
     if (target && !links.length) {
@@ -4588,6 +4603,28 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         humanStepNote: consentLinks.length || expiringLinks.length ? HUMAN_STEP_NOTE : undefined,
       }),
       links,
+    };
+  }
+  if (name === "pinterest_connect") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) return { result: { error: secretRefusal } };
+    const action = String(a.action || "connect").trim().toLowerCase();
+    if (!["connect", "status"].includes(action)) return { result: { error: "Choose action: connect or status." } };
+    let status: any = null;
+    if (deps.getPinterestStatusSummary) { try { status = stripSecrets(await deps.getPinterestStatusSummary()); } catch { /* still hand Josh the safe sign-in link */ } }
+    const trial = ["trial", "app_access", "app_not_configured", "missing_permission"].includes(status?.reasonCode);
+    const fixUrl = trial ? status?.fixUrl || "https://developers.pinterest.com/apps/" : "/connected-accounts?connect=pinterest";
+    return {
+      result: stripSecrets({
+        ok: true,
+        status: status?.status || "not_connected",
+        detail: status?.detail || "Open Pinterest sign-in in your browser. Josh signs in himself; Buddy never asks for a code or token.",
+        needsHumanSignIn: action === "connect" && !trial,
+        signInUrl: action === "connect" && !trial ? fixUrl : undefined,
+        fixUrl: trial ? fixUrl : undefined,
+        humanStepNote: HUMAN_STEP_NOTE,
+      }),
+      links: [{ label: trial ? "Open Pinterest developer app" : "Sign in to Pinterest", path: fixUrl }],
     };
   }
   if (name === "pinterest_boards") {
@@ -4631,16 +4668,20 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         links: [{ label: "Open Connected accounts", path: "/connected-accounts?connect=pinterest" }],
       };
     }
-    const listed = stripSecrets(await deps.listPinterestBoards());
+    let listed: any;
+    try { listed = stripSecrets(await deps.listPinterestBoards()); }
+    catch { listed = { connected: false, error: "Pinterest boards could not be read. Try again shortly." }; }
     if (!listed?.connected) {
       return {
         result: {
           connected: false,
           error: listed?.error || "Connect Pinterest before managing boards.",
-          signInUrl: "/connected-accounts?connect=pinterest",
+          reasonCode: listed?.reasonCode || undefined,
+          fixUrl: listed?.fixUrl || undefined,
+          signInUrl: listed?.fixUrl || "/connected-accounts?connect=pinterest",
           humanStepNote: HUMAN_STEP_NOTE,
         },
-        links: [{ label: "Connect Pinterest", path: "/connected-accounts?connect=pinterest" }],
+        links: [{ label: ["trial", "app_access", "app_not_configured", "missing_permission"].includes(listed?.reasonCode) ? "Open Pinterest developer app" : "Connect Pinterest", path: listed?.fixUrl || "/connected-accounts?connect=pinterest" }],
       };
     }
     const boards = Array.isArray(listed.boards) ? listed.boards : [];
@@ -4674,7 +4715,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       const partial = exact.length
         ? exact
         : boards.filter((b: any) => String(b.name || "").trim().toLowerCase().includes(wanted));
-      if (partial.length === 1) {
+      if (exact.length === 1) {
+        targetBoardId = String(exact[0].id);
+      } else if (partial.length === 1) {
         targetBoardId = String(partial[0].id);
       } else if (partial.length > 1) {
         return {
@@ -4695,9 +4738,11 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     if (!targetBoardId) {
       return { result: { error: "Choose a Pinterest board first (pass boardId or boardName)." } };
     }
-    const saved = stripSecrets(await deps.selectPinterestBoard(targetBoardId));
+    let saved: any;
+    try { saved = stripSecrets(await deps.selectPinterestBoard(targetBoardId)); }
+    catch { saved = { ok: false, error: "Pinterest board could not be saved. Try again shortly." }; }
     if (!saved?.ok) {
-      return { result: { error: saved?.error || "Could not save that Pinterest board." } };
+      return { result: { error: saved?.error || "Could not save that Pinterest board.", reasonCode: saved?.reasonCode || undefined, fixUrl: saved?.fixUrl || undefined } };
     }
     return {
       result: stripSecrets({

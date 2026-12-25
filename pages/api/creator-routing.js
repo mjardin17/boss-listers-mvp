@@ -22,7 +22,7 @@ export default async function handler(req, res) {
   try {
     if (req.method === "GET") {
       const channels = await listChannels();
-      const report = await routing.capabilityReport({ env: process.env, channels });
+      const report = await routing.capabilityReport({ env: process.env, channels, tenantId: session.tenantId });
       return res.status(200).json({ ok: true, routing: report });
     }
 
@@ -36,13 +36,13 @@ export default async function handler(req, res) {
         sites: body.sites,
       });
       const channels = await listChannels();
-      const report = await routing.capabilityReport({ env: process.env, channels });
+      const report = await routing.capabilityReport({ env: process.env, channels, tenantId: session.tenantId });
       return res.status(200).json({ ok: true, rules, routing: report, note: "Routing saved. It is the default for new drafts — Joshua can still override per draft." });
     }
     if (action === "reset-rule") {
       const rules = await routing.resetRule(body.category);
       const channels = await listChannels();
-      const report = await routing.capabilityReport({ env: process.env, channels });
+      const report = await routing.capabilityReport({ env: process.env, channels, tenantId: session.tenantId });
       return res.status(200).json({ ok: true, rules, routing: report, note: "Back to the default routing." });
     }
     return res.status(400).json({ ok: false, error: "Unknown action" });

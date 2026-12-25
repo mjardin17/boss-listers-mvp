@@ -19,10 +19,9 @@ import ReconnectBanner from "../components/ReconnectBanner";
 //    lib/channels/apiConnectors.js + pages/api/channels/{id}/{status,
 //    disconnect}.js, tokens encrypted in Supabase's
 //    tenant_marketplace_connections (never .env.local).
-//  - Social/content channels (Pinterest is the one this page surfaces —
-//    the other 7 live at /social): lib/socialMediaAuth.js +
-//    pages/api/social/{status,disconnect}.js + pages/api/oauth/..., tokens
-//    encrypted in Supabase's social_media_credentials.
+//  - Social/content channels: lib/socialMediaAuth.js plus the existing
+//    social_media_credentials store; Pinterest uses the tenant-bound
+//    pinterest_connections store and shared lib/pinterestTenant.js.
 //
 // Facebook Marketplace and Bonanza have no Connect button here on
 // purpose: Facebook has no formal OAuth redirect flow in this app — its
@@ -134,8 +133,23 @@ function toFacebookRow(data) {
   };
 }
 
+const PINTEREST_REVIEW_URL = "https://developers.pinterest.com/apps/";
+const PINTEREST_CALLBACK_MESSAGES = {
+  trial: "Pinterest is still in Trial (sandbox) or the app has not been approved. Open the Pinterest developer app and request Standard access, then reconnect.",
+  authorization_denied: "Pinterest sign-in was cancelled. Nothing was saved. Tap Connect when you are ready to approve it.",
+  invalid_state: "The Pinterest sign-in link expired or was already used. Tap Connect to start again.",
+  missing_code: "Pinterest did not return a sign-in code. Tap Connect to try again.",
+  missing_permission: "Pinterest did not grant all requested permissions. Reconnect and approve boards:read, pins:read and pins:write.",
+  connection_failed: "Pinterest sign-in could not be completed. Check the app settings and registered callback URL, then tap Connect again.",
+};
+
+function pinterestFixHref(value) {
+  return value === PINTEREST_REVIEW_URL || (typeof value === "string" && value.startsWith("/connected-accounts") && !value.startsWith("//")) ? value : null;
+}
+
 function toPinterestRow(p) {
   if (!p) return { label: "Pinterest", status: "error", detail: "Could not load status.", canConnect: true, canDisconnect: false };
+  if (p.reasonCode === "trial") return { label: "Pinterest", status: "error", detail: p.warning?.detail || p.live?.detail || PINTEREST_CALLBACK_MESSAGES.trial, canConnect: false, canDisconnect: false };
   if (p.live?.status === "expiring_soon") {
     return {
       label: "Pinterest",
@@ -155,7 +169,7 @@ function toPinterestRow(p) {
   return {
     label: "Pinterest",
     status: "needs_login",
-    detail: p.configured ? "App credentials are set up, but no account is connected yet." : "PINTEREST_APP_ID / PINTEREST_APP_SECRET are not set in the server environment yet.",
+    detail: p.live?.detail || (p.configured ? "App credentials are set up, but no account is connected yet." : "Pinterest sign-in is not configured yet. Add the Pinterest app ID and secret in the server settings."),
     canConnect: p.configured,
     canDisconnect: false,
   };
@@ -180,6 +194,10 @@ export default function ConnectedAccountsPage() {
   const [pinterestBoards, setPinterestBoards] = useState([]);
   const [pinterestBoardId, setPinterestBoardId] = useState("");
   const [pinterestBoardName, setPinterestBoardName] = useState("");
+  const [pinterestSavedBoardId, setPinterestSavedBoardId] = useState("");
+  const [pinterestCanManage, setPinterestCanManage] = useState(false);
+  const [pinterestIssue, setPinterestIssue] = useState(null);
+  const [pinterestBoardIssue, setPinterestBoardIssue] = useState(null);
 
   const checkOne = useCallback(async (id) => {
     if (["amazon", "etsy", "tiktok-shop"].includes(id)) {
@@ -219,7 +237,11 @@ export default function ConnectedAccountsPage() {
         if (!data.ok) throw new Error(data.error);
         setRows((prev) => ({ ...prev, pinterest: toPinterestRow(data) }));
         setPinterestBoardId(data.selectedBoardId || "");
+        setPinterestSavedBoardId(data.selectedBoardId || "");
         setPinterestBoardName(data.selectedBoardName || "");
+        setPinterestCanManage(Boolean(data.connected && data.source !== "env"));
+        setPinterestIssue((prev) => data.warning || data.reasonCode ? { detail: data.warning?.detail || data.live?.detail, fixUrl: data.warning?.fixUrl || data.fixUrl, reasonCode: data.reasonCode } : prev?.callback ? prev : null);
+        setPinterestBoardIssue(null);
         if (data.connected && data.source !== "env") {
           const boardRes = await authedFetch("/api/channels/pinterest/boards");
           const boardData = await boardRes.json();
@@ -227,8 +249,12 @@ export default function ConnectedAccountsPage() {
             setPinterestBoards(boardData.boards || []);
             const pickedId = boardData.selectedBoardId || data.selectedBoardId || "";
             setPinterestBoardId(pickedId);
+            setPinterestSavedBoardId(pickedId);
             const picked = (boardData.boards || []).find((b) => b.id === pickedId);
             if (picked?.name) setPinterestBoardName(picked.name);
+          } else {
+            setPinterestBoards([]);
+            setPinterestBoardIssue({ detail: boardData.error || "Pinterest boards could not be loaded. Tap Re-check to try again.", fixUrl: boardData.fixUrl });
           }
         } else {
           setPinterestBoards([]);
@@ -298,7 +324,7 @@ export default function ConnectedAccountsPage() {
   }, [checkOne, checkSocialAll, loadProof]);
 
   useEffect(() => {
-    if (!requireSession()) return;
+    if (!requireSession(window.location.pathname + window.location.search)) return;
     const params = new URLSearchParams(window.location.search);
     const connectedParam = params.get("connected");
     if (params.get("pinterest") === "connected") {
@@ -312,7 +338,11 @@ export default function ConnectedAccountsPage() {
     } else if (params.get("shopify") === "connected") {
       setThanksSite("Shopify");
     }
-    if (params.get("pinterest_error")) setError("Pinterest connection was not completed. Check the app scopes and redirect URI, then try Connect again.");
+    const pinterestError = params.get("pinterest_error");
+    if (pinterestError) {
+      const detail = PINTEREST_CALLBACK_MESSAGES[pinterestError] || PINTEREST_CALLBACK_MESSAGES.connection_failed;
+      setPinterestIssue({ detail, fixUrl: pinterestError === "trial" || pinterestError === "missing_permission" ? PINTEREST_REVIEW_URL : "/connected-accounts?connect=pinterest", reasonCode: pinterestError, callback: true });
+    }
     if (params.get("connect_error")) setError(`Could not finish connecting ${displayLabel(params.get("connect_error"))}. Tap Reconnect to try again.`);
     checkAll();
   }, [checkAll]);
@@ -358,13 +388,19 @@ export default function ConnectedAccountsPage() {
     }
     if (id === "pinterest") {
       setBusy((prev) => ({ ...prev, pinterest: "connecting" }));
+      setPinterestIssue(null);
       try {
-        const res = await authedFetch("/api/channels/pinterest/connect");
+        const boardsWrite = new URLSearchParams(window.location.search).get("boardsWrite") === "1";
+        const res = await authedFetch(`/api/channels/pinterest/connect${boardsWrite ? "?boardsWrite=1" : ""}`);
         const data = await res.json();
-        if (!data.ok || !data.authUrl) throw new Error(data.error || "Could not start the connect flow");
+        if (!data.ok || !data.authUrl) {
+          setPinterestIssue({ detail: data.error || "Could not start Pinterest sign-in.", fixUrl: data.fixUrl });
+          return;
+        }
         window.location.href = data.authUrl;
       } catch (err) {
-        setError(err.message);
+        setPinterestIssue({ detail: err.message || "Could not start Pinterest sign-in. Try again.", fixUrl: "/connected-accounts?connect=pinterest" });
+      } finally {
         setBusy((prev) => ({ ...prev, pinterest: null }));
       }
       return;
@@ -375,15 +411,24 @@ export default function ConnectedAccountsPage() {
   // Alerts and phone shortcuts may deep-link straight to this page. Reuse the
   // same existing OAuth launchers as the Connect buttons, once per visit.
   useEffect(() => {
-    if (!router.isReady || !requireSession() || reconnectStarted.current) return;
+    if (!router.isReady || !requireSession(window.location.pathname + window.location.search) || reconnectStarted.current) return;
     const requested = typeof router.query.connect === "string" ? router.query.connect : "";
     if (!requested) return;
     if (["amazon", "etsy", "tiktok-shop"].includes(requested)) return;
+    if (requested === "pinterest") {
+      if (!rows.pinterest) return;
+      if (router.query.boardsWrite !== "1" && ["connected", "expiring_soon"].includes(rows.pinterest.status)) {
+        reconnectStarted.current = true;
+        document.getElementById("pinterest")?.scrollIntoView({ block: "center" });
+        return;
+      }
+      if (pinterestIssue?.fixUrl === PINTEREST_REVIEW_URL) return;
+    }
     if (requested.startsWith("social-") || requested === "pinterest" || requested === "whatnot" || TENANT_OAUTH_CHANNELS[requested]) {
       reconnectStarted.current = true;
       void handleConnect(requested);
     }
-  }, [router.isReady, router.query.connect]);
+  }, [router.isReady, router.query.connect, router.query.boardsWrite, rows.pinterest, pinterestIssue]);
 
   async function handleSavePinterestBoard() {
     if (!pinterestBoardId) { setError("Choose a Pinterest board first."); return; }
@@ -395,11 +440,17 @@ export default function ConnectedAccountsPage() {
         body: JSON.stringify({ boardId: pinterestBoardId }),
       });
       const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Pinterest board.");
+      if (!response.ok || !data.ok) {
+        setPinterestBoardIssue({ detail: data.error || "Could not save Pinterest board.", fixUrl: data.fixUrl });
+        return;
+      }
+      setPinterestSavedBoardId(data.selectedBoardId || pinterestBoardId);
       setPinterestBoardName(data.boardName || "");
+      setPinterestBoardIssue(null);
+      setRows((prev) => ({ ...prev, pinterest: { ...prev.pinterest, detail: `Pinterest is connected${data.boardName ? ` (board: ${data.boardName})` : " (board saved)"}.` } }));
       setNotice(`Pinterest board saved${data.boardName ? `: ${data.boardName}` : ""}.`);
     } catch (err) {
-      setError(err.message || "Could not save Pinterest board.");
+      setPinterestBoardIssue({ detail: err.message || "Could not save Pinterest board." });
     } finally {
       setBusy((prev) => ({ ...prev, pinterest: null }));
     }
@@ -563,12 +614,17 @@ export default function ConnectedAccountsPage() {
           const isNotUsed = row.status === "not_used";
           const isBusy = Boolean(busy[id]);
           return (
-            <div key={id} className="panel" style={{ padding: 14, opacity: isNotUsed ? 0.72 : 1 }}>
+            <div key={id} id={id === "pinterest" ? "pinterest" : undefined} className="panel" style={{ padding: 14, opacity: isNotUsed ? 0.72 : 1 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <strong>{row.label}</strong>
                 <StatusPill status={row.status} />
               </div>
               <p style={{ fontSize: 13, color: "#4b5563", minHeight: 36 }}>{row.detail}</p>
+              {id === "pinterest" && pinterestIssue && (
+                <p role="alert" style={{ fontSize: 13, color: "#b45309" }}>
+                  {pinterestIssue.detail} {pinterestFixHref(pinterestIssue.fixUrl) && <a href={pinterestFixHref(pinterestIssue.fixUrl)} target={pinterestIssue.fixUrl === PINTEREST_REVIEW_URL ? "_blank" : undefined} rel="noreferrer" style={{ textDecoration: "underline", fontWeight: 700 }}>{pinterestIssue.fixUrl === PINTEREST_REVIEW_URL ? "Open Pinterest developer app" : "Open Pinterest sign-in"}</a>}
+                </p>
+              )}
               {isExpiring && (
                 <p style={{ fontSize: 12, color: "#b45309", margin: "0 0 8px", fontWeight: 600 }}>
                   Expires {daysLeft ? `in ${daysLeft} day${daysLeft === 1 ? "" : "s"}` : "within 3 days"} — tap Reconnect so it does not stop on a posting day.
@@ -595,24 +651,26 @@ export default function ConnectedAccountsPage() {
                   )}
                 </p>
               )}
-              {id === "pinterest" && (row.status === "connected" || row.status === "expiring_soon") && (
+              {id === "pinterest" && pinterestCanManage && (
                 <div style={{ display: "grid", gap: 6, margin: "8px 0 12px" }}>
-                  <div style={{ fontSize: 12, color: pinterestBoardId ? "#166534" : "#b45309", fontWeight: 600 }}>
-                    {pinterestBoardId
-                      ? `Saved board: ${pinterestBoardName || pinterestBoardId}`
+                  <div style={{ fontSize: 12, color: pinterestSavedBoardId ? "#166534" : "#b45309", fontWeight: 600 }}>
+                    {pinterestSavedBoardId
+                      ? `Saved board: ${pinterestBoardName || pinterestSavedBoardId}`
                       : "No board picked yet — choose a board below and tap Save board."}
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "end" }}>
                     <label style={{ display: "grid", gap: 4, fontSize: 12 }}>Default Pinterest board
                       <select value={pinterestBoardId} onChange={(event) => setPinterestBoardId(event.target.value)} style={{ padding: 8 }}>
                         <option value="">Choose a board</option>
+                        {pinterestSavedBoardId && !pinterestBoards.some((board) => board.id === pinterestSavedBoardId) && <option value={pinterestSavedBoardId}>{pinterestBoardName || pinterestSavedBoardId}</option>}
                         {pinterestBoards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
                       </select>
                     </label>
-                    <button type="button" disabled={isBusy || !pinterestBoardId} onClick={handleSavePinterestBoard}>
+                    <button type="button" disabled={isBusy || !pinterestBoardId || pinterestBoardId === pinterestSavedBoardId} onClick={handleSavePinterestBoard}>
                       {busy.pinterest === "savingBoard" ? "Saving…" : "Save board"}
                     </button>
                   </div>
+                  {pinterestBoardIssue ? <p role="alert" style={{ fontSize: 12, color: "#b45309" }}>{pinterestBoardIssue.detail} {pinterestFixHref(pinterestBoardIssue.fixUrl) && <a href={pinterestFixHref(pinterestBoardIssue.fixUrl)} target={pinterestBoardIssue.fixUrl === PINTEREST_REVIEW_URL ? "_blank" : undefined} rel="noreferrer" style={{ textDecoration: "underline" }}>Fix Pinterest access</a>}</p> : !pinterestBoards.length && !isBusy && <p style={{ fontSize: 12, color: "#6b7280" }}>No Pinterest boards found for this account. Create one in Pinterest, then tap Re-check.</p>}
                 </div>
               )}
               {id === "whatnot" && (

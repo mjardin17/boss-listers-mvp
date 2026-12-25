@@ -539,9 +539,10 @@ test("propose_disconnect_account requires Confirm, rejects env-only sites, and C
   const origRequireSession = auth.requireSession;
   const origRequireOwner = auth.requireOwnerSession;
   const origDeletePin = pinterestTenant.deletePinterestCredentials;
-  const origRefreshPin = pinterestTenant.refreshPinterestCredentialsIfNeeded;
   const origDeleteSocial = supabaseCredentials.deleteSocialMediaCredentials;
   const origFetch = global.fetch;
+  const envKeys = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SECRET_KEY", "PINTEREST_API_ENV"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 
   const calls = [];
   auth.requireSession = async () => ({ tenantId: "t1", userId: "u1", role: "owner" });
@@ -549,15 +550,18 @@ test("propose_disconnect_account requires Confirm, rejects env-only sites, and C
   pinterestTenant.deletePinterestCredentials = async (tenantId) => {
     calls.push(["deletePinterest", tenantId]);
   };
-  pinterestTenant.refreshPinterestCredentialsIfNeeded = async () => ({
-    accessToken: "fake-stub-value",
-    apiEnvironment: "trial",
-  });
+  process.env.SUPABASE_URL = "https://db.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture";
+  process.env.SECRET_KEY = "fixture";
+  process.env.PINTEREST_API_ENV = "standard";
+  const credentials = { accessToken: "fixture", expiresAt: Date.now() + 10 * 86400000, scopes: ["boards:read", "boards:write", "pins:read", "pins:write"], apiEnvironment: "standard" };
+  const encrypted = require("../lib/tokenManager").encryptToken(JSON.stringify(credentials), process.env.SECRET_KEY);
   supabaseCredentials.deleteSocialMediaCredentials = async (_env, userId, platform) => {
     calls.push(["deleteSocial", userId, platform]);
   };
   global.fetch = async (url, opts) => {
     const href = String(url);
+    if (href.includes("/pinterest_connections?")) return { ok: true, status: 200, json: async () => [{ tenant_id: "t1", connected_by: "u1", encrypted_credentials: encrypted, scopes: credentials.scopes.join(","), api_environment: "standard" }] };
     if (!href.includes("/api/activity")) {
       calls.push(["fetch", href, opts?.method || "GET"]);
     }
@@ -575,9 +579,12 @@ test("propose_disconnect_account requires Confirm, rejects env-only sites, and C
     auth.requireSession = origRequireSession;
     auth.requireOwnerSession = origRequireOwner;
     pinterestTenant.deletePinterestCredentials = origDeletePin;
-    pinterestTenant.refreshPinterestCredentialsIfNeeded = origRefreshPin;
     supabaseCredentials.deleteSocialMediaCredentials = origDeleteSocial;
     global.fetch = origFetch;
+    for (const key of envKeys) {
+      if (originalEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = originalEnv[key];
+    }
   });
 
   const postConfirm = loadConfirmHandler();
@@ -600,7 +607,7 @@ test("propose_disconnect_account requires Confirm, rejects env-only sites, and C
   const createRes = await postConfirm({
     action: { type: "pinterest_create_board", name: "Diecast Cars", description: "Hot Wheels" },
   });
-  assert.equal(createRes.statusCode, 200);
+  assert.equal(createRes.statusCode, 200, JSON.stringify(createRes.body));
   assert.equal(createRes.body.ok, true);
   assert.equal(createRes.body.board.id, "board-999");
 

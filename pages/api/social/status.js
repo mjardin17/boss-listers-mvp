@@ -34,8 +34,11 @@ export default async function handler(req, res) {
       allowSharedSettings: Boolean(isOwner),
       live: wantsLive,
     });
-    const configured = Boolean(cfg.clientId && cfg.clientSecret);
+    const pinterest = id === "pinterest" ? require("../../../lib/pinterestTenant") : null;
+    const configured = pinterest ? Boolean(pinterest.pinterestAppId() && pinterest.pinterestAppSecret()) : Boolean(cfg.clientId && cfg.clientSecret);
     const connected = Boolean(result.keySaved);
+    const trial = pinterest && pinterest.pinterestEnvironment().mode === "trial" ? pinterest.trialWarning() : null;
+    const appMissing = pinterest && !configured && !connected ? { reasonCode: "app_not_configured", detail: "Pinterest sign-in is not configured yet. Add the Pinterest app ID and secret in the server settings, then reconnect.", fixUrl: pinterest.APP_REVIEW_URL } : null;
     return {
       id,
       label: cfg.name,
@@ -47,7 +50,8 @@ export default async function handler(req, res) {
       expiresAt: result.expiresAt || null,
       daysLeft: result.daysLeft || null,
       source: result.source,
-      live: wantsLive ? uiLiveStatus(result) : null,
+      ...(trial ? { reasonCode: trial.reasonCode, fixUrl: trial.fixUrl, detail: trial.detail } : pinterest && result.reasonCode ? { reasonCode: result.reasonCode, fixUrl: result.fixUrl, detail: result.detail } : appMissing ? appMissing : {}),
+      live: wantsLive ? (trial ? { status: "configuration_required", detail: trial.detail } : uiLiveStatus(result)) : null,
     };
   }));
   return res.status(200).json({ ok: true, platforms });

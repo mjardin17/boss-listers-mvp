@@ -115,7 +115,7 @@ test("every posting account gets exactly one safe read-only GET and is stored wi
   assert.equal(http.requests.length, 8);
   for (const request of http.requests) {
     assert.equal(request.method, "GET", "a check never posts");
-    assert.match(request.url, /fields=id,name|me\?|userinfo|user_account|user\/info|users\/me|channels\?part|com\.atproto\.server\.getSession/);
+    assert.match(request.url, /fields=id,name|me\?|userinfo|user_account|boards\?page_size=1|user\/info|users\/me|channels\?part|com\.atproto\.server\.getSession/);
     assert.match(request.headers.Authorization, /^Bearer fake-/, "the saved login is sent, never logged");
   }
 

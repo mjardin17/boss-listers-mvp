@@ -66,6 +66,10 @@ export default async function handler(req, res) {
   }
 
   const normalizedPlatform = platform.toLowerCase();
+  if (normalizedPlatform === 'pinterest') {
+    const pinterestCallback = require('../../channels/pinterest/callback');
+    return (pinterestCallback.default || pinterestCallback)(req, res);
+  }
 
   if (!socialMediaAuth.OAUTH_CONFIGS[normalizedPlatform]) {
     return finish(req, res, 400, {

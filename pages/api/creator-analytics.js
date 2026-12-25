@@ -32,7 +32,7 @@ export default async function handler(req, res) {
     if (String(body.action || "") !== "run") {
       return res.status(400).json({ ok: false, error: "Unknown action" });
     }
-    const saved = await analytics.gatherAnalytics({ env: process.env });
+    const saved = await analytics.gatherAnalytics({ env: process.env, tenantId: session.tenantId });
     return res.status(200).json({
       ok: true,
       rows: saved.rows,
