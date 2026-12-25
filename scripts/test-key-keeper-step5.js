@@ -488,3 +488,38 @@ test("route source: no .env writes, no key logging, owner guard on POST", () => 
   assert.equal(source.includes(".env.local"), false);
   assert.doesNotMatch(source, /console\.(log|error)\([^)]*(values|token|secret)/i);
 });
+
+test("Connections page: one screen, plain statuses, Add key forms, storage words, last-post proof", () => {
+  const page = fs.readFileSync(path.resolve(__dirname, "../pages/connected-accounts.js"), "utf8");
+  // Same page, still titled Connections — no second screen.
+  assert.match(page, /<h1>Connections<\/h1>/);
+  // Plain statuses exactly as Josh asked.
+  assert.match(page, /label: "Working"/);
+  assert.match(page, /label: "Needs sign-in"/);
+  assert.match(page, /label: "Not used"/);
+  assert.equal(page.includes("Needs one tap"), false);
+  assert.equal(page.includes("needs one tap"), false);
+  // One primary button per row kind.
+  assert.match(page, /"Add key"/);
+  assert.match(page, /"Reconnect"/);
+  assert.match(page, /actionKindForRow\(id\) === "add_key"/);
+  assert.match(page, /actionKindForRow\(id\) === "reconnect"/);
+  // Add key opens the small paste form wired to the vault route; values are
+  // password fields cleared after the answer (see handleSaveKey).
+  assert.match(page, /Save key and test/);
+  assert.match(page, /\/api\/buddy\/connection-keys/);
+  assert.match(page, /field\.secret \? "password" : "text"/);
+  assert.match(page, /clearValues\(\)/);
+  // Every row says where its key is stored, in the shared plain words.
+  assert.match(page, /Where the key lives:/);
+  assert.match(page, /storageTextForRow\(id\)/);
+  // Last REAL post/listing proof with date is still on every used row.
+  assert.match(page, /Last real/);
+  assert.match(page, /formatProofDate\(proof\.postedAt\)/);
+  // No .env instructions for Josh anywhere on the screen.
+  assert.equal(page.includes("BONANZA_DEV_ID"), false);
+  assert.equal(page.includes("FB_ACCESS_TOKEN"), false);
+  assert.equal(page.includes("pasted directly into .env.local"), false);
+  assert.equal(page.includes("pasted into .env.local"), false);
+  assert.match(page, /never edits \.env|No \.env files to edit/);
+});

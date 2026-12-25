@@ -99,7 +99,10 @@ test('the specified unused marketplaces remain explicitly not-used in the Connec
   assert.match(page, /label: "Not used"/);
   assert.match(page, /Connected, thanks!/);
   assert.match(page, /Last real/);
-  assert.match(page, /Expiring soon/);
+  // Key Keeper Step 5: plain statuses are Working / Needs sign-in / Not used;
+  // an expiring login reads Working and its row still carries the expiry warning.
+  assert.match(page, /label: "Working"/);
+  assert.match(page, /Expires \{daysLeft/);
 });
 
 test('autoReconnect refreshes all 8 posting accounts, saves rotated refresh tokens immediately, resolves owner userId, and logs to token_refresh_log without secrets', async () => {

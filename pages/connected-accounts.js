@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { requireSession, authedFetch } from "../lib/clientAuth";
 import { TENANT_OAUTH_CHANNELS } from "../lib/clientOAuthConnect";
+import { KEY_SITES, actionKindForRow, storageTextForRow } from "../lib/connectionKeySites";
 import ReconnectBanner from "../components/ReconnectBanner";
 
 // Connected Accounts: one page, every sales channel, green/red at a
@@ -23,13 +24,12 @@ import ReconnectBanner from "../components/ReconnectBanner";
 //    social_media_credentials store; Pinterest uses the tenant-bound
 //    pinterest_connections store and shared lib/pinterestTenant.js.
 //
-// Facebook Marketplace and Bonanza have no Connect button here on
-// purpose: Facebook has no formal OAuth redirect flow in this app — its
-// Page token is minted manually via Meta's Graph API Explorer and pasted
-// into .env.local (see docs/CHANNEL_SETUP.md#facebook), there's no URL to
-// send a click to. Its status below is a real live check, not a static
-// claim. Bonanza's API has no OAuth at all either, only static developer
-// keys pasted into .env.local.
+// Facebook Marketplace and Bonanza have no browser sign-in flow: they
+// take a pasted key (Step 5). Their rows carry an Add key button — Josh
+// pastes once, the key is tested with one read-only call, then saved in
+// the existing encrypted vault (lib/connectionKeyVault.js). He never
+// edits .env files and never needs to know where keys live; each row
+// says in plain words where its key is stored.
 
 const MARKETPLACE_IDS = ["ebay", "etsy", "amazon", "tiktok-shop", "shopify", "whatnot"];
 
@@ -55,14 +55,16 @@ const LABELS = {
   pinterest: "Pinterest",
 };
 
+// Plain statuses only: Working / Needs sign-in / Not used. An expiring
+// login still reads Working (its row says when it expires).
 const STATUS_META = {
   connected: { label: "Working", color: "#16a34a" },
-  expiring_soon: { label: "Expiring soon", color: "#d97706" },
+  expiring_soon: { label: "Working", color: "#16a34a" },
   not_used: { label: "Not used", color: "#6b7280" },
-  needs_login: { label: "Needs one tap", color: "#dc2626" },
-  not_available: { label: "Not available", color: "#6b7280" },
+  needs_login: { label: "Needs sign-in", color: "#dc2626" },
+  not_available: { label: "Needs sign-in", color: "#6b7280" },
   checking: { label: "Checking…", color: "#6b7280" },
-  error: { label: "Needs one tap", color: "#dc2626" },
+  error: { label: "Needs sign-in", color: "#dc2626" },
 };
 
 function displayLabel(id) {
@@ -91,13 +93,35 @@ function StatusPill({ status }) {
   );
 }
 
-const BONANZA_ROW = {
-  label: "Bonanza",
-  status: "not_available",
-  detail: "Bonanza's API has no OAuth — it authenticates with a developer ID, cert ID, and access token pasted directly into .env.local (no browser consent screen exists to build a Connect button around). Register at api.bonanza.com/accounts/new, then add BONANZA_DEV_ID, BONANZA_CERT_ID, and BONANZA_ACCESS_TOKEN.",
-  canConnect: false,
-  canDisconnect: false,
-};
+// Paste-once key sites (Bonanza, Facebook Page): the row comes from the
+// encrypted vault status (last read-only test baked in server-side). Only
+// the last 4 characters of a saved key are ever shown.
+function keySiteRow(id, status) {
+  const label = LABELS[id];
+  if (status?.configured) {
+    return {
+      label,
+      status: status.status === "working" ? "connected" : "error",
+      detail: status.detail || (status.status === "working" ? `${label} key is saved and checked out.` : `${label} key did not pass its last check.`),
+      last4: status.last4 || null,
+      canConnect: false,
+      canDisconnect: false,
+    };
+  }
+  return {
+    label,
+    status: "needs_login",
+    detail: status?.source === "server settings"
+      ? `${label} keys are saved in the server settings. Tap Add key to move them into the secure vault — no .env editing needed.`
+      : `No key saved yet — tap Add key and paste the ${label} key${id === "bonanza" ? "s" : ""} once. It is checked right away and saved in the secure vault.`,
+    canConnect: false,
+    canDisconnect: false,
+  };
+}
+
+function emptyKeyValues() {
+  return Object.fromEntries(KEY_SITES.map((site) => [site.id, Object.fromEntries(site.fields.map((field) => [field.key, ""]))]));
+}
 
 function toMarketplaceRow(id, data) {
   if (!data.ok) {
@@ -198,8 +222,26 @@ export default function ConnectedAccountsPage() {
   const [pinterestCanManage, setPinterestCanManage] = useState(false);
   const [pinterestIssue, setPinterestIssue] = useState(null);
   const [pinterestBoardIssue, setPinterestBoardIssue] = useState(null);
+  const [keySites, setKeySites] = useState({});
+  const [keyFormOpen, setKeyFormOpen] = useState({});
+  const [keyValues, setKeyValues] = useState(emptyKeyValues);
+  const [keyNotice, setKeyNotice] = useState({});
 
-  const checkOne = useCallback(async (id) => {
+  const fetchKeySites = useCallback(async () => {
+    try {
+      const response = await authedFetch("/api/buddy/connection-keys");
+      const data = await response.json();
+      if (!data.ok) return {};
+      const map = {};
+      for (const site of data.sites || []) map[site.id] = site;
+      setKeySites(map);
+      return map;
+    } catch {
+      return {};
+    }
+  }, []);
+
+  const checkOne = useCallback(async (id, { retest = false } = {}) => {
     if (["amazon", "etsy", "tiktok-shop"].includes(id)) {
       const label = LABELS[id];
       setRows((prev) => ({ ...prev, [id]: { label, status: "not_used", detail: `${label} is not used for this workspace.`, canConnect: false, canDisconnect: false } }));
@@ -260,11 +302,57 @@ export default function ConnectedAccountsPage() {
           setPinterestBoards([]);
         }
       } else if (id === "facebook") {
-        const res = await authedFetch("/api/channels/facebook/status?live=true");
-        const data = await res.json();
-        setRows((prev) => ({ ...prev, facebook: toFacebookRow(data) }));
+        const sites = await fetchKeySites();
+        if (sites.facebook?.configured) {
+          if (retest) {
+            const tested = await authedFetch("/api/buddy/connection-keys", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ siteId: "facebook", action: "retest" }),
+            }).catch(() => null);
+            const result = tested ? await tested.json().catch(() => null) : null;
+            if (result?.ok) {
+              setRows((prev) => ({ ...prev, facebook: { label: LABELS.facebook, status: "connected", detail: result.detail, last4: result.last4 || null, canConnect: false, canDisconnect: false } }));
+              setKeyNotice((prev) => ({ ...prev, facebook: { kind: "ok", text: `Working — the saved key passed its read-only check (ends ••••${result.last4}).` } }));
+              await fetchKeySites();
+              return;
+            }
+            if (result && !result.retryable) {
+              setRows((prev) => ({ ...prev, facebook: { label: LABELS.facebook, status: "error", detail: result.error || "Facebook did not accept the saved key.", last4: sites.facebook.last4 || null, canConnect: false, canDisconnect: false } }));
+              setKeyNotice((prev) => ({ ...prev, facebook: { kind: "err", text: result.error || "The saved key did not pass." } }));
+              await fetchKeySites();
+              return;
+            }
+            setKeyNotice((prev) => ({ ...prev, facebook: { kind: "err", text: "Facebook could not be reached just now — the saved key was not re-checked." } }));
+          }
+          setRows((prev) => ({ ...prev, facebook: keySiteRow("facebook", sites.facebook) }));
+        } else {
+          const res = await authedFetch("/api/channels/facebook/status?live=true");
+          const data = await res.json();
+          setRows((prev) => ({ ...prev, facebook: toFacebookRow(data) }));
+        }
       } else if (id === "bonanza") {
-        setRows((prev) => ({ ...prev, bonanza: BONANZA_ROW }));
+        const sites = await fetchKeySites();
+        if (retest && sites.bonanza?.configured) {
+          const tested = await authedFetch("/api/buddy/connection-keys", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ siteId: "bonanza", action: "retest" }),
+          }).catch(() => null);
+          const result = tested ? await tested.json().catch(() => null) : null;
+          if (result?.ok) {
+            setRows((prev) => ({ ...prev, bonanza: { label: LABELS.bonanza, status: "connected", detail: result.detail, last4: result.last4 || null, canConnect: false, canDisconnect: false } }));
+            setKeyNotice((prev) => ({ ...prev, bonanza: { kind: "ok", text: `Working — the saved keys passed the read-only check (ends ••••${result.last4}).` } }));
+            await fetchKeySites();
+            return;
+          }
+          if (result && !result.retryable) {
+            setRows((prev) => ({ ...prev, bonanza: { label: LABELS.bonanza, status: "error", detail: result.error || "Bonanza did not accept the saved keys.", last4: sites.bonanza.last4 || null, canConnect: false, canDisconnect: false } }));
+            setKeyNotice((prev) => ({ ...prev, bonanza: { kind: "err", text: result.error || "The saved keys did not pass." } }));
+            await fetchKeySites();
+            return;
+          }
+          setKeyNotice((prev) => ({ ...prev, bonanza: { kind: "err", text: "Bonanza could not be reached just now — the saved keys were not re-checked." } }));
+        }
+        setRows((prev) => ({ ...prev, bonanza: keySiteRow("bonanza", sites.bonanza) }));
       } else {
         const res = await authedFetch(`/api/channels/${id}/status?live=true`);
         const data = await res.json();
@@ -275,7 +363,7 @@ export default function ConnectedAccountsPage() {
     } finally {
       setBusy((prev) => ({ ...prev, [id]: null }));
     }
-  }, []);
+  }, [fetchKeySites]);
 
   const loadProof = useCallback(async () => {
     try {
@@ -408,6 +496,45 @@ export default function ConnectedAccountsPage() {
     TENANT_OAUTH_CHANNELS[id]?.connectFn();
   }
 
+  // Paste-once key save (Bonanza / Facebook Page): the server tests the
+  // key with one read-only call and saves it only if the site accepts it.
+  // Pasted values are cleared from this page the moment the answer comes
+  // back, win or lose, and only the last 4 characters are ever shown.
+  async function handleSaveKey(id) {
+    const site = KEY_SITES.find((entry) => entry.id === id);
+    if (!site) return;
+    const clearValues = () => setKeyValues((prev) => ({ ...prev, [id]: Object.fromEntries(site.fields.map((field) => [field.key, ""])) }));
+    setBusy((prev) => ({ ...prev, [id]: "savingKey" }));
+    setError("");
+    setKeyNotice((prev) => ({ ...prev, [id]: null }));
+    try {
+      const response = await authedFetch("/api/buddy/connection-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ siteId: id, values: keyValues[id] || {} }),
+      });
+      const data = await response.json();
+      clearValues();
+      if (data.ok) {
+        setRows((prev) => ({ ...prev, [id]: { label: LABELS[id], status: "connected", detail: data.detail, last4: data.last4 || null, canConnect: false, canDisconnect: false } }));
+        setKeyNotice((prev) => ({ ...prev, [id]: { kind: "ok", text: `Working — key saved in the secure vault (ends ••••${data.last4}).` } }));
+        setKeyFormOpen((prev) => ({ ...prev, [id]: false }));
+        await fetchKeySites();
+      } else {
+        const text = data.error || "That key did not check out. Nothing was saved.";
+        setRows((prev) => ({ ...prev, [id]: { label: LABELS[id], status: "error", detail: text, canConnect: false, canDisconnect: false } }));
+        setKeyNotice((prev) => ({ ...prev, [id]: { kind: "err", text: `Not saved — ${text}` } }));
+      }
+    } catch {
+      clearValues();
+      const text = "the check could not finish just now. Tap Add key and try again in a minute.";
+      setRows((prev) => ({ ...prev, [id]: { label: LABELS[id], status: "error", detail: `Not saved — ${text}`, canConnect: false, canDisconnect: false } }));
+      setKeyNotice((prev) => ({ ...prev, [id]: { kind: "err", text: `Not saved — ${text}` } }));
+    } finally {
+      setBusy((prev) => ({ ...prev, [id]: null }));
+    }
+  }
+
   // Alerts and phone shortcuts may deep-link straight to this page. Reuse the
   // same existing OAuth launchers as the Connect buttons, once per visit.
   useEffect(() => {
@@ -424,7 +551,14 @@ export default function ConnectedAccountsPage() {
       }
       if (pinterestIssue?.fixUrl === PINTEREST_REVIEW_URL) return;
     }
-    if (requested.startsWith("social-") || requested === "pinterest" || requested === "whatnot" || TENANT_OAUTH_CHANNELS[requested]) {
+    if (["bonanza", "facebook", "whatnot"].includes(requested)) {
+      // Paste-key sites: open the Add key form instead of a sign-in flow.
+      reconnectStarted.current = true;
+      setKeyFormOpen((prev) => ({ ...prev, [requested]: true }));
+      document.getElementById(requested)?.scrollIntoView({ block: "center" });
+      return;
+    }
+    if (requested.startsWith("social-") || requested === "pinterest" || TENANT_OAUTH_CHANNELS[requested]) {
       reconnectStarted.current = true;
       void handleConnect(requested);
     }
@@ -581,7 +715,7 @@ export default function ConnectedAccountsPage() {
       )}
 
       <p className="panel-sub">
-        Connect each site once. Boss Listers keeps logins alive automatically, warns you 3 days before a fixed end date, and emails your phone the moment one needs a tap. Amazon, Etsy, and TikTok Shop are marked Not used.
+        Connect each site once. Boss Listers keeps logins alive automatically, warns you 3 days before a fixed end date, and emails your phone the moment one needs sign-in. Sites that take a pasted key have an Add key button — paste once, it is checked right away and saved in the secure vault. No .env files to edit, ever. Amazon, Etsy, and TikTok Shop are marked Not used.
       </p>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
@@ -590,7 +724,7 @@ export default function ConnectedAccountsPage() {
         </button>
         <span style={{ fontSize: 13, color: "#166534", fontWeight: 600 }}>{summaryCounts.working} working</span>
         {summaryCounts.needsTap > 0 && (
-          <span style={{ fontSize: 13, color: "#dc2626", fontWeight: 600 }}>{summaryCounts.needsTap} needs one tap</span>
+          <span style={{ fontSize: 13, color: "#dc2626", fontWeight: 600 }}>{summaryCounts.needsTap} needs sign-in</span>
         )}
         {summaryCounts.expiring > 0 && (
           <span style={{ fontSize: 13, color: "#b45309", fontWeight: 600 }}>{summaryCounts.expiring} expiring soon</span>
@@ -614,7 +748,7 @@ export default function ConnectedAccountsPage() {
           const isNotUsed = row.status === "not_used";
           const isBusy = Boolean(busy[id]);
           return (
-            <div key={id} id={id === "pinterest" ? "pinterest" : undefined} className="panel" style={{ padding: 14, opacity: isNotUsed ? 0.72 : 1 }}>
+            <div key={id} id={id} className="panel" style={{ padding: 14, opacity: isNotUsed ? 0.72 : 1 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <strong>{row.label}</strong>
                 <StatusPill status={row.status} />
@@ -651,6 +785,16 @@ export default function ConnectedAccountsPage() {
                   )}
                 </p>
               )}
+              <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 10px" }}>
+                Where the key lives: {storageTextForRow(id)}
+                {keySites[id]?.configured && keySites[id]?.last4 ? <> Saved key ends in ••••{keySites[id].last4}.</> : null}
+                {row.last4 ? <> Saved key ends in ••••{row.last4}.</> : null}
+              </p>
+              {keyNotice[id] && (
+                <p role={keyNotice[id].kind === "ok" ? "status" : "alert"} style={{ fontSize: 13, color: keyNotice[id].kind === "ok" ? "#166534" : "#dc2626", margin: "0 0 10px", fontWeight: 600 }}>
+                  {keyNotice[id].text}
+                </p>
+              )}
               {id === "pinterest" && pinterestCanManage && (
                 <div style={{ display: "grid", gap: 6, margin: "8px 0 12px" }}>
                   <div style={{ fontSize: 12, color: pinterestSavedBoardId ? "#166534" : "#b45309", fontWeight: 600 }}>
@@ -675,6 +819,8 @@ export default function ConnectedAccountsPage() {
               )}
               {id === "whatnot" && (
                 <div style={{ display: "grid", gap: 8, margin: "8px 0 12px" }}>
+                  {keyFormOpen.whatnot && (
+                    <>
                   <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
                     Whatnot personal access token
                     <input type="password" autoComplete="new-password" value={whatnotToken} onChange={(event) => setWhatnotToken(event.target.value)} placeholder="Paste token, never shown again" style={{ padding: 8 }} />
@@ -694,7 +840,15 @@ export default function ConnectedAccountsPage() {
                       <input type="text" inputMode="numeric" value={whatnotDimensionProfileId} onChange={(event) => setWhatnotDimensionProfileId(event.target.value)} placeholder="Shipping profile ID" style={{ padding: 8 }} />
                     )}
                   </label>
-                  <small style={{ color: "#4b5563" }}>The token is sent only to the server for verification and encrypted storage. The personal access token should include the Seller API permissions you use (read:orders, read:inventory, write:inventory, and read:shows for Show Prep). Whatnot listings remain drafts and are never added to a show automatically.</small>
+                  <small style={{ color: "#4b5563" }}>The token is sent only to the server for verification and encrypted storage, tested with a read-only check first. The personal access token should include the Seller API permissions you use (read:orders, read:inventory, write:inventory, and read:shows for Show Prep). Whatnot listings remain drafts and are never added to a show automatically.</small>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" disabled={isBusy || !whatnotToken} onClick={() => handleConnect("whatnot")}>
+                      {busy.whatnot === "connecting" ? "Testing…" : "Save key and test"}
+                    </button>
+                    <button type="button" disabled={isBusy} onClick={() => setKeyFormOpen((prev) => ({ ...prev, whatnot: false }))}>Cancel</button>
+                  </div>
+                    </>
+                  )}
                   {row.status === "connected" && (
                     <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 8, alignItems: "end", marginTop: 4 }}>
                       <label style={{ display: "grid", gap: 4, fontSize: 12 }}>Inventory SKU to draft
@@ -707,18 +861,50 @@ export default function ConnectedAccountsPage() {
                   )}
                 </div>
               )}
+              {KEY_SITES.filter((site) => site.id === id).map((site) => keyFormOpen[id] && (
+                <form
+                  key={site.id}
+                  onSubmit={(event) => { event.preventDefault(); handleSaveKey(id); }}
+                  style={{ display: "grid", gap: 8, margin: "8px 0 12px" }}
+                >
+                  {site.fields.map((field) => (
+                    <label key={field.key} style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                      {field.label}{field.required ? "" : " (optional)"}
+                      <input
+                        type={field.secret ? "password" : "text"}
+                        autoComplete="off"
+                        value={keyValues[id]?.[field.key] || ""}
+                        onChange={(event) => setKeyValues((prev) => ({ ...prev, [id]: { ...prev[id], [field.key]: event.target.value } }))}
+                        placeholder="Paste here"
+                        style={{ padding: 8 }}
+                      />
+                      <small style={{ color: "#6b7280" }}>{field.hint}</small>
+                    </label>
+                  ))}
+                  <small style={{ color: "#4b5563" }}>{site.storageText} The key is tested with a read-only check first — if the site says no, nothing is saved.</small>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button type="submit" disabled={isBusy}>
+                      {busy[id] === "savingKey" ? "Testing…" : "Save key and test"}
+                    </button>
+                    <button type="button" disabled={isBusy} onClick={() => setKeyFormOpen((prev) => ({ ...prev, [id]: false }))}>Cancel</button>
+                  </div>
+                </form>
+              ))}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {row.canConnect && id !== "whatnot" && (
+                {actionKindForRow(id) === "add_key" && id !== "whatnot" && (
+                  <button type="button" disabled={isBusy} onClick={() => setKeyFormOpen((prev) => ({ ...prev, [id]: !prev[id] }))}>
+                    {busy[id] === "savingKey" ? "Testing…" : keyFormOpen[id] ? "Hide key form" : "Add key"}
+                  </button>
+                )}
+                {actionKindForRow(id) === "reconnect" && row.canConnect && (
                   <button type="button" disabled={isBusy} onClick={() => handleConnect(id)}>
-                    {busy[id] === "connecting"
-                      ? "Connecting…"
-                      : row.status === "connected" || row.status === "expiring_soon" || row.status === "error" ? "Reconnect" : "Connect"}
+                    {busy[id] === "connecting" ? "Connecting…" : "Reconnect"}
                   </button>
                 )}
                 {id === "whatnot" && (
                   <>
-                    <button type="button" disabled={isBusy || !whatnotToken} onClick={() => handleConnect("whatnot")}>
-                      {busy.whatnot === "connecting" ? "Connecting…" : row.status === "connected" ? "Reconnect Whatnot" : "Connect Whatnot"}
+                    <button type="button" disabled={isBusy} onClick={() => setKeyFormOpen((prev) => ({ ...prev, whatnot: !prev.whatnot }))}>
+                      {busy.whatnot === "connecting" ? "Testing…" : keyFormOpen.whatnot ? "Hide key form" : "Add key"}
                     </button>
                     {row.status === "connected" && (
                       <button type="button" disabled={isBusy} onClick={handleSaveWhatnotSettings}>
@@ -732,7 +918,7 @@ export default function ConnectedAccountsPage() {
                     {busy[id] === "disconnecting" ? "Disconnecting…" : "Disconnect"}
                   </button>
                 )}
-                <button type="button" disabled={isBusy} onClick={() => checkOne(id)} style={{ fontSize: 12 }}>
+                <button type="button" disabled={isBusy} onClick={() => checkOne(id, { retest: true })} style={{ fontSize: 12 }}>
                   {busy[id] === "checking" ? "Checking…" : "Re-check"}
                 </button>
               </div>
