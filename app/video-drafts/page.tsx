@@ -74,6 +74,16 @@ type Draft = {
   voice?: string | null;
   voiceover?: { voiceLabel?: string; durationSeconds?: number; engine?: string } | null;
   captions?: { cueCount?: number; style?: { size?: string; color?: string; position?: string } } | null;
+  youtubeChannel?: {
+    channelId: string;
+    channelTitle: string;
+    channelThumbnailUrl?: string | null;
+    channelSubscriberCount?: string | null;
+    status?: string | null;
+  } | null;
+  youtubeChannelId?: string | null;
+  youtubeChannelTitle?: string | null;
+  youtubeChannelSource?: string | null;
   scheduledFor?: string | null;
   calendarReason?: string | null;
   createdAt: string;
@@ -169,6 +179,9 @@ export default function VideoDraftsPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [youtubeOptions, setYoutubeOptions] = useState<Array<{ channelId: string; channelTitle: string; channelSubscriberCount: string | null; status: string }>>([]);
+  const [youtubeOptionsState, setYoutubeOptionsState] = useState<"loading" | "ready" | "error">("loading");
+  const [savingChannel, setSavingChannel] = useState<Record<string, boolean>>({});
   const [routing, setRouting] = useState<RoutingByCategory | null>(null);
   const [destPanelFor, setDestPanelFor] = useState<string | null>(null);
   const [channelOverride, setChannelOverride] = useState<Record<string, string>>({});
@@ -194,6 +207,14 @@ export default function VideoDraftsPage() {
       if (channelsData.ok) setChannels(channelsData.channels || []);
       if (settingsData.ok) setShelfline(settingsData);
       try {
+        const ytData = await request("/api/video-drafts/youtube-channels");
+        setYoutubeOptions(ytData.channels || []);
+        setYoutubeOptionsState("ready");
+      } catch {
+        setYoutubeOptions([]);
+        setYoutubeOptionsState("error"); // drafts still work; the dropdown says so
+      }
+      try {
         const routingData = await fetch("/api/creator-routing").then((r) => r.json());
         if (routingData.ok) setRouting(routingData.routing?.byCategory || null);
       } catch {
@@ -207,6 +228,25 @@ export default function VideoDraftsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function saveYouTubeChannel(draft: Draft, channelId: string) {
+    if (!channelId || savingChannel[draft.id]) return;
+    setSavingChannel((m) => ({ ...m, [draft.id]: true }));
+    setError(""); setMessage("");
+    try {
+      const data = await request(`/api/video-drafts/${draft.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_youtube_channel", channelId }),
+      });
+      setDrafts((prev) => prev.map((d) => (d.id === draft.id ? { ...d, ...data.draft } : d)));
+      setMessage(data.message || "YouTube channel saved. Nothing posts until you approve this draft.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the YouTube channel.");
+    } finally {
+      setSavingChannel((m) => ({ ...m, [draft.id]: false }));
+    }
+  }
 
   async function approveDraft(draft: Draft) {
     setBusy(true); setError(""); setMessage("");
@@ -555,7 +595,7 @@ export default function VideoDraftsPage() {
                         <p className="font-semibold">{draft.title}</p>
                         <p className="text-xs text-zinc-400">
                           {draft.items.length} item{draft.items.length === 1 ? "" : "s"} · {draft.formatLabel} ·{" "}
-                          <span className="font-semibold text-zinc-200">Channel: {ch?.name || "not set"}</span> ·{" "}
+                          <span className="font-semibold text-zinc-200">Shelfline review: {ch?.name || "not set"}</span> ·{" "}
                           {ch?.connected || (ch as any)?.status === "connected" ? "connected" : "not connected"}
                           {rule?.channelGroup ? ` · group: ${rule.channelGroup}` : ""}
                         </p>
@@ -565,6 +605,51 @@ export default function VideoDraftsPage() {
                           </p>
                         )}
                         <p className="text-xs text-zinc-500">{tagText}</p>
+                        <div className="mt-3 rounded-xl border border-zinc-700 bg-zinc-900/40 p-3">
+                          <label htmlFor={`yt-channel-${draft.id}`} className="block text-[11px] font-bold uppercase tracking-wide text-zinc-300">
+                            YouTube channel for this video
+                          </label>
+                          {youtubeOptionsState === "loading" ? (
+                            <p className="mt-1.5 text-sm text-zinc-400">Loading your channels…</p>
+                          ) : youtubeOptions.length === 0 ? (
+                            <p className="mt-1.5 text-sm leading-5 text-zinc-400">
+                              No YouTube channel is connected yet.{" "}
+                              <Link href="/connected-accounts" className="font-semibold text-emerald-300 underline">
+                                Connect one in Connected accounts
+                              </Link>
+                              .{youtubeOptionsState === "error" ? " We could not load your channels just now — try again in a moment." : ""}
+                            </p>
+                          ) : (
+                            <>
+                              <select
+                                id={`yt-channel-${draft.id}`}
+                                aria-label="YouTube channel for this video"
+                                disabled={Boolean(savingChannel[draft.id])}
+                                value={draft.youtubeChannelId || ""}
+                                onChange={(e) => void saveYouTubeChannel(draft, e.target.value)}
+                                className="mt-1.5 w-full max-w-md rounded-lg border border-zinc-600 bg-zinc-950 px-3 py-2.5 text-base text-zinc-100 disabled:opacity-50 sm:text-sm"
+                              >
+                                <option value="" disabled>
+                                  Pick a channel…
+                                </option>
+                                {youtubeOptions.map((c) => (
+                                  <option key={c.channelId} value={c.channelId}>
+                                    {c.channelTitle}
+                                  </option>
+                                ))}
+                              </select>
+                              <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">
+                                {savingChannel[draft.id]
+                                  ? "Saving…"
+                                  : draft.youtubeChannelSource === "category-default"
+                                    ? "Picked from the item category. Change it any time — nothing posts until you approve."
+                                    : draft.youtubeChannelSource === "manual"
+                                      ? "Your pick. Change it any time — nothing posts until you approve."
+                                      : "Not picked yet. Pick the channel this video goes to — nothing posts until you approve."}
+                              </p>
+                            </>
+                          )}
+                        </div>
                         {draft.trackedLink?.shortUrl && (
                           <p className="mt-1.5 text-xs text-emerald-300">
                             Tracked link:{" "}

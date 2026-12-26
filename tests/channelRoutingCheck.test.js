@@ -159,5 +159,6 @@ test("source files do not hard-code renamed channel names and /stock + /video-dr
   assert.ok(!stockSrc.includes('const channel = { name: "Cards"'), "pages/stock.js must not hard-code Cards channel for all items");
 
   const draftsUi = fs.readFileSync(path.join(process.cwd(), "app", "video-drafts", "page.tsx"), "utf8");
-  assert.ok(draftsUi.includes("Channel: {ch?.name"), "/video-drafts must clearly display the chosen channel on each draft");
+  assert.ok(draftsUi.includes("Shelfline review: {ch?.name"), "/video-drafts must clearly display the review channel on each draft");
+  assert.ok(draftsUi.includes("YouTube channel for this video"), "/video-drafts must show the YouTube channel dropdown on each draft");
 });
