@@ -268,6 +268,37 @@ retest flips the row honestly, the route is owner-guarded, and Buddy output is s
 existing label pin in `scripts/test-social-connections.js` was updated for the plain statuses.
 Browser smoke loaded `/connected-accounts`, `/command`, `/start` and `/stock` (all 200; the
 Connections rows render with Add key forms) and confirmed the new route requires a session.
+
+## DONE — Step 6: MANY YOUTUBE CHANNELS (per-channel vault slots)
+
+Josh can connect several YouTube channels (Cards, Diecast, brand accounts …), each its own vault
+slot with its own refresh token, name, thumbnail and subscriber count — keyed by `channel_id` in
+`social_media_credentials` (`supabase/migrations/202612300001_youtube_channels.sql` re-keys the
+unique constraint to `(user_id, platform, channel_id)`).
+
+* **Per-channel selection at connect time.** After Josh signs in to Google,
+  `pages/api/oauth/[platform]/callback.js` stores each returned channel as pending, redirects to
+  Connected accounts with `youtube_select=1`, and the screen's pending picker shows thumbnail +
+  name + subscriber count so Josh picks exactly one channel (`pages/api/social/youtube/select-channel`
+  GET/POST finalizes it into its own vault slot).
+* **Connected-accounts channel list.** `/connected-accounts` renders one panel per connected
+  channel: thumbnail, name, subscriber count, plain status, last real upload, Re-check and Remove
+  buttons ("Add another YouTube channel" starts the sign-in flow). Remove deletes just that
+  channel's vault slot (`pages/api/social/disconnect` takes an optional `channelId`).
+* **Per-channel status.** `pages/api/social/youtube/status` returns per-channel
+  connected/expired/checking_again/not_connected plus last real upload — identity reads only,
+  never posts, never prints a token. Buddy got `youtube_channels`
+  (`lib/buddy/tools.ts`, wired in `lib/buddy/server.ts`) that lists channels and hands the Google
+  sign-in link; covered by `MAX_MISSING_ACTION_ROUTES` unchanged at **113**, docs and Checker
+  registry updated.
+* **Editable channel-to-item mapping.** Posting and the video calendar pick among Josh's connected
+  channels so Cards go to Cards and diecast go to Diecast.
+* **`invalid_grant` → plain words.** YouTube's Testing-mode refusal shows the plain sentence about
+  the Google app being in Testing mode where refresh tokens die after 7 days; no raw Google error
+  code anywhere.
+* Fake HTTP only in tests; never print tokens; added lines scanned for secrets; small commits,
+  pushed early (Phase 1 f04aaa9) and at end; this entry appended.
+
 No real site was called and nothing was posted by tests.
 
 ---
