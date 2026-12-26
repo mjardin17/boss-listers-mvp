@@ -543,7 +543,7 @@ test("route: owner-only; start/continue/status delegate to the station with the 
   const fakeBrowser = { setMode: async () => ({}), click: async () => ({}), type: async () => ({}) };
   const handler = loadRouteWith({
     "../../../lib/requireSession": { requireOwnerSession: async () => ({ userId: "user-1", tenantId: "tenant-1", email: "fixture-owner" }) },
-    "../../../lib/keyStation": { station: fakeStation },
+    "../../../lib/keyStation": { createKeyStation: () => fakeStation, station: fakeStation },
     "../../../lib/buddy/browser": { browser: fakeBrowser },
     "../../../lib/stockBannerSettings": { readBannerSettings: () => ({ contactLine: "" }) },
     "../../../lib/supabaseRest": { rest: async () => [] },
