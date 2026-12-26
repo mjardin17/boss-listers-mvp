@@ -934,6 +934,31 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
           }
         }
       : undefined,
+    listingsList: isOwner
+      ? async ({ id, sessionId }: { id?: string; sessionId?: string }) => {
+          // App Router /api/listings store (lib/store.js) — tenant-scoped
+          // saved generated listings. Read-only.
+          try {
+            const { listListings, getListing } = require("../store");
+            if (id) {
+              const item = await getListing(id, tenantId);
+              return item ? { ok: true, item } : { ok: false, error: "Not found" };
+            }
+            const items = await listListings(sessionId, tenantId);
+            const trimmed = items.map((entry: any) => ({
+              id: entry.id,
+              createdAt: entry.createdAt,
+              sessionId: entry.payload?.sessionId ?? entry.payload?.input?.sessionId ?? null,
+              title: entry.payload?.input?.title ?? null,
+              outputs: Array.isArray(entry.payload?.outputs) ? entry.payload.outputs.length : 0,
+              imageUrls: Array.isArray(entry.payload?.imageUrls) ? entry.payload.imageUrls.length : 0,
+            }));
+            return { ok: true, items: trimmed };
+          } catch {
+            return { ok: false, error: "Reading your saved listings failed. Please try again." };
+          }
+        }
+      : undefined,
     removePhotoBackground: isOwner
       ? async ({ photoUrl, backgroundId, edit }: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => {
           // The page route /api/omni-lister/remove-bg pays for housekeeping under a

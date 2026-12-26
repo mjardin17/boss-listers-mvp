@@ -355,6 +355,29 @@ function parseInventorySaveArgs(a: any): { product?: any; error?: string } {
   return { product: out };
 }
 
+const LISTING_ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
+
+function parseListingSaveArgs(a: any): { item?: any; error?: string } {
+  const raw = a && typeof a === "object" ? a : {};
+  const input = raw.input && typeof raw.input === "object" ? raw.input : (raw && typeof raw === "object" && Object.keys(raw).length ? raw : null);
+  if (!input) return { error: 'Give me the listing input, for example {"input":{"title":"Nike Hoodie","price":"32","description":"..."}}.' };
+  if (JSON.stringify(input).length > 200000) return { error: "The input is too large (200 KB at most)." };
+  let outputs = Array.isArray(raw.outputs) ? raw.outputs : null;
+  if (outputs && outputs.length > 50) return { error: "At most 50 generated outputs per listing." };
+  if (outputs && JSON.stringify(outputs).length > 300000) return { error: "The outputs are too large (300 KB at most)." };
+  const imageUrls = Array.isArray(raw.imageUrls) ? raw.imageUrls.filter((u: any) => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, 20) : [];
+  const item: any = { input, outputs, imageUrls };
+  if (raw.id != null) {
+    const id = String(raw.id).trim();
+    if (!LISTING_ID_RE.test(id)) return { error: "id must be 1-120 letters, digits, dots, dashes or underscores." };
+    item.id = id;
+  } else {
+    item.id = null;
+  }
+  if (raw.sessionId != null) item.sessionId = String(raw.sessionId).slice(0, 120);
+  return { item };
+}
+
 export type BuddyDeps = {
   tenantId?: string;
   listProducts: () => Promise<Product[]>;
@@ -521,6 +544,8 @@ export type BuddyDeps = {
   postEverythingPreview?: (input: { productInfo: any; marketplaces: string[] }) => Promise<any>;
   /** Manual-channel copy-paste listing packages shared with /api/channels/manual-package. Nothing is posted. */
   manualListingPackage?: (input: { product: any; platforms?: string[] }) => Promise<any>;
+  /** Saved generated listings (App Router /api/listings, lib/store.js). Read-only list/get. */
+  listingsList?: (input: { id?: string; sessionId?: string }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -543,6 +568,8 @@ export type ProposedAction =
   | { type: "manual_status_mark"; sku: string; marketplace: string; status: string; listingUrl?: string; listingId?: string; notes?: string; summary: string }
   | { type: "intake_run"; summary: string }
   | { type: "inventory_save"; product: any; summary: string }
+  | { type: "listing_save"; item: { id?: string | null; sessionId?: string; input: any; outputs: any; imageUrls?: string[] }; summary: string }
+  | { type: "listing_delete"; id: string; title?: string; summary: string }
   | {
       type: "store_edit";
       sku: string;
@@ -859,6 +886,9 @@ export const BUDDY_TOOL_NAMES = [
   "propose_manual_status",
   "propose_intake_run",
   "propose_inventory_save",
+  "listings_list",
+  "propose_listing_save",
+  "propose_listing_delete",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -1000,6 +1030,9 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_manual_status: ["/api/channels/manual-status"],
   propose_intake_run: ["/api/intake/run"],
   propose_inventory_save: ["/api/inventory"],
+  listings_list: ["/api/listings"],
+  propose_listing_save: ["/api/listings"],
+  propose_listing_delete: ["/api/listings"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -1109,6 +1142,9 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_manual_status {"sku":"BL-123","marketplace":"facebook","status":"posted|draft|ready_to_post|sold|ended","listingUrl":"https://...","listingId":"...","notes":"..."} : record a manual listing’s lifecycle on marketplace_listings — needs your Confirm card. Only the tracking row changes; nothing is posted anywhere. The previous status comes back with the confirmation.
 - propose_intake_run {} : advance queued Lounge items through the intake pipeline (free models; paid only when the Lounge allows paid models) — needs your Confirm card. Drafts move forward only; nothing goes live; shares the page’s intake-run budget.
 - propose_inventory_save {"sku":"BL-123","title":"Nike Hoodie","price":32,"quantity":1,"imageUrl":"https://... OR imageBase64"} : save a listing to your inventory as an UNPUBLISHED draft — needs your Confirm card. Blocked items are refused; if the SKU already exists, its previous values are returned with the confirmation.
+- listings_list {"id":"optional listing id","sessionId":"optional chat session id"} : list your saved generated listings (or read one by id) — the same data /api/listings serves. Read-only; nothing is changed.
+- propose_listing_save {"id":"omit to create, or pass to update","sessionId":"optional","input":{"title":"Nike Hoodie","price":"32"},"outputs":["optional pre-built outputs"],"imageUrls":["https://..."]} : save (or overwrite) a generated listing — needs your Confirm card. If you pass an existing id, the current listing comes back with the confirmation. Blocked items are refused.
+- propose_listing_delete {"id":"listing id from listings_list"} : delete one saved listing — needs your Confirm card. The listing’s full contents come back with the confirmation so it can be restored.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -4944,6 +4980,65 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         type: "inventory_save",
         product,
         summary: `Save "${product.title}" (sku ${product.sku}, $${product.price.toFixed(2)}) to your BossListers inventory as an UNPUBLISHED draft. Nothing goes live. Blocked items are refused.`,
+      },
+    };
+  }
+  if (name === "listings_list") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const id = a.id != null ? String(a.id).trim() : undefined;
+    if (id && !LISTING_ID_RE.test(id)) {
+      return { result: { error: "id must be 1-120 letters, digits, dots, dashes or underscores." } };
+    }
+    if (!deps.listingsList) {
+      return { result: { error: "Saved listings are not available right now." } };
+    }
+    try {
+      const out = await deps.listingsList({ id, sessionId: a.sessionId != null ? String(a.sessionId).slice(0, 120) : undefined });
+      if (out?.limited) return { result: { available: false, error: out.error || "Customer usage limit reached. Please try again later." } };
+      if (out?.error) return { result: { ok: false, error: out.error } };
+      return { result: { ok: true, ...out, note: "Read-only — nothing was changed." } };
+    } catch {
+      return { result: { ok: false, error: "Reading your saved listings failed. Please try again." } };
+    }
+  }
+  if (name === "propose_listing_save") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const parsed = parseListingSaveArgs(a);
+    if (parsed.error) return { result: { error: parsed.error } };
+    const item = parsed.item;
+    if (isBlockedItem({ ...item.input, sku: item.input?.sku })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    const verb = item.id ? `Overwrite the saved listing ${item.id}` : "Save a new generated listing";
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Nothing is saved until he confirms; if this overwrites an existing listing, its current contents come back with the confirmation." },
+      action: {
+        type: "listing_save",
+        item,
+        summary: `${verb} (sessionId ${item.sessionId || "anon"}). Unpublished saved listing only — nothing goes live.`,
+      },
+    };
+  }
+  if (name === "propose_listing_delete") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const id = String(a.id || "").trim();
+    if (!id) return { result: { error: "Give me the listing id — run listings_list first." } };
+    if (!LISTING_ID_RE.test(id)) return { result: { error: "id must be 1-120 letters, digits, dots, dashes or underscores." } };
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The listing is deleted only after he confirms; its full contents come back with the confirmation so it can be restored." },
+      action: {
+        type: "listing_delete",
+        id,
+        summary: `Delete the saved listing ${id}. A copy of its contents is kept in the confirmation reply so it can be re-saved.`,
       },
     };
   }

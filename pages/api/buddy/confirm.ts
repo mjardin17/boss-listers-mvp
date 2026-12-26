@@ -2078,6 +2078,78 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(statusCode).json({ ok: false, error: statusCode < 500 ? err.message : "Saving the listing failed. Nothing was changed." });
       }
     }
+    if (action?.type === "listing_save") {
+      // Shared semantics with the App Router POST/PUT /api/listings handlers.
+      const { saveListing, updateListing, getListing } = require("../../../lib/store");
+      const { generateForAll } = require("../../../lib/generator");
+      const item = action.item && typeof action.item === "object" ? action.item : {};
+      const input = item.input && typeof item.input === "object" ? item.input : null;
+      if (!input) return res.status(400).json({ ok: false, error: "Listing input is required." });
+      if (JSON.stringify(input).length > 200000) return res.status(400).json({ ok: false, error: "The input is too large (200 KB at most)." });
+      try {
+        assertListable(input);
+      } catch (err: any) {
+        return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+      }
+      let outputs = Array.isArray(item.outputs) && item.outputs.length ? item.outputs : null;
+      if (!outputs && input) {
+        try {
+          outputs = generateForAll(input);
+        } catch {
+          outputs = null;
+        }
+      }
+      if (!outputs || !outputs.length) return res.status(400).json({ ok: false, error: "Missing listing data — nothing to save." });
+      if (outputs.length > 50) return res.status(400).json({ ok: false, error: "At most 50 outputs per listing." });
+      const imageUrls = Array.isArray(item.imageUrls) ? item.imageUrls.filter((u: any) => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, 20) : [];
+      const sessionId = item.sessionId != null ? String(item.sessionId).slice(0, 120) : "chat";
+      const id = typeof item.id === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(item.id) ? item.id : null;
+      let previous: any = null;
+      if (id) {
+        try {
+          previous = await getListing(id, session.tenantId);
+        } catch {
+          previous = null;
+        }
+      }
+      try {
+        const saved = id
+          ? await updateListing(id, { tenantId: session.tenantId, sessionId, input, outputs, imageUrls }, session.tenantId)
+          : await saveListing({ tenantId: session.tenantId, sessionId, input, outputs, imageUrls });
+        if (!saved) return res.status(404).json({ ok: false, error: "Not found — the listing may have been deleted." });
+        const message = previous
+          ? `Saved listing ${saved.id}. It replaced the previous version — kept in this reply so it can be put back.`
+          : `Saved listing ${saved.id}.`;
+        return res.status(200).json({ ok: true, message, id: saved.id, previous });
+      } catch (err: any) {
+        return res.status(500).json({ ok: false, error: "Saving the listing failed. Nothing was changed." });
+      }
+    }
+    if (action?.type === "listing_delete") {
+      // Destructive, but confirm-guarded and the original is kept in the reply.
+      const { getListing, deleteListing } = require("../../../lib/store");
+      const id = String(action.id || "").trim();
+      if (!/^[A-Za-z0-9._-]{1,120}$/.test(id)) return res.status(400).json({ ok: false, error: "Bad listing id." });
+      let previous: any = null;
+      try {
+        previous = await getListing(id, session.tenantId);
+      } catch {
+        previous = null;
+      }
+      if (!previous) return res.status(404).json({ ok: false, error: "Not found — the listing may already be deleted." });
+      try {
+        const removed = await deleteListing(id, session.tenantId);
+        if (!removed) return res.status(404).json({ ok: false, error: "Not found — the listing may already be deleted." });
+        const title = previous?.payload?.input?.title;
+        return res.status(200).json({
+          ok: true,
+          message: `Deleted listing ${id}${title ? ` ("${String(title).slice(0, 120)}")` : ""}. Its full contents are in this reply — ask me to save it back if you want it restored.`,
+          previous,
+        });
+      } catch {
+        return res.status(500).json({ ok: false, error: "Deleting the listing failed. Nothing was changed." });
+      }
+    }
     return res.status(400).json({ ok: false, error: "I don't know that action." });
   } catch (error: unknown) {
     return res.status(500).json({ ok: false, error: "That did not go through. Nothing was changed." });

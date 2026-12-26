@@ -11,10 +11,10 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
 | Action routes in `pages/api/` | 198 | 76 | — | 46 | 76 |
-| Action routes in `app/api/` | 26 | 4 | — | 3 | 19 |
-| **Total action routes** | **224** | **80** | — | **49** | **95** |
+| Action routes in `app/api/` | 26 | 5 | — | 3 | 18 |
+| **Total action routes** | **224** | **81** | — | **49** | **94** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **106** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **109** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`, `listings_list`, `propose_listing_save`, `propose_listing_delete`)
 - Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -22,7 +22,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
-| Step 2 | 1 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
+| Step 2 | 0 | Done — Lounge & Listing routes covered except variation posting (excluded while Arena builds it) |
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 0 | Done — remove background / background picker / crop & brighten via `photo_background_remove`; StyleFrame render via `propose_styleframe_render` |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
@@ -362,7 +362,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/kdp/exports/metadata` | POST | `app/api/kdp/exports/metadata/route.ts` | MISSING (Backlog) — App Router export KDP metadata. |
 | `/api/kdp/exports/pdf` | POST | `app/api/kdp/exports/pdf/route.ts` | MISSING (Backlog) — App Router export KDP print-ready PDF. |
 | `/api/kdp/packages` | POST | `app/api/kdp/packages/route.ts` | MISSING (Backlog) — App Router create KDP book package. |
-| `/api/listings` | GET, POST, PUT, DELETE | `app/api/listings/route.js` | MISSING (Step 2) — App Router CRUD on tenant listings. |
+| `/api/listings` | GET, POST, PUT, DELETE | `app/api/listings/route.js` | `listings_list` (read-only), `propose_listing_save` (Confirm card; create/update; previous version kept in the reply), `propose_listing_delete` (Confirm card; full contents kept in the reply). |
 | `/api/listings/sync` | POST | `app/api/listings/sync/route.ts` | MISSING (Step 6) — App Router cross-channel listing sync. |
 | `/api/listings/webhook` | POST | `app/api/listings/webhook/route.ts` | EXEMPT (webhook): External marketplace listing sync webhook; machine-to-machine only. |
 | `/api/scan` | POST | `app/api/scan/route.js` | `reseller_scan` — same shared dryRun reseller pipeline (the route itself does not dryRun; Buddy always runs the preview path, so nothing is stored or listed). |
@@ -494,6 +494,9 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_manual_status` -> covers `/api/channels/manual-status`; Confirm card required; marketplace_listings tracking row only; previous status returned for undo
 - `propose_intake_run` -> covers `/api/intake/run`; Confirm card required; drafts forward only; shares the page’s intake-run max-30 budget
 - `propose_inventory_save` -> covers `/api/inventory` (POST); Confirm card required; unpublished draft; blocked items refused; previous row returned for undo
+- `listings_list` -> covers `/api/listings` (GET); tenant-scoped read of saved generated listings; nothing changed
+- `propose_listing_save` -> covers `/api/listings` (POST/PUT); Confirm card required; existing listing’s previous version returned for undo
+- `propose_listing_delete` -> covers `/api/listings` (DELETE); Confirm card required; full listing contents returned for restore
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`
