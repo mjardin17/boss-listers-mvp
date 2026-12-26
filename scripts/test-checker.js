@@ -69,7 +69,7 @@ test("social login check covers working, expired-then-refreshed, failed-save, an
 test("social Checker rows link directly to one-tap reconnect", async () => {
   const row = REGISTRY.find((entry) => entry.id === "social:instagram");
   const result = await runChecker({ probes: { [row.id]: async () => ({ notConnected: true }) } });
-  assert.equal(result.results.find((item) => item.id === row.id).actionUrl, "/connected-accounts?connect=social-instagram");
+  assert.equal(result.results.find((item) => item.id === row.id).actionUrl, "/key-station?site=social-instagram&mode=reconnect");
 });
 
 test("phone-friendly Checker alert repeats only when a broken issue worsens and links straight to reconnect", async () => {

@@ -213,6 +213,7 @@ export type BuddyDeps = {
   tenantId?: string;
   listProducts: () => Promise<Product[]>;
   searchStockPhotosForSku?: (sku: string) => Promise<any>;
+  keyStationAction?: (action: string, payload: Record<string, unknown>) => Promise<any>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
   listGroupDrafts?: () => Promise<GroupDraft[]>;
@@ -636,6 +637,7 @@ export const BUDDY_TOOL_NAMES = [
   "inventory_summary",
   "inventory_search",
   "stock_photo_finder",
+  "key_station",
   "broken_listings",
   "sales_recent",
   "propose_store_request",
@@ -683,6 +685,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_variation_ebay_stock_link: ["/api/intake/ebay-variation"],
   propose_add_draft_photos: ["/api/intake", "/api/intake/bulk", "/api/uploads/image", "/api/stock"],
   stock_photo_finder: ["/api/stock/find-photo"],
+  key_station: ["/api/buddy/key-station"],
   draft_ebay_matches: ["/api/intake/matches"],
   propose_draft_edit: ["/api/stock", "/api/intake/matches"],
   variation_drafts_list: ["/api/intake/group-drafts", "/api/listings/variation-drafts"],
@@ -843,6 +846,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - stock_photo_finder {"sku":"exact stock sku","action":"search|use","index":0} : find free stock photos for a NEW / New-with-tags stock item (Openverse + Wikimedia Commons commercial-use-allowed, plus existing catalog lookups), showing each candidate's source and licence in plain words. Used items get a plain warning instead — eBay needs real photos of used items. action:"use" with a candidate index prepares ONE Confirm card to make that photo photo 1 (Josh's own photos stay after it, never removed; source + licence saved with it). Nothing is ever applied automatically.
+- key_station {"action":"status|start|continue","site":"youtube","mode":"signin|signup|reconnect"} : the Key Station in Buddy's browser (live page at /key-station). status reads the plain step list and any Waiting-for-YOU reason. start opens the sign-in/sign-up/reconnect walk-through in the browser — Josh asking (here or in the Station) IS the permission, so no Confirm card. Buddy fills only shop/business/category/public-contact fields from saved settings; a password comes only from the vault; one-time codes, CAPTCHAs, payment, terms and consent always wait for Josh himself in the browser window. Never put a password, code, or token in this tool — it refuses them.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
 - open_page {"page":"sourcing"} : show a button for the Sourcing Finder: rising items, source comparisons and the saved buy list. Nothing is purchased.
 - sales_recent {"days":7} : orders and money in the last N days.
@@ -3643,6 +3647,79 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       links,
     };
   }
+  if (name === "key_station") {
+    const links = [{ label: "Open Key Station", path: "/key-station" }];
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} The Key Station never takes a password, code, or token in chat — open Key Station and type it in the browser window yourself.` }, links };
+    }
+    const action = String(a.action || "status").trim().toLowerCase();
+    if (!["status", "start", "continue"].includes(action)) {
+      return { result: { error: 'Use action "status" to read the step list, "start" with a site to open the walk-through, or "continue" after Josh finished a Your-turn step in the Station.' }, links };
+    }
+    if (!deps.keyStationAction) {
+      return { result: { error: "The Key Station is not available right now. Open Key Station from Connections and pick the site there." }, links };
+    }
+    const stepTexts = (out: any) => (Array.isArray(out?.steps) ? out.steps.map((s: any) => (typeof s === "string" ? s : s?.text)).filter(Boolean).slice(-10) : []);
+    if (action === "start") {
+      const requested = String(a.site || a.siteId || a.platform || a.channel || "").trim();
+      if (!requested) {
+        return { result: { error: "Name the site first, like youtube, ebay, pinterest, instagram, tiktok, x, threads, linkedin, facebook, or shopify. Nothing was opened." }, links };
+      }
+      const target = resolveAccountPlatform(requested);
+      if (!target) {
+        return { result: { error: `I don't have a Key Station job for "${requested}". Sites: eBay, Shopify, Pinterest, YouTube, Facebook, Instagram, TikTok, X, Threads, LinkedIn. Bonanza, Facebook Marketplace and Whatnot use Add key on Connections instead.` }, links };
+      }
+      const modeWords = String(a.mode || "signin").trim().toLowerCase();
+      const mode = ["signup", "create", "createaccount", "new account", "register"].includes(modeWords.replace(/[^a-z ]/g, "").trim()) || modeWords.includes("signup") || modeWords.includes("create")
+        ? "signup"
+        : ["reconnect", "connect"].includes(modeWords)
+          ? "reconnect"
+          : "signin";
+      let out: any;
+      try {
+        out = stripSecrets(await deps.keyStationAction("start", { siteId: target.id, mode }));
+      } catch (e: any) {
+        return { result: { error: String(e?.message || "The Key Station could not start that job.").slice(0, 260) }, links };
+      }
+      return {
+        result: {
+          ok: true,
+          started: { site: target.label || target.id, siteId: target.id, mode },
+          stage: out?.stage || "",
+          waitingForYou: out?.waitingForYou || null,
+          steps: stepTexts(out),
+          note: "Josh asked, so the job starts with no extra Confirm card — his asking is the permission. Buddy fills only shop/business/category/public-contact fields from saved settings; a password comes only from the vault; one-time codes, robot checks, payment, terms and consent wait for Josh himself in the Station window. Watch it live on the Key Station page.",
+        },
+        links: [{ label: `Open Key Station — ${target.label || target.id}`, path: `/key-station?site=${encodeURIComponent(target.id)}&mode=${mode}` }],
+      };
+    }
+    let out: any;
+    try {
+      out = stripSecrets(await deps.keyStationAction(action, {}));
+    } catch (e: any) {
+      return { result: { error: String(e?.message || "The Key Station could not do that right now.").slice(0, 260) }, links };
+    }
+    return {
+      result: {
+        ok: true,
+        active: !!out?.active,
+        site: out?.siteLabel || null,
+        siteId: out?.siteId || null,
+        mode: out?.mode || null,
+        stage: out?.stage || "",
+        finished: !!out?.finished,
+        waitingForYou: out?.waitingForYou || null,
+        steps: stepTexts(out),
+        recordedSteps: Array.isArray(out?.recordedSteps) ? out.recordedSteps : [],
+        vaultSaved: out?.vaultSaved?.saved ? { saved: true, last4: out.vaultSaved.last4 || null } : null,
+        note: action === "continue"
+          ? "Buddy is re-checking the page. If a step still needs Josh, the step list says Waiting for YOU — he acts in the Station window, never in chat."
+          : "Read-only step list. Secrets never appear here: passwords stay in the vault, and codes/CAPTCHAs/payment/terms always wait for Josh in the browser window.",
+      },
+      links: out?.siteId ? [{ label: "Open Key Station", path: `/key-station?site=${encodeURIComponent(out.siteId)}&mode=${encodeURIComponent(out.mode || "signin")}` }] : links,
+    };
+  }
   if (name === "sales_recent" || name === "morning_money") {
     const now = deps.now ? deps.now() : Date.now();
     const days = name === "morning_money" ? 1 : Math.min(Math.max(Number(a.days) || 7, 1), 90);
@@ -4786,10 +4863,10 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           error: listed?.error || "Connect Pinterest before managing boards.",
           reasonCode: listed?.reasonCode || undefined,
           fixUrl: listed?.fixUrl || undefined,
-          signInUrl: listed?.fixUrl || "/connected-accounts?connect=pinterest",
+          signInUrl: listed?.fixUrl || reconnectLinkFor("pinterest"),
           humanStepNote: HUMAN_STEP_NOTE,
         },
-        links: [{ label: ["trial", "app_access", "app_not_configured", "missing_permission"].includes(listed?.reasonCode) ? "Open Pinterest developer app" : "Connect Pinterest", path: listed?.fixUrl || "/connected-accounts?connect=pinterest" }],
+        links: [{ label: ["trial", "app_access", "app_not_configured", "missing_permission"].includes(listed?.reasonCode) ? "Open Pinterest developer app" : "Connect Pinterest", path: listed?.fixUrl || reconnectLinkFor("pinterest") }],
       };
     }
     const boards = Array.isArray(listed.boards) ? listed.boards : [];

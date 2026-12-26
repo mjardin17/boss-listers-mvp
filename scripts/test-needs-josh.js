@@ -147,7 +147,7 @@ test("a broken connection lands as a reconnect item with the keeper's plain word
   assert.equal(item.kind, "connection");
   assert.match(item.title, /Reconnect eBay/);
   assert.match(item.why, /Reconnect this account to renew its authorization/);
-  assert.equal(item.actionUrl, "/connected-accounts?connect=ebay");
+  assert.equal(item.actionUrl, "/key-station?site=ebay&mode=reconnect");
   assert.equal(
     out.items.findIndex((i) => i.kind === "connection"),
     0,

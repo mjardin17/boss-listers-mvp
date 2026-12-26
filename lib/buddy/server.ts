@@ -238,6 +238,23 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
       : undefined,
     loadConnectionKeyStatuses: () =>
       require("../connectionKeyVault").listSiteKeyStatuses({ env: process.env, userId }),
+    keyStationAction: isOwner
+      ? async (action: string, payload: Record<string, unknown>) => {
+          const station = require("../keyStation").station;
+          const ownerTenantId = process.env.PLATFORM_OWNER_TENANT_ID || tenantId;
+          if (action === "start") {
+            return station.start({
+              siteId: String(payload.siteId || ""),
+              mode: String(payload.mode || "signin"),
+              userId,
+              tenantId: ownerTenantId,
+              email: "",
+            });
+          }
+          if (action === "continue") return station.continueRun();
+          return station.status({ userId, tenantId: ownerTenantId });
+        }
+      : undefined,
     retestConnectionKey: isOwner
       ? async (siteId: string) => require("../connectionKeyVault").retestSiteKey({ env: process.env, userId, siteId })
       : null,

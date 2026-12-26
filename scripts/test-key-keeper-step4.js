@@ -110,7 +110,7 @@ test("real Step 2 GETs drive plain phone emails; each site is limited to a rolli
   assert.equal(phone.requests.length, 2);
   assert.match(phone.requests[0].body.subject, /X \(Twitter\).*login needs attention/);
   assert.match(phone.requests[0].body.text, /The saved X \(Twitter\) login expired or was revoked/);
-  assert.match(phone.requests[0].body.text, /Tap once to reconnect: https:\/\/boss\.example\.test\/connected-accounts\?connect=social-twitter/);
+  assert.match(phone.requests[0].body.text, /Tap once to reconnect: https:\/\/boss\.example\.test\/key-station\?site=social-twitter&mode=reconnect/);
   assert.match(phone.requests[0].body.text, /nothing was posted/i);
   assert.doesNotMatch(JSON.stringify(phone.requests.map((request) => request.body)), /fixture-x|fixture-access|Unauthorized|HTTP 401|Bearer fixture/);
   assert.equal(requests.length, 4);
@@ -170,8 +170,8 @@ test("Pinterest missing board is working, not a failed login; its real recovery 
   assert.deepEqual((await sendPostingAccountPhoneAlerts([row("pinterest", "needs_reconnect", "missing_board")], { ...options, now: NOW + 2 })).recovered, ["pinterest"]);
   assert.match(phone.requests[1].body.subject, /Pinterest is working again/);
   assert.deepEqual((await sendPostingAccountPhoneAlerts([row("pinterest", "needs_reconnect", "missing_board")], { ...options, now: NOW + 3 })).skipped, ["pinterest"]);
-  assert.equal(postingFixUrl(postingAccountForId("pinterest"), { fixUrl: "/connected-accounts?connect=pinterest&boardsWrite=1" }), "/connected-accounts?connect=pinterest&boardsWrite=1");
-  assert.equal(postingFixUrl(postingAccountForId("pinterest"), { fixUrl: "https://evil.example.test" }), "/connected-accounts?connect=pinterest");
+  assert.equal(postingFixUrl(postingAccountForId("pinterest"), { fixUrl: "/connected-accounts?connect=pinterest&boardsWrite=1" }), "/key-station?site=pinterest&mode=reconnect");
+  assert.equal(postingFixUrl(postingAccountForId("pinterest"), { fixUrl: "https://evil.example.test" }), "/key-station?site=pinterest&mode=reconnect");
 });
 
 test("provider failures can be retried and do not record a delivery or fabricate recovery", async (t) => {
@@ -202,7 +202,7 @@ test("missing phone configuration is honest and public URL fallbacks stay tappab
   const phone = delivery();
   const env = { ...ENV, APP_URL: "", RENDER_EXTERNAL_URL: "boss.example.test" };
   await sendPostingAccountPhoneAlerts([row("threads")], { env, filePath, fetchImpl: phone.fetchImpl, now: NOW });
-  assert.match(phone.requests[0].body.text, /https:\/\/boss\.example\.test\/connected-accounts\?connect=social-threads/);
+  assert.match(phone.requests[0].body.text, /https:\/\/boss\.example\.test\/key-station\?site=social-threads&mode=reconnect/);
 });
 
 test("concurrent callers cannot duplicate a posting alert in one process", async (t) => {

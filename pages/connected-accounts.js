@@ -680,6 +680,7 @@ export default function ConnectedAccountsPage() {
           <Link className="nav-link" href="/setup-guide">Setup guide</Link>
           <Link className="nav-link" href="/channels">Channels (detail)</Link>
           <Link className="nav-link" href="/social">Social (detail)</Link>
+          <Link className="nav-link" href="/key-station">Key Station</Link>
         </nav>
       </header>
 
@@ -900,6 +901,9 @@ export default function ConnectedAccountsPage() {
                   <button type="button" disabled={isBusy} onClick={() => handleConnect(id)}>
                     {busy[id] === "connecting" ? "Connecting…" : "Reconnect"}
                   </button>
+                )}
+                {actionKindForRow(id) === "reconnect" && !["etsy", "amazon", "tiktok-shop"].includes(id) && (
+                  <Link className="nav-link" href={`/key-station?site=${encodeURIComponent(id)}&mode=reconnect`}>Open in Key Station</Link>
                 )}
                 {id === "whatnot" && (
                   <>

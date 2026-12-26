@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 196 | 60 | — | 46 | 90 |
+| Action routes in `pages/api/` | 197 | 61 | — | 46 | 90 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **222** | **60** | — | **49** | **113** |
+| **Total action routes** | **223** | **61** | — | **49** | **113** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **85**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **86**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -90,6 +90,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/sourcing` | `pages/sourcing.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/start` | `pages/start.js` | MISSING | MISSING |
 | `/stock` | `pages/stock.js` | `open_page`, `inventory_summary`, `inventory_search`, `stock_counts_and_sync_status`, `run_stock_sync`, `propose_outbound_stock_sync`, `stock_alerts`, `propose_price`, `set_parcel`, `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `variation_drafts_list`, `propose_group_variation`, `propose_variation_draft_edit`, `lounge_ebay_preview`, `variation_ebay_status`, `propose_variation_ebay_post`, `propose_variation_ebay_pullback`, `propose_variation_ebay_edit`, `propose_variation_ebay_stock_link`, `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles`, `make_video_draft`, `ebay_listing_video`, `propose_ebay_listing_video`, `stale_inventory`, `broken_listings`, `bundle_suggestions`, `price_check`, `ebay_sold_link` | COVERED (partial — see action routes) |
+| `/key-station` | `pages/key-station.js` | `open_page`, `key_station` | COVERED (partial — see action routes) |
 | `/store-return` | `pages/store-return.js` | MISSING | MISSING |
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
@@ -309,6 +310,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
 | `/api/stock` | GET, POST | `pages/api/stock.js` | `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `propose_price`, `set_parcel` |
 | `/api/stock/find-photo` | POST | `pages/api/stock/find-photo.js` | `stock_photo_finder` |
+| `/api/buddy/key-station` | GET, POST | `pages/api/buddy/key-station.js` | `key_station` |
 | `/api/stock-alert-settings` | GET, PUT | `pages/api/stock-alert-settings.js` | `stock_alerts` |
 | `/api/stock-alerts` | GET, POST | `pages/api/stock-alerts.js` | `stock_alerts` |
 | `/api/stock-commercials` | GET, PUT, DELETE | `pages/api/stock-commercials/index.js` | `stock_commercial_options`, `stock_commercial_banner`, `stock_commercial_styles` |
@@ -459,6 +461,7 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_variation_ebay_stock_link` -> covers `/api/intake/ebay-variation` (retry local stock linkage after Confirm; never posts again)
 - `inventory_summary` (read-only / advisory / navigation / confirm-card helper)
 - `inventory_search` (read-only / advisory / navigation / confirm-card helper)
+- `key_station` -> covers `/api/buddy/key-station` (Key Station: Buddy-browser sign-in/sign-up/reconnect walk-throughs; asking is the permission, passwords only from the vault, codes/CAPTCHA/payment/terms always wait for Josh)
 - `stock_photo_finder` -> covers `/api/stock/find-photo` (search free stock-photo candidates for New items with source + licence; use prepares ONE Confirm card — photo 1 only after Josh confirms, his own photos never removed)
 - `broken_listings` (read-only / advisory / navigation / confirm-card helper)
 - `sales_recent` (read-only / advisory / navigation / confirm-card helper)

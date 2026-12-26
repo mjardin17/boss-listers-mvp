@@ -361,7 +361,7 @@ test("connected_accounts_status shows every account, last real post proof, expir
   assert.equal(byId["social-tiktok"].status, "expiring_soon");
   assert.equal(byId["social-tiktok"].daysLeft, 2);
   assert.equal(byId["social-youtube"].status, "needs_one_tap");
-  assert.equal(byId["social-youtube"].reconnectUrl, "/connected-accounts?connect=social-youtube");
+  assert.equal(byId["social-youtube"].reconnectUrl, "/key-station?site=social-youtube&mode=reconnect");
 
   for (const unusedId of ["amazon", "etsy", "tiktok-shop"]) {
     assert.equal(byId[unusedId].status, "not_used", `${unusedId} must be marked not_used`);
@@ -417,9 +417,9 @@ test("reconnect_account runs server auto-reconnect and only hands Joshua the sig
   assert.equal(refreshCalls.length, 1);
   assert.equal(refreshOut.result.fixed.length, 1);
   assert.equal(refreshOut.result.needsHumanSignIn.length, 1);
-  assert.equal(refreshOut.result.needsHumanSignIn[0].signInUrl, "/connected-accounts?connect=social-youtube");
+  assert.equal(refreshOut.result.needsHumanSignIn[0].signInUrl, "/key-station?site=social-youtube&mode=reconnect");
   assert.equal(refreshOut.result.humanStepNote, HUMAN_STEP_NOTE);
-  assert.ok(refreshOut.links.some((l) => l.path === "/connected-accounts?connect=social-youtube"));
+  assert.ok(refreshOut.links.some((l) => l.path === "/key-station?site=social-youtube&mode=reconnect"));
 
   // Targeted platform refresh passes scoped filter to autoReconnect
   await tools.runTool("reconnect_account", { platform: "pinterest" }, deps);
@@ -432,7 +432,7 @@ test("reconnect_account runs server auto-reconnect and only hands Joshua the sig
   const linkOnly = await tools.runTool("reconnect_account", { platform: "youtube", mode: "link" }, deps);
   assert.equal(refreshCalls.length, 3);
   assert.equal(linkOnly.result.needsHumanSignIn, true);
-  assert.equal(linkOnly.result.signInUrl, "/connected-accounts?connect=social-youtube");
+  assert.equal(linkOnly.result.signInUrl, "/key-station?site=social-youtube&mode=reconnect");
   assert.equal(linkOnly.result.humanStepNote, HUMAN_STEP_NOTE);
 
   // Whatnot & Facebook Marketplace hand /connected-accounts link (never ask for tokens in chat)
@@ -482,7 +482,7 @@ test("pinterest_boards lists boards, selects by name or id locally, and gates cr
   }).deps;
   const disOut = await tools.runTool("pinterest_boards", {}, disconnectedDeps);
   assert.equal(disOut.result.connected, false);
-  assert.equal(disOut.result.signInUrl, "/connected-accounts?connect=pinterest");
+  assert.equal(disOut.result.signInUrl, "/key-station?site=pinterest&mode=reconnect");
 });
 
 test("key_keeper_alerts reads Connection Keeper + key names only (no values), excludes unused sites, and runs live Checker", async () => {

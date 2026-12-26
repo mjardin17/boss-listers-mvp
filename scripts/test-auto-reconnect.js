@@ -217,7 +217,7 @@ test("a revoked authorization marks the platform broken once, with one reconnect
   });
   assert.deepEqual(
     out.consent.map((c) => [c.platform, c.reconnectUrl]),
-    [["ebay", "/connected-accounts?connect=ebay"]],
+    [["ebay", "/key-station?site=ebay&mode=reconnect"]],
   );
   assert.deepEqual(
     db.state.log.map((r) => r.outcome),

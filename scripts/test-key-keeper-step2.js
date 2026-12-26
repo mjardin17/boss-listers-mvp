@@ -125,7 +125,7 @@ test("every posting account gets exactly one safe read-only GET and is stored wi
     assert.ok(row.tenantId === "tenant-test");
     assert.ok(row.checkedAt === new Date(NOW).toISOString());
     assert.ok(row.reasonText && row.reasonText.length > 10, `${row.platform} keeps a plain-words reason`);
-    assert.match(row.fixUrl, /^\/connected-accounts/);
+    assert.match(row.fixUrl, /^\/(connected-accounts|key-station)/);
     if (row.status === STATUS.OK) assert.equal(row.lastOkAt, new Date(NOW).toISOString());
   }
   const facebook = store.saved.find((row) => row.platform === "facebook");
@@ -166,7 +166,7 @@ test("plain words for expired, needs sign-in again, app in Testing mode, and mis
   const pinterest = noBoard.report.results.find((row) => row.id === "pinterest");
   assert.equal(pinterest.reasonCode, "missing_board");
   assert.match(pinterest.reason, /Pinterest is connected, but no board is picked yet/);
-  assert.equal(pinterest.fixUrl, "/connected-accounts?connect=pinterest");
+  assert.equal(pinterest.fixUrl, "/key-station?site=pinterest&mode=reconnect");
   assert.equal(pinterest.lastOkAt, new Date(NOW).toISOString(), "the login itself worked; only the board is missing");
 
   const unreachable = await runChecks({ http: fakeHttp({ answers: { "api.linkedin.com": { status: 503, body: {} } } }) });

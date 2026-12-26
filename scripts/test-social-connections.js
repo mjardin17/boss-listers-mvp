@@ -229,7 +229,7 @@ test('phone alerts send once per problem, again if worse, fixed on recovery, and
     await sendConnectionKeeperPhoneAlerts([{ id: 'social-pinterest', label: 'Pinterest', status: 'expiring_soon', daysLeft: 2 }], { env: alertEnv, filePath, fetchImpl });
     await sendConnectionKeeperPhoneAlerts([{ id: 'social-pinterest', label: 'Pinterest', status: 'expiring_soon', daysLeft: 2 }], { env: alertEnv, filePath, fetchImpl });
     assert.equal(sentEmails.length, 1);
-    assert.match(sentEmails[0].text, /https:\/\/boss\.example\.test\/connected-accounts\?connect=pinterest/);
+    assert.match(sentEmails[0].text, /https:\/\/boss\.example\.test\/key-station\?site=pinterest&mode=reconnect/);
 
     // 3. Escalating from warning to broken sends again; same broken repeats stay quiet
     await sendConnectionKeeperPhoneAlerts([{ id: 'social-pinterest', label: 'Pinterest', status: 'broken' }], { env: alertEnv, filePath, fetchImpl });

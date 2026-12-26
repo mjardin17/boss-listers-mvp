@@ -543,7 +543,7 @@ test("route: owner-only; start/continue/status delegate to the station with the 
   const fakeBrowser = { setMode: async () => ({}), click: async () => ({}), type: async () => ({}) };
   const handler = loadRouteWith({
     "../../../lib/requireSession": { requireOwnerSession: async () => ({ userId: "user-1", tenantId: "tenant-1", email: "owner@example.test" }) },
-    "../../../lib/keyStation": { createKeyStation: () => fakeStation },
+    "../../../lib/keyStation": { station: fakeStation },
     "../../../lib/buddy/browser": { browser: fakeBrowser },
     "../../../lib/stockBannerSettings": { readBannerSettings: () => ({ contactLine: "" }) },
     "../../../lib/supabaseRest": { rest: async () => [] },
@@ -579,4 +579,71 @@ test("route: non-owner never reaches the station", async () => {
   await handler({ method: "POST", body: { action: "start", siteId: "ebay" } }, res);
   assert.equal(res.code, 403);
   assert.equal(reached, false);
+});
+
+const { loadTsModule } = require("./helpers/load-ts");
+const buddyTools = loadTsModule("lib/buddy/tools.ts");
+
+test("Buddy key_station: start opens the job with NO Confirm card; secret args are refused", async () => {
+  const calls = [];
+  const deps = {
+    keyStationAction: async (action, payload) => {
+      calls.push([action, payload]);
+      if (payload.siteId === "bonanza") throw new Error("Bonanza uses pasted Developer/Cert keys — tap Add key on Connections instead.");
+      return {
+        ok: true, active: true, siteId: payload.siteId || "social-youtube", siteLabel: "YouTube", mode: payload.mode || "signin",
+        stage: "running", waitingForYou: null, finished: false,
+        steps: [{ text: "Opening YouTube sign-in…" }, { text: "Filled your shop name from saved settings." }],
+        recordedSteps: [], vaultSaved: { saved: true, last4: "777!" },
+      };
+    },
+  };
+
+  const started = await buddyTools.runTool("key_station", { action: "start", site: "youtube", mode: "signup" }, deps);
+  assert.equal(calls[0][0], "start");
+  assert.equal(calls[0][1].siteId, "social-youtube");
+  assert.equal(calls[0][1].mode, "signup");
+  assert.equal(started.action, undefined, "asking is the permission — no Confirm card for a Station job");
+  assert.match(started.result.note, /his asking is the permission/i);
+  assert.equal(started.result.steps.length, 2);
+  assert.deepEqual(started.links, [{ label: "Open Key Station — YouTube", path: "/key-station?site=social-youtube&mode=signup" }]);
+
+  const status = await buddyTools.runTool("key_station", { action: "status" }, deps);
+  assert.equal(status.result.vaultSaved.last4, "777!");
+  assert.equal(JSON.stringify(status.result).includes("Generated-Fake-Pw"), false);
+
+  const secret = await buddyTools.runTool("key_station", { action: "start", site: "ebay", password: "chat-typed-secret-123" }, deps);
+  assert.match(secret.result.error, /never takes a password/i);
+  assert.equal(calls.filter((c) => c[0] === "start").length, 1, "the secret attempt never started a job");
+
+  const pasteKey = await buddyTools.runTool("key_station", { action: "start", site: "bonanza" }, deps);
+  assert.match(pasteKey.result.error, /Add key on Connections/);
+
+  const unknown = await buddyTools.runTool("key_station", { action: "dance" }, deps);
+  assert.match(unknown.result.error, /Use action "status"/);
+
+  assert.ok(buddyTools.BUDDY_TOOL_NAMES.includes("key_station"));
+  assert.deepEqual(buddyTools.BUDDY_TOOL_ROUTES.key_station, ["/api/buddy/key-station"]);
+});
+
+test("alert paths: one tap from an alert opens the Station on that site's reconnect; paste-key stays on Connections", () => {
+  const { phoneReconnectPath, postingFixUrl, postingAccountForId } = require("../lib/connectionKeeperAlerts");
+  const probes = require("../lib/socialAccountProbes");
+  assert.equal(phoneReconnectPath("ebay"), "/key-station?site=ebay&mode=reconnect");
+  assert.equal(phoneReconnectPath("social-youtube"), "/key-station?site=social-youtube&mode=reconnect");
+  assert.equal(phoneReconnectPath("pinterest"), "/key-station?site=pinterest&mode=reconnect");
+  assert.equal(phoneReconnectPath("shopify"), "/key-station?site=shopify&mode=reconnect");
+  assert.equal(phoneReconnectPath("whatnot"), "/connected-accounts?connect=whatnot");
+  assert.equal(phoneReconnectPath("bonanza"), "/connected-accounts");
+  assert.equal(phoneReconnectPath("amazon"), "/connected-accounts");
+  for (const account of probes.POSTING_ACCOUNTS) {
+    if (account.id === "facebook-page" || account.id === "bluesky") continue;
+    assert.equal(account.fixUrl, keyStationPathFor(account.healthPlatform, "reconnect"), `${account.id} fixUrl opens its Station job`);
+    assert.equal(postingFixUrl(account, {}), account.fixUrl);
+  }
+  assert.equal(postingAccountForId("youtube").fixUrl, "/key-station?site=social-youtube&mode=reconnect");
+  const { reconnectLinkFor } = require("../lib/buddy/accounts");
+  assert.equal(reconnectLinkFor("youTube"), "/key-station?site=social-youtube&mode=reconnect");
+  assert.equal(reconnectLinkFor("etsy"), "/connected-accounts");
+  assert.equal(reconnectLinkFor("facebook"), "/connected-accounts");
 });
