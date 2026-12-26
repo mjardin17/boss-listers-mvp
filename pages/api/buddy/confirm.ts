@@ -760,6 +760,38 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(500).json({ ok: false, error: "The cap did not save. Nothing changed." });
     }
   }
+  if (action?.type === "render_styleframe") {
+    // StyleFrame renders brand-new keyframes under public/styleframes/<sku>/.
+    // Re-rendering a preset replaces that preset's previous keyframes, so this
+    // waits for Josh's Confirm. The cutout and the original photo are never
+    // altered; nothing posts or spends. Same tenant check as the page route.
+    const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
+    if (!enforceTenantRateLimit(session, res, "styleframe", { max: 20 })) return;
+    const { renderStyleframe } = require("../../../lib/styleframeRender");
+    try {
+      const out = await renderStyleframe({
+        cutoutUrl: action.cutoutUrl,
+        preset: action.preset,
+        renderAction: action.renderAction,
+        sku: action.sku,
+      });
+      const gifNote = action.renderAction === "render_gif" ? " and the 360° turntable GIF" : "";
+      return res.status(200).json({
+        ok: true,
+        preset: out.preset,
+        renderAction: out.action,
+        sku: out.sku,
+        keyframes: out.keyframes,
+        gif_url: out.gif_url,
+        output_dir: out.output_dir,
+        message: `StyleFrame "${out.preset}" keyframes${gifNote} rendered into ${out.output_dir}. Your cutout and the original photo are untouched.`,
+      });
+    } catch (err: unknown) {
+      const e = err as { statusCode?: number; message?: string };
+      const status = Number.isInteger(e?.statusCode) ? Number(e?.statusCode) : 500;
+      return res.status(status).json({ ok: false, error: status === 500 ? "Styleframes did not render. The original photo is unchanged." : e?.message || "Styleframes did not render." });
+    }
+  }
   if (action?.type === "lounge_action") {
     const id = String(action.intakeId || "");
     const allowed = ["approve", "reject", "move", "price"];

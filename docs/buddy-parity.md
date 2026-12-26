@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 198 | 62 | — | 46 | 90 |
+| Action routes in `pages/api/` | 198 | 64 | — | 46 | 88 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **224** | **62** | — | **49** | **113** |
+| **Total action routes** | **224** | **64** | — | **49** | **111** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **87**
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **90** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`)
 - Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -24,7 +24,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | --- |
 | Step 2 | 17 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
-| Step 4 | 2 | Photo Studio tools (remove background, pick background, crop & brighten) |
+| Step 4 | 0 | Done — remove background / background picker / crop & brighten via `photo_background_remove`; StyleFrame render via `propose_styleframe_render` |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
 | Step 6 | 8 | Remaining Best Offers, Sell-API eBay sync, CSV cost import, Meta catalog refresh & Post Checker routes |
 | Backlog (post-Step 6) | 63 | Card Brain / Vault / Intel, Assistant Inbox, Sourcing, Research, Dropship, Store Return, KDP Exports, Where-to-Post |
@@ -95,7 +95,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/store-signup` | `pages/store-signup.js` | — | EXEMPT (Public buyer loyalty signup page) |
 | `/storefronts` | `pages/storefronts.js` | `open_page`, `propose_post`, `crosspost_draft` | COVERED (partial — see action routes) |
 | `/storefronts-all` | `pages/storefronts-all.js` | `open_page` | `open_page` only (action tools MISSING) |
-| `/styleframe` | `pages/styleframe.js` | MISSING | MISSING |
+| `/styleframe` | `pages/styleframe.js` | `open_page`, `propose_styleframe_render` | COVERED (partial — see action routes) |
 | `/tcgplayer-upload` | `pages/tcgplayer-upload.js` | `open_page` | `open_page` only (action tools MISSING) |
 | `/terms` | `pages/terms.js` | — | EXEMPT (Public static legal document) |
 | `/tiktok-demo` | `pages/tiktok-demo.js` | — | EXEMPT (Static OAuth app review demo page) |
@@ -280,9 +280,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/omni-lister/copywrite` | POST | `pages/api/omni-lister/copywrite.js` | MISSING (Step 2) — Generate marketplace listing copy. |
 | `/api/omni-lister/cut-commercials` | POST | `pages/api/omni-lister/cut-commercials.js` | MISSING (Step 3) — Cut/edit item or roundup commercials. |
 | `/api/omni-lister/ingest-url` | POST | `pages/api/omni-lister/ingest-url.js` | MISSING (Step 2) — Ingest product URL into omni-lister draft. |
-| `/api/omni-lister/remove-bg` | POST | `pages/api/omni-lister/remove-bg.js` | MISSING (Step 4) — Remove photo background (Photo Studio). |
+| `/api/omni-lister/remove-bg` | POST | `pages/api/omni-lister/remove-bg.js` | `photo_background_remove` — free local cutout, optional generated background and crop/rotate/brightness/contrast edit; the original photo is never altered. |
 | `/api/omni-lister/save` | POST | `pages/api/omni-lister/save.js` | MISSING (Step 2) — Save omni-lister draft to inventory. |
-| `/api/omni-lister/styleframe` | GET, POST | `pages/api/omni-lister/styleframe.js` | MISSING (Step 4) — Apply Styleframe background/crop/brighten preset. |
+| `/api/omni-lister/styleframe` | GET, POST | `pages/api/omni-lister/styleframe.js` | `propose_styleframe_render` — GET lists the six presets; render waits for one Confirm card and replaces only that preset’s previous keyframes (original photo and cutout untouched). |
 | `/api/orders/[id]` | GET, PATCH | `pages/api/orders/[id].js` | `orders_list`, `propose_order_update` |
 | `/api/outpost/checkout` | POST | `pages/api/outpost/checkout.js` | EXEMPT (checkout-public): Public guest buyer Stripe checkout on Jardins Outpost; customer-facing only. |
 | `/api/outpost/webhook` | POST | `pages/api/outpost/webhook.js` | EXEMPT (webhook): External Stripe webhook for Jardins Outpost; machine-to-machine only. |
@@ -477,6 +477,7 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_daily_photo` -> covers `/api/buddy/ads`
 - `propose_daily_short` -> covers `/api/social/post-video`
 - `video_suggestions` (read-only / advisory / navigation / confirm-card helper)
+- `propose_styleframe_render` -> covers `/api/omni-lister/styleframe`; list the six StyleFrame keyframe presets; render waits for one Confirm card (it re-renders only that preset’s previous keyframes; the original photo is never altered)
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

@@ -678,6 +678,23 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
       : undefined,
     removePhotoBackground: isOwner
       ? async ({ photoUrl, backgroundId, edit }: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => {
+          // The page route /api/omni-lister/remove-bg pays for housekeeping under a
+          // customer budget (10/hour). Buddy consumes the SAME budget so one budget
+          // covers both doors, with the same fail-closed production posture and the
+          // same local-dev tenant fallback as the page.
+          const { consumeCustomerLimit } = require("../customerRateLimit");
+          const { checkTenantRateLimit } = require("../rateLimit");
+          const decideLocal = () => checkTenantRateLimit(tenantId, "remove-bg", { max: 10 });
+          let allowed = true;
+          try {
+            const rl = await consumeCustomerLimit({ tenantId }, "remove-bg", { max: 10 });
+            if (rl.localFallback) allowed = decideLocal().allowed;
+            else if (!rl.configured) return { limited: true, configured: false, error: "Customer rate limiting is not configured on this server." };
+            else allowed = rl.allowed;
+          } catch {
+            allowed = process.env.NODE_ENV === "production" ? false : decideLocal().allowed;
+          }
+          if (!allowed) return { limited: true, error: "Customer usage limit reached. Please try again later." };
           const url = new URL(photoUrl);
           if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only http(s) product photo URLs can be cut out.");
           const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });

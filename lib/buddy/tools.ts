@@ -106,6 +106,7 @@ const {
   SIGNIN_HUB_URL,
 } = require("../videoSiteVariants");
 const { getMondayWeekStart, stockCommercialDraftEntries } = require("../weeklyVideoCalendar");
+const STYLEFRAME = require("../styleframeRender");
 const { morningLine: autoReconnectMorningLine } = require("./autoReconnect");
 const {
   HUMAN_STEP_NOTE,
@@ -380,6 +381,14 @@ export type ProposedAction =
     }
   | { type: "set_parcel"; sku: string; title: string; changes: Record<string, number>; summary: string }
   | { type: "set_label_cap"; amountUsd: number; summary: string }
+  | {
+      type: "render_styleframe";
+      cutoutUrl: string;
+      preset: string;
+      renderAction: string;
+      sku: string;
+      summary: string;
+    }
   | { type: "store_request"; requestText: string; summary: string }
   | { type: "daily_social_post"; sku: string; title: string; summary: string }
   | { type: "tiktok_inbox_short"; sku: string; title: string; summary: string }
@@ -662,6 +671,7 @@ export const BUDDY_TOOL_NAMES = [
   "propose_daily_photo",
   "propose_daily_short",
   "photo_background_remove",
+  "propose_styleframe_render",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -786,6 +796,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_daily_photo: ["/api/buddy/ads"],
   propose_daily_short: ["/api/social/post-video"],
   photo_background_remove: ["/api/omni-lister/remove-bg"],
+  propose_styleframe_render: ["/api/omni-lister/styleframe"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -878,6 +889,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_daily_photo {} : suggest one real active, published, in-stock item with a photo for a daily Facebook/Instagram post; requires a Confirm card. Pinterest photo pins can post after Josh signs in and picks a board in Connected accounts.
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - photo_background_remove {"sku":"...","backgroundId":"optional white|light-grey|soft-gradient|wood|marble|felt|black-display|original","brightness":100,"contrast":100,"rotate":0,"cropAspect":"optional free|1:1|4:3|3:2|16:9"} : free LOCAL cutout of that item's first real photo (rembg isnet-general-use/u2net on this computer; paid engines only if Joshua set his own key), optionally placed on a code-generated generic background with a soft contact shadow, and optionally edited with brightness/contrast percents (50-150), rotate (-45 to 45 degrees) and a center crop aspect. Returns the transparent cutout (and the background/edited versions when picked); the original photo is never altered. No cost.
+- propose_styleframe_render {"action":"list"} or {"action":"render","cutoutUrl":"optional /cutouts/... web path, default /cutouts/wc-shorts-cutout.png","preset":"optional amazon_white|minimalist_dark|cyber_neon|luxury_warm|commercial_showcase|commercial_features (default amazon_white)","renderAction":"optional render_keyframes (default) | render_gif","sku":"optional folder name for the rendered files"} : list the six StyleFrame Studio presets, or render StyleFrame keyframes / a 360 turntable gif from a cutout image. Re-rendering a preset replaces that preset's previous keyframes in public/styleframes/<sku>/, so rendering needs Josh's Confirm card; the cutout itself and the original product photo are never altered.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -4237,6 +4249,9 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         }
       : undefined;
     const cutout = await deps.removePhotoBackground({ photoUrl: String(photoUrl), backgroundId, edit });
+    if (cutout?.limited) {
+      return { result: { sku: p.sku, available: false, error: cutout.error || "Customer usage limit reached. Please try again later." } };
+    }
     return {
       result: {
         sku: p.sku,
@@ -4250,6 +4265,58 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         editedDataUrl: cutout?.editedDataUrl || null,
         edit: cutout?.edit || edit || null,
         note: "Free local cutout" + (cutout?.backgroundDataUrl ? " on the picked generated background with a soft contact shadow" : "") + (cutout?.editedDataUrl ? ", with the requested crop/rotate/brightness/contrast edit saved as a copy" : "") + "; the original photo is unchanged and only the background was removed. No cost, nothing posted.",
+      },
+    };
+  }
+  if (name === "propose_styleframe_render") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} StyleFrame links and photos never go through chat.` } };
+    }
+    const action = String(a.action || "list").trim().toLowerCase();
+    const presets = STYLEFRAME.listPresets();
+    if (action === "list") {
+      return {
+        result: {
+          ok: true,
+          presets,
+          note: "Six StyleFrame presets. Rendering keyframes or a 360 gif needs your Confirm card — re-rendering replaces that preset's previous keyframes; the cutout and original photo are never altered. Nothing posts.",
+        },
+        links: [{ label: "Open StyleFrame Studio", path: "/styleframe" }],
+      };
+    }
+    if (action !== "render") {
+      return { result: { error: 'Use action "list" to see the presets, or "render" to render one (needs a Confirm card).' } };
+    }
+    let normalized;
+    try {
+      normalized = STYLEFRAME.normalizeStyleframeRequest({
+        preset: a.preset != null ? String(a.preset) : undefined,
+        renderAction: a.renderAction != null ? String(a.renderAction) : undefined,
+        action: a.action != null && a.renderAction == null ? undefined : undefined,
+        sku: a.sku != null ? String(a.sku) : "item",
+        cutoutUrl: a.cutoutUrl != null ? String(a.cutoutUrl) : a.cutout_url != null ? String(a.cutout_url) : undefined,
+      });
+    } catch (e: any) {
+      return { result: { error: e?.message || "Pick a valid preset and render action." } };
+    }
+    const isGif = normalized.action === "render_gif";
+    return {
+      result: {
+        ok: true,
+        note: "Waiting for Josh to confirm. Nothing was rendered yet.",
+        preset: normalized.preset,
+        renderAction: normalized.action,
+        sku: normalized.sku,
+        cutoutUrl: normalized.cutoutUrl,
+      },
+      action: {
+        type: "render_styleframe",
+        cutoutUrl: normalized.cutoutUrl,
+        preset: normalized.preset,
+        renderAction: normalized.action,
+        sku: normalized.sku,
+        summary: `Render ${isGif ? "the 360° turntable GIF" : "the four styleframe keyframes"} with the ${normalized.preset} preset into public/styleframes/${normalized.sku}/ (replaces this preset's previous keyframes; the original photo is untouched).`,
       },
     };
   }
