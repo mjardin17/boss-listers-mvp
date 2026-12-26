@@ -445,7 +445,8 @@ test("scheduled checks report counts only and never post", async () => {
 // ---------------------------------------------------------------------------
 
 test("post-everything records live outcomes only, and tolerates a recording failure", () => {
-  const src = read("pages/api/post-everything.js");
+  // The posting logic now lives in the shared core (lib/postEverything.js); the route is a thin wrapper.
+  const src = read("lib/postEverything.js");
   assert.match(src, /if \(live\) \{[\s\S]*recordPostOutcome\(/);
   assert.match(src, /recorded = false;/);
   assert.match(src, /recorded,\r?\n/, "response carries the recorded flag");

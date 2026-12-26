@@ -4,6 +4,7 @@
 import type { BuddyDeps } from "./tools";
 import { extractJson, generateText } from "../assistant/providerRouter";
 import { resellerScan as resellerScanLib } from "../resellerScan";
+
 import { listItems } from "../intake/store";
 import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
@@ -867,6 +868,52 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
             const status = Number.isInteger(error?.status) ? Number(error.status) : 500;
             if (status < 500) return { ok: false, error: error.message };
             throw error;
+          }
+        }
+      : undefined,
+    omniIngestUrl: isOwner
+      ? async ({ url }: { url: string }) => {
+          // The Omni-Lister URL ingest (https-only, SSRF-guarded). Shares the
+          // page's ingest-url budget. Never downloads images — reading the
+          // page's own image link only. Nothing is saved, stored or posted.
+          const { checkTenantRateLimit } = require("../rateLimit");
+          if (!checkTenantRateLimit(tenantId, "ingest-url", { max: 20 }).allowed) {
+            return { limited: true, error: "Customer usage limit reached. Please try again later." };
+          }
+          try {
+            const { ingestProductUrl } = require("../ads4now/urlIngest");
+            const product = await ingestProductUrl(String(url).trim(), { downloadImage: false });
+            return { ok: true, product, reviews: product.reviews || {} };
+          } catch (error: any) {
+            const msg = String(error?.message || "");
+            if (/not allowed|UnsafeUrl/i.test(msg)) {
+              return { ok: false, error: "That URL is not allowed." };
+            }
+            return { ok: false, error: "Could not read that product page." };
+          }
+        }
+      : undefined,
+    postEverythingPreview: isOwner
+      ? async ({ productInfo, marketplaces }: { productInfo: any; marketplaces: string[] }) => {
+          // Dry-run of the upload-page posting flow. Shares the page's
+          // post-everything budget. live is never offered here — live posts
+          // go through the propose_post_everything confirm card only.
+          const { checkTenantRateLimit } = require("../rateLimit");
+          if (!checkTenantRateLimit(tenantId, "post-everything", { max: 10 }).allowed) {
+            return { limited: true, error: "Customer usage limit reached. Please try again later." };
+          }
+          try {
+            const { runPostEverything } = require("../postEverything");
+            const out = await runPostEverything({ session: { tenantId, userId }, productInfo, marketplaces, live: false });
+            return out.json;
+          } catch (error: any) {
+            if (error?.statusCode === 402 || error?.name === "TrialExhaustedError") {
+              return { limited: true, error: error.message || "Customer usage limit reached. Please try again later." };
+            }
+            if (error?.statusCode === 403) {
+              return { ok: false, success: false, error: error.message };
+            }
+            return { ok: false, success: false, error: "The dry run failed. Please try again." };
           }
         }
       : undefined,

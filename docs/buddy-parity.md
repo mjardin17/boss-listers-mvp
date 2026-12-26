@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 198 | 68 | — | 46 | 84 |
+| Action routes in `pages/api/` | 198 | 72 | — | 46 | 80 |
 | Action routes in `app/api/` | 26 | 4 | — | 3 | 19 |
-| **Total action routes** | **224** | **72** | — | **49** | **103** |
+| **Total action routes** | **224** | **76** | — | **49** | **99** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **97** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **102** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`)
 - Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -22,7 +22,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
-| Step 2 | 9 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
+| Step 2 | 5 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 0 | Done — remove background / background picker / crop & brighten via `photo_background_remove`; StyleFrame render via `propose_styleframe_render` |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
@@ -279,16 +279,16 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/omni-lister/commercial-sites` | POST | `pages/api/omni-lister/commercial-sites.js` | MISSING (Step 3) — Render per-site local product commercials. |
 | `/api/omni-lister/copywrite` | POST | `pages/api/omni-lister/copywrite.js` | `omni_copywrite` — shared AIDA ad-copy + 5-scene commercial mission (OpenAI/OpenRouter, free template fallback); Buddy shares the page’s ai-copywrite budget; read-only. |
 | `/api/omni-lister/cut-commercials` | POST | `pages/api/omni-lister/cut-commercials.js` | MISSING (Step 3) — Cut/edit item or roundup commercials. |
-| `/api/omni-lister/ingest-url` | POST | `pages/api/omni-lister/ingest-url.js` | MISSING (Step 2) — Ingest product URL into omni-lister draft. |
+| `/api/omni-lister/ingest-url` | POST | `pages/api/omni-lister/ingest-url.js` | `omni_ingest_url` — shared SSRF-guarded https ingest (never downloads images); shares the page’s ingest-url max-20 budget; read-only. |
 | `/api/omni-lister/remove-bg` | POST | `pages/api/omni-lister/remove-bg.js` | `photo_background_remove` — free local cutout, optional generated background and crop/rotate/brightness/contrast edit; the original photo is never altered. |
-| `/api/omni-lister/save` | POST | `pages/api/omni-lister/save.js` | MISSING (Step 2) — Save omni-lister draft to inventory. |
+| `/api/omni-lister/save` | POST | `pages/api/omni-lister/save.js` | `omni_save_product` — shared `lib/omniSave.js`; unpublished inventory row; Confirm card required; previous row returned in the reply so it can be put back; blocked items refused. |
 | `/api/omni-lister/styleframe` | GET, POST | `pages/api/omni-lister/styleframe.js` | `propose_styleframe_render` — GET lists the six presets; render waits for one Confirm card and replaces only that preset’s previous keyframes (original photo and cutout untouched). |
 | `/api/orders/[id]` | GET, PATCH | `pages/api/orders/[id].js` | `orders_list`, `propose_order_update` |
 | `/api/outpost/checkout` | POST | `pages/api/outpost/checkout.js` | EXEMPT (checkout-public): Public guest buyer Stripe checkout on Jardins Outpost; customer-facing only. |
 | `/api/outpost/webhook` | POST | `pages/api/outpost/webhook.js` | EXEMPT (webhook): External Stripe webhook for Jardins Outpost; machine-to-machine only. |
 | `/api/post-check/retry` | POST | `pages/api/post-check/retry.js` | MISSING (Step 6) — Retry a failed marketplace post from Post Checker. |
 | `/api/post-check/run` | POST | `pages/api/post-check/run.js` | MISSING (Step 6) — Run Post Checker audit across channels. |
-| `/api/post-everything` | POST | `pages/api/post-everything.js` | MISSING (Step 2) — Multi-marketplace photo-to-listing publish flow. |
+| `/api/post-everything` | POST | `pages/api/post-everything.js` | `post_everything_preview` (dry run, every marketplace reports skipped; shares the post-everything max-10 budget) and `propose_post_everything` (Confirm card; live posts only after approval; blocked items refused) — shared `lib/postEverything.js`. |
 | `/api/research/card` | POST | `pages/api/research/card.js` | MISSING (Backlog) — Run trading card research lookup. |
 | `/api/research/draft` | POST | `pages/api/research/draft.js` | MISSING (Backlog) — Turn research result into a draft. |
 | `/api/research/market` | GET, POST | `pages/api/research/market.js` | MISSING (Backlog) — Run market research scan. |
@@ -325,7 +325,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/store-return/signup` | POST | `pages/api/store-return/signup.js` | EXEMPT (checkout-public): Public buyer loyalty signup form; customer-facing only. |
 | `/api/store-return/site-coupon` | POST | `pages/api/store-return/site-coupon.js` | MISSING (Backlog) — Activate same-site return coupon. |
 | `/api/store-return/unsubscribe` | GET, POST | `pages/api/store-return/unsubscribe.js` | EXEMPT (checkout-public): Public buyer email unsubscribe endpoint; customer-facing only. |
-| `/api/storefronts/action` | POST | `pages/api/storefronts/action.js` | MISSING (Step 2) — Publish or end a specific eBay offer. |
+| `/api/storefronts/action` | POST | `pages/api/storefronts/action.js` | `propose_storefront_action` — owner-only eBay offer publish/end; Confirm card required; phrase supplied server-side; blocked-item re-check before the change; shared `lib/storefrontAction.js`. |
 | `/api/tcgplayer/import` | GET, POST | `pages/api/tcgplayer/import.js` | MISSING (Backlog) — Import a TCGplayer CSV export. |
 | `/api/tcgplayer/upload-file` | GET, POST | `pages/api/tcgplayer/upload-file.js` | MISSING (Backlog) — Build TCGplayer Seller Portal upload CSV. |
 | `/api/uploads/image` | POST | `pages/api/uploads/image.js` | `propose_add_draft_photos` |
@@ -485,6 +485,11 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `omni_analyze` -> covers `/api/omni-lister/analyze`; shared universal free-first product analyzer (local Ollama, then OpenRouter free tier, then Anthropic only when the server key is set); shares the page’s ai-analyze budget; read-only
 - `omni_copywrite` -> covers `/api/omni-lister/copywrite`; shared AIDA ad copy + 5-scene commercial mission with creative variants (OpenAI/OpenRouter, free template fallback); shares the page’s ai-copywrite budget; posts nothing
 - `reseller_scan` -> covers `/api/analyze`, `/api/scan`; shared App Router reseller scan pipeline forced into dryRun preview — no photo stored, no public URL, no listing or inventory row; up to 5 photos (JPEG/PNG/WEBP, 12MB each) or a UPC/EAN; shares the ai-analyze budget; read-only
+- `omni_ingest_url` -> covers `/api/omni-lister/ingest-url`; shared SSRF-guarded URL ingest (https-only); never downloads images; shares the page’s ingest-url max-20 budget; read-only
+- `omni_save_product` -> covers `/api/omni-lister/save`; saves an unpublished inventory row via the shared core; Confirm card required; when an existing row with the SKU is replaced, its previous values are returned in the confirmation; blocked items refused
+- `post_everything_preview` -> covers `/api/post-everything` (dry run); every marketplace reports “skipped”; shares the page’s post-everything max-10 budget; nothing posted, hosted, written or charged
+- `propose_post_everything` -> covers `/api/post-everything` (live); Confirm card required before any real listing is created; blocked items refused; the post checker verifies outcomes afterward
+- `propose_storefront_action` -> covers `/api/storefronts/action`; owner-only eBay offer publish/end; Confirm card required; the confirm phrase is supplied server-side never from chat; blocked-item re-check before the change
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

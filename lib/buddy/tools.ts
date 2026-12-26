@@ -36,6 +36,8 @@ import { paidOrder, waitsToShip } from "../ads/brain";
 import { estimateShippingRisk } from "../liveMarket/shippingRiskModel";
 import { generateText as routerGenerateText } from "../assistant/providerRouter";
 const { readLoungeActivity } = require("./loungeActivity");
+const { PLATFORM_FOR } = require("../postEverythingPlan");
+const POST_EVERYTHING_IDS: string[] = Object.keys(PLATFORM_FOR);
 const { writeSpokenScript } = require("../voiceScriptWriter");
 const { synthesizeVoiceover } = require("../freeVoice");
 const { buildTimedCaptions } = require("../captions");
@@ -215,6 +217,93 @@ function rejectedNonOwnerPrice(priceSource: unknown): string | null {
   return null;
 }
 
+const PHOTO_DATA_URL_FULL_RE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const SAVE_SKU_RE = /^[A-Za-z0-9._-]{1,60}$/;
+const OFFER_ID_RE = /^\d{6,20}$/;
+
+function parseOmniSaveProductArgs(a: any): { product?: any; error?: string } {
+  const raw = a && typeof a === "object" ? a : {};
+  const p = raw.product && typeof raw.product === "object" ? raw.product : raw;
+  const title = String(p.title || "").trim();
+  if (!title) return { error: 'Tell me the product title, for example {"title":"Nike Hoodie Black L","price":32}.' };
+  if (title.length > 300) return { error: "The title must be 300 characters or fewer." };
+  const out: any = { title };
+  if (p.price != null && p.price !== "") {
+    const price = Number(p.price);
+    if (!Number.isFinite(price) || price < 0) return { error: "Price must be a number of 0 or more." };
+    out.price = Math.round(price * 100) / 100;
+  }
+  for (const [key, max] of [["description", 20000], ["brand", 200], ["condition", 60], ["materials", 1000], ["care_instructions", 1000]] as Array<[string, number]>) {
+    if (p[key] != null) out[key] = String(p[key]).slice(0, max);
+  }
+  if (p.sku != null) {
+    const sku = String(p.sku).trim();
+    if (!SAVE_SKU_RE.test(sku)) return { error: "SKU may use letters, numbers, dots, dashes and underscores only (up to 60)." };
+    out.sku = sku;
+  }
+  if (p.image_url != null) {
+    const imageUrl = String(p.image_url);
+    const isHttp = /^https?:\/\//i.test(imageUrl);
+    const isData = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageUrl);
+    if (!isHttp && !isData) return { error: "image_url must be an https link or an inlined data:image/png|jpeg|webp URL." };
+    if (isData && imageUrl.length > 17 * 1024 * 1024) return { error: "Inline image is too large (12 MB at most)." };
+    out.image_url = imageUrl;
+  }
+  if (p.quantity_available != null || p.quantity != null) {
+    const q = parseInt(String(p.quantity_available ?? p.quantity), 10);
+    if (!Number.isFinite(q) || q < 0) return { error: "quantity must be a whole number of 0 or more." };
+    out.quantity_available = q;
+  }
+  const meta = p.metadata ?? p.card_metadata;
+  if (meta != null) {
+    if (Array.isArray(meta) || typeof meta !== "object") return { error: "metadata must be an object (for example card numbers and set)." };
+    if (JSON.stringify(meta).length > 4000) return { error: "metadata is too large (4,000 characters of JSON at most)." };
+    out.metadata = meta;
+  }
+  return { product: out };
+}
+
+function parsePostEverythingArgs(a: any): { productInfo?: any; marketplaces?: string[]; photoDataUrl?: string; error?: string } {
+  const raw = a && typeof a === "object" ? a : {};
+  const p = raw.productInfo && typeof raw.productInfo === "object" ? raw.productInfo : raw;
+  const title = String(p.title || "").trim();
+  if (!title) return { error: 'Give me a productInfo with a title, for example {"productInfo":{"title":"Nike Hoodie Black L","price":32},"marketplaces":["ebay","etsy"]}.' };
+  if (title.length > 200) return { error: "Title must be 200 characters or fewer." };
+  const info: any = { title };
+  if (p.description != null) info.description = String(p.description).slice(0, 5000);
+  if (p.price != null && p.price !== "") {
+    const n = Number(p.price);
+    if (!Number.isFinite(n) || n < 0) return { error: "Price must be a number of 0 or more." };
+    info.price = Math.round(n * 100) / 100;
+  }
+  if (p.condition != null) info.condition = String(p.condition).slice(0, 60);
+  if (p.id != null) {
+    const id = String(p.id).trim();
+    if (id && !/^[A-Za-z0-9._-]{3,60}$/.test(id)) return { error: "productInfo.id must be 3-60 letters, digits, dots, dashes or underscores (used as the SKU)." };
+    if (id) info.id = id;
+  }
+  const list = Array.isArray(raw.marketplaces) ? raw.marketplaces : [];
+  if (!list.length) return { error: 'Choose at least one marketplace, for example ["ebay","facebook","etsy"].' };
+  if (list.length > 30) return { error: "At most 30 marketplaces at a time." };
+  const bad: string[] = [];
+  const seen = new Set<string>();
+  for (const m of list) {
+    const id = String(m || "").trim().toLowerCase();
+    if (!POST_EVERYTHING_IDS.includes(id)) bad.push(String(m));
+    else seen.add(id);
+  }
+  if (bad.length) return { error: `Not supported: ${bad.slice(0, 5).join(", ")}. Supported ids: ${POST_EVERYTHING_IDS.join(", ")}.` };
+  let photoDataUrl: string | undefined;
+  const rawPhoto = raw.photoDataUrl ?? raw.photo;
+  if (rawPhoto != null) {
+    const v = String(rawPhoto);
+    if (!PHOTO_DATA_URL_FULL_RE.test(v)) return { error: "photo must be a data URL of a JPEG, PNG, WebP or GIF image." };
+    if (v.length > 17 * 1024 * 1024) return { error: "Inline photo is too large (12 MB at most)." };
+    photoDataUrl = v;
+  }
+  return { productInfo: info, marketplaces: [...seen], photoDataUrl };
+}
+
 export type BuddyDeps = {
   tenantId?: string;
   listProducts: () => Promise<Product[]>;
@@ -375,6 +464,10 @@ export type BuddyDeps = {
   omniCopywrite?: (input: { name: string; description?: string; price?: number | string; sku?: string; image_url?: string | null; cutout_url?: string | null; reviews?: any; variantIndex?: number; aspect?: string }) => Promise<any>;
   /** Full reseller scan via the shared pipeline (dryRun — stores nothing) shared with /api/analyze and /api/scan. */
   resellerScan?: (input: { photos: Array<{ imageBase64: string; mediaType?: string; fileName?: string }>; barcode?: string; titleHint?: string }) => Promise<any>;
+  /** Omni-Lister URL ingest (read-only; never downloads images) shared with /api/omni-lister/ingest-url. */
+  omniIngestUrl?: (input: { url: string }) => Promise<any>;
+  /** Post-everything dry-run preview shared with /api/post-everything. Live posting happens only via a confirm card. */
+  postEverythingPreview?: (input: { productInfo: any; marketplaces: string[] }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -391,6 +484,9 @@ export type ProposedAction =
     }
   | { type: "open_listing_photo"; sku: string; summary: string }
   | { type: "post_listing"; sku: string; title: string; platforms: string[]; summary: string }
+  | { type: "omni_save_product"; product: any; summary: string }
+  | { type: "post_everything_live"; product: any; marketplaces: string[]; photoDataUrl?: string; summary: string }
+  | { type: "storefront_offer_action"; action: "publish" | "end"; offerId: string; summary: string }
   | {
       type: "store_edit";
       sku: string;
@@ -698,6 +794,11 @@ export const BUDDY_TOOL_NAMES = [
   "omni_analyze",
   "omni_copywrite",
   "reseller_scan",
+  "omni_ingest_url",
+  "omni_save_product",
+  "post_everything_preview",
+  "propose_post_everything",
+  "propose_storefront_action",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -830,6 +931,11 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   omni_analyze: ["/api/omni-lister/analyze"],
   omni_copywrite: ["/api/omni-lister/copywrite"],
   reseller_scan: ["/api/analyze", "/api/scan"],
+  omni_ingest_url: ["/api/omni-lister/ingest-url"],
+  omni_save_product: ["/api/omni-lister/save"],
+  post_everything_preview: ["/api/post-everything"],
+  propose_post_everything: ["/api/post-everything"],
+  propose_storefront_action: ["/api/storefronts/action"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -930,6 +1036,11 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - omni_analyze {"type":"image|text","query":"optional text/ASIN","imageBase64":"optional","imageMediaType":"optional image/jpeg"} : universal free-first product analyzer (local Ollama, then OpenRouter, then Anthropic only if the server key is set) — the same code the Omni-Lister page runs (/api/omni-lister/analyze). Shares the page’s ai-analyze budget. Nothing is saved, stored or posted.
 - omni_copywrite {"name":"Product","description":"...","price":0,"sku":"...","variantIndex":0,"aspect":"9:16"} : AIDA direct-response ad copy and the 5-scene commercial mission with creative variants — the same code the Omni-Lister page runs (/api/omni-lister/copywrite). Free template fallback; writes nothing, posts nothing. Shares the page’s ai-copywrite budget.
 - reseller_scan {"photos":[{"imageBase64":"...","mediaType":"image/jpeg","fileName":"front.jpg"}],"barcode":"optional UPC/EAN","titleHint":"optional"} : the full reseller scan pipeline (vision reads the photo, falls back to heuristics; same code as POST /api/analyze and /api/scan). Runs in preview mode — no photo is stored, no public URL is created, no listing or inventory row is written. Up to 5 photos, 12MB each, JPEG/PNG/WEBP only. Nothing is saved, stored or posted.
+- omni_ingest_url {"url":"https://product-page-url"} : fetch a public product page (https-only, SSRF-guarded) and return its real title, price, brand, image link and reviews — the same ingest the Omni-Lister page uses (/api/omni-lister/ingest-url). Never guesses missing fields; never downloads images. Shares the page’s ingest-url budget. Nothing is saved, stored or posted.
+- omni_save_product {"title":"...","price":0,"description":"...","brand":"...","sku":"...","image_url":"...","condition":"new","quantity_available":1,"metadata":{}} : save an Omni-Lister product to your inventory as an UNPUBLISHED draft — needs your Confirm card. If a row already exists for the SKU it is replaced and the previous values are shown in the confirmation so they can be put back. Blocked items are refused.
+- post_everything_preview {"productInfo":{"title":"...","price":0,"id":"..."},"marketplaces":["ebay","etsy"]} : dry run of the upload-page flow (/api/post-everything). Every marketplace reports "skipped" — nothing is posted, hosted, written or charged. Same marketplace ids as the page.
+- propose_post_everything {"productInfo":{"title":"...","price":0,"id":"..."},"marketplaces":["ebay","etsy"],"photoDataUrl":"optional data URL"} : prepare a LIVE post to real marketplaces for your Confirm card. Nothing happens until you tap Confirm; blocked items are refused; posting can’t be undone from here (the post checker verifies what went up).
+- propose_storefront_action {"action":"publish|end","offerId":"numeric eBay offer id"} : prepare an eBay offer change (publish live, or end/withdraw) for your Confirm card. Owner only — uses the shared platform eBay account. Nothing happens until you tap Confirm.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -4558,6 +4669,107 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       const status = Number.isInteger(e?.status) ? Number(e.status) : 500;
       return { result: { ok: false, error: status < 500 ? e.message : "The scan failed. Please try again." } };
     }
+  }
+  if (name === "omni_ingest_url") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const url = String(a.url || "").trim();
+    if (!url || url.length > 2048) {
+      return { result: { error: "Give me the product page URL (up to 2048 characters)." } };
+    }
+    if (!deps.omniIngestUrl) {
+      return { result: { error: "URL ingest is not available right now." } };
+    }
+    try {
+      const out = await deps.omniIngestUrl({ url });
+      if (out?.limited) return { result: { available: false, error: out.error || "Customer usage limit reached. Please try again later." } };
+      if (!out?.ok) return { result: { ok: false, error: out?.error || "Could not read that product page." } };
+      return { result: { ok: true, product: out.product, reviews: out.reviews || {}, note: "Pulled from the live product page — nothing guessed, nothing downloaded, nothing saved, stored or posted." } };
+    } catch {
+      return { result: { ok: false, error: "Could not read that product page." } };
+    }
+  }
+  if (name === "omni_save_product") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const parsed = parseOmniSaveProductArgs(a);
+    if (parsed.error) return { result: { error: parsed.error } };
+    const product = parsed.product;
+    if (isBlockedItem(product)) return { result: { error: "This item can't be listed or saved from Boss Listers." } };
+    const price = typeof product.price === "number" ? product.price : 0;
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Nothing is in inventory until he confirms; if a row with this SKU already exists, its current values come back with the confirmation so they can be put back." },
+      action: {
+        type: "omni_save_product",
+        product,
+        summary: `Save "${product.title}" to your BossListers inventory as an unpublished draft (sku ${product.sku || "auto-generated"}, $${price.toFixed(2)}). Replaces any existing row with this SKU — previous values are kept.`,
+      },
+    };
+  }
+  if (name === "post_everything_preview") {
+    const parsed = parsePostEverythingArgs(a);
+    if (parsed.error) return { result: { error: parsed.error } };
+    const productInfo = parsed.productInfo!;
+    const marketplaces = parsed.marketplaces!;
+    if (isBlockedItem({ ...productInfo, sku: productInfo.id })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    if (!deps.postEverythingPreview) {
+      return { result: { error: "The posting preview is not available right now." } };
+    }
+    try {
+      const out = await deps.postEverythingPreview({ productInfo, marketplaces });
+      if (out?.limited) return { result: { available: false, error: out.error || "Customer usage limit reached. Please try again later." } };
+      return { result: { ok: true, dryRun: true, sku: out?.sku, results: out?.results, note: "Dry run — every marketplace reports “skipped”; nothing was posted, hosted, written or charged. Ask me to propose the live post when you are ready." } };
+    } catch {
+      return { result: { ok: false, error: "The dry run failed. Please try again." } };
+    }
+  }
+  if (name === "propose_post_everything") {
+    const parsed = parsePostEverythingArgs(a);
+    if (parsed.error) return { result: { error: parsed.error } };
+    const productInfo = parsed.productInfo!;
+    const marketplaces = parsed.marketplaces!;
+    if (isBlockedItem({ ...productInfo, sku: productInfo.id })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Real listings are attempted only after he confirms — and only where a platform accepts them." },
+      action: {
+        type: "post_everything_live",
+        product: productInfo,
+        marketplaces,
+        photoDataUrl: parsed.photoDataUrl,
+        summary: `Post "${productInfo.title}" live to ${marketplaces.join(", ")}. Real listings will be created where each platform accepts them; blocked items are refused; posting can't be undone from here (the post checker verifies what went up).`,
+      },
+    };
+  }
+  if (name === "propose_storefront_action") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const action = String(a.action || "").trim().toLowerCase();
+    if (action !== "publish" && action !== "end") {
+      return { result: { error: 'Pick action "publish" (put the offer live) or "end" (withdraw it).' } };
+    }
+    const offerId = String(a.offerId || "").trim();
+    if (!OFFER_ID_RE.test(offerId)) {
+      return { result: { error: "offerId must be the numeric eBay offer id (6 to 20 digits)." } };
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The eBay offer changes only after he confirms. Owner only — this uses the shared platform eBay account." },
+      action: {
+        type: "storefront_offer_action",
+        action: action as "publish" | "end",
+        offerId,
+        summary: action === "publish" ? `PUBLISH eBay offer ${offerId} live` : `END (withdraw) eBay offer ${offerId} — it stops selling on eBay`,
+      },
+    };
   }
   if (name === "bundle_suggestions") {
     const products = (await deps.listProducts())

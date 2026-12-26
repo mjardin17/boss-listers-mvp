@@ -12,7 +12,8 @@ test("a post-everything dry run does not host a photo or write inventory", () =>
   assert.deepEqual(planPostEverything({}), { live: false, hostPhoto: false, writeInventory: false });
   assert.deepEqual(planPostEverything({ confirmLive: "yes" }), { live: false, hostPhoto: false, writeInventory: false });
   assert.deepEqual(planPostEverything({ confirmLive: "PUBLISH_LIVE" }), { live: true, hostPhoto: true, writeInventory: true });
-  const src = fs.readFileSync(path.join(__dirname, "../pages/api/post-everything.js"), "utf8");
+  // The posting logic now lives in the shared core (lib/postEverything.js); the route is a thin wrapper.
+  const src = fs.readFileSync(path.join(__dirname, "../lib/postEverything.js"), "utf8");
   assert.match(src, /plan\.hostPhoto/);
   assert.match(src, /plan\.writeInventory/);
   assert.match(src, /if \(plan\.writeInventory\)/);

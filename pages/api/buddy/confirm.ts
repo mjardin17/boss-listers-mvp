@@ -32,7 +32,8 @@ import { validMargin } from "../../../lib/buddy/repricing";
 
 const { requireSession } = require("../../../lib/requireSession");
 const { findBlockedListing, assertListable } = require("../../../lib/listingGuards");
-const { gateTrialAction, recordTrialAction } = require("../../../lib/trial/trialGate");
+const { gateTrialAction, recordTrialAction, assertTrialAvailable } = require("../../../lib/trial/trialGate");
+const { PLAN_CHOICES } = require("../../../lib/trial/trialPolicy");
 const { recordOutcome, recordFailureRule } = require("../../../lib/buddy/memory");
 const {
   getStockItem,
@@ -1856,6 +1857,108 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ([p, r]: [string, any]) => `${p}: ${r?.success ? "live" : r?.error || "did not post"}`,
       );
       return res.status(status).json({ ...json, message: lines.join("; ") || json.error });
+    }
+    if (action?.type === "omni_save_product") {
+      // Shared with /api/omni-lister/save — unpublished inventory row, and the
+      // previous row comes back with this reply when one was replaced.
+      const rawProduct = action.product && typeof action.product === "object" ? action.product : {};
+      const product: any = { ...rawProduct };
+      const title = String(product.title || "").trim().slice(0, 300);
+      if (!title) return res.status(400).json({ ok: false, error: "A product title is required." });
+      product.title = title;
+      if (product.price != null) {
+        const price = Number(product.price);
+        if (!Number.isFinite(price) || price < 0) return res.status(400).json({ ok: false, error: "Price must be a number of 0 or more." });
+        product.price = Math.round(price * 100) / 100;
+      } else {
+        product.price = 0;
+      }
+      try {
+        assertListable(product);
+      } catch (err: any) {
+        return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+      }
+      try {
+        await assertTrialAvailable(session, "draft");
+      } catch (err: any) {
+        if (err?.statusCode === 402) return res.status(402).json({ ok: false, error: err.message, trial: err.trial, plans: PLAN_CHOICES });
+        throw err;
+      }
+      const { saveOmniListerProduct } = require("../../../lib/omniSave");
+      const out: any = await saveOmniListerProduct({ session, product, body: {} });
+      if (!out.ok) return res.status(out.status || 500).json(out.json);
+      const sku = out.json?.sku || product.sku;
+      try {
+        await recordTrialAction(session, "draft", sku);
+      } catch {
+        // never fail the save because the meter could not be written
+      }
+      const prev = out.json?.previous;
+      const message = prev
+        ? `Saved "${title}" to inventory (sku ${sku}). Replaced the previous row — was: "${prev.title}" at $${Number(prev.price || 0).toFixed(2)}, status ${prev.status || "unknown"}${prev.published ? ", published" : ", unpublished"}. Those values are in this reply if you want them back.`
+        : `Saved "${title}" to inventory (sku ${sku}) as an unpublished draft.`;
+      return res.status(200).json({ ok: true, message, product: out.json?.product || null, previous: prev || null, sku });
+    }
+    if (action?.type === "post_everything_live") {
+      // Same budget the page enforces per tenant (max 10 / window).
+      const { checkTenantRateLimit } = require("../../../lib/rateLimit");
+      if (!checkTenantRateLimit(session.tenantId, "post-everything", { max: 10 }).allowed) {
+        return res.status(429).json({ ok: false, success: false, error: "Customer usage limit reached. Please try again later." });
+      }
+      const title = String(action.product?.title || "").trim().slice(0, 200);
+      if (!title) return res.status(400).json({ ok: false, success: false, error: "A product title is required." });
+      const price = Number(action.product?.price);
+      const productInfo: any = {
+        title,
+        description: String(action.product?.description || "").slice(0, 5000),
+        price: Number.isFinite(price) && price >= 0 ? price : 0,
+        condition: action.product?.condition ? String(action.product.condition).slice(0, 60) : null,
+      };
+      if (action.product?.id && /^[A-Za-z0-9._-]{3,60}$/.test(String(action.product.id))) productInfo.id = String(action.product.id);
+      const { PLATFORM_FOR } = require("../../../lib/postEverythingPlan");
+      const allowed = new Set(Object.keys(PLATFORM_FOR));
+      const seen = new Set<string>();
+      for (const m of Array.isArray(action.marketplaces) ? action.marketplaces : []) {
+        const id = String(m || "").trim().toLowerCase();
+        if (allowed.has(id)) seen.add(id);
+      }
+      if (seen.size === 0) return res.status(400).json({ ok: false, success: false, error: "Pick at least one supported marketplace." });
+      const photo =
+        typeof action.photoDataUrl === "string" &&
+        /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(action.photoDataUrl) &&
+        action.photoDataUrl.length <= 17 * 1024 * 1024
+          ? action.photoDataUrl
+          : undefined;
+      try {
+        assertListable({ ...productInfo, sku: productInfo.id });
+      } catch (err: any) {
+        return res.status(err.statusCode || 403).json({ ok: false, success: false, error: err.message });
+      }
+      const { runPostEverything } = require("../../../lib/postEverything");
+      try {
+        // Live posting is implied by the confirmed card — never by a request field.
+        const out = await runPostEverything({ session, productInfo, marketplaces: [...seen], photo, live: true });
+        return res.status(out.status).json(out.json);
+      } catch (err: any) {
+        if (err?.statusCode === 402 || err?.name === "TrialExhaustedError") {
+          return res.status(402).json({ ok: false, success: false, error: err.message, trial: err.trial, plans: PLAN_CHOICES });
+        }
+        throw err;
+      }
+    }
+    if (action?.type === "storefront_offer_action") {
+      // Owner-only, like the page: this spends the shared platform eBay account.
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const offerAction = action.action === "publish" || action.action === "end" ? action.action : null;
+      if (!offerAction) return res.status(400).json({ ok: false, error: 'Unknown action. Use "publish" or "end".' });
+      const offerId = String(action.offerId || "").trim();
+      if (!/^\d{6,20}$/.test(offerId)) return res.status(400).json({ ok: false, error: "Bad offer id." });
+      const { actOnEbayOffer, PHRASES } = require("../../../lib/storefrontAction");
+      // The confirmed card is the proof of approval — the phrase is supplied
+      // server-side, never from chat.
+      const out = await actOnEbayOffer({ action: offerAction, offerId, confirm: PHRASES[offerAction] });
+      return res.status(out.status).json(out.json);
     }
     return res.status(400).json({ ok: false, error: "I don't know that action." });
   } catch (error: unknown) {
