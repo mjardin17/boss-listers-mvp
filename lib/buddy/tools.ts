@@ -369,6 +369,12 @@ export type BuddyDeps = {
   analyzeProductPhoto?: (input: { imageBase64: string; imageMediaType: string }) => Promise<any>;
   /** Paid photo -> ProductInfo extraction shared with /api/extract-from-photo. */
   extractProductFromPhoto?: (input: { imageBase64: string; imageMediaType: string }) => Promise<any>;
+  /** Universal product analyzer (free-first) shared with /api/omni-lister/analyze. */
+  omniAnalyze?: (input: { type: string; query?: string; imageBase64?: string; imageMediaType?: string }) => Promise<any>;
+  /** AIDA ad copy + commercial mission shared with /api/omni-lister/copywrite. Never posts. */
+  omniCopywrite?: (input: { name: string; description?: string; price?: number | string; sku?: string; image_url?: string | null; cutout_url?: string | null; reviews?: any; variantIndex?: number; aspect?: string }) => Promise<any>;
+  /** Full reseller scan via the shared pipeline (dryRun — stores nothing) shared with /api/analyze and /api/scan. */
+  resellerScan?: (input: { photos: Array<{ imageBase64: string; mediaType?: string; fileName?: string }>; barcode?: string; titleHint?: string }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -689,6 +695,9 @@ export const BUDDY_TOOL_NAMES = [
   "variation_photos_preview",
   "analyze_product_photo",
   "extract_product_from_photo",
+  "omni_analyze",
+  "omni_copywrite",
+  "reseller_scan",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -818,6 +827,9 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   variation_photos_preview: ["/api/buddy/variation"],
   analyze_product_photo: ["/api/inventory/analyze-product-image"],
   extract_product_from_photo: ["/api/extract-from-photo"],
+  omni_analyze: ["/api/omni-lister/analyze"],
+  omni_copywrite: ["/api/omni-lister/copywrite"],
+  reseller_scan: ["/api/analyze", "/api/scan"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -915,6 +927,9 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - variation_photos_preview {"action":"analyze_chunk|suggest|group|edit","photos":[{"imageBase64":"...","mediaType":"...","index":0}],"startIndex":0,"analyses":[...],"draft":{...},"instruction":"...","correction":"..."} : analyze and group a stack of item photos into a variation-listing draft preview — the same code as the chat photo stack (/api/buddy/variation). Free providers only (paid models held). Up to 50 photos per batch, 8 per chunk. Nothing is saved or posted; variation posting is not offered here.
 - analyze_product_photo {"imageBase64":"...","imageMediaType":"jpeg|png|gif|webp"} : Claude vision reads a product photo into product fields (title, condition, brand, sizes, materials, care, UPC, quantity) plus web lookup when unsure and sold/listed prices — the same code the Add-product page runs (/api/inventory/analyze-product-image). Spends paid Anthropic credits; only when Josh asks, sharing the ai-analyze budget with the page. Nothing is saved or posted.
 - extract_product_from_photo {"imageBase64":"...","imageMediaType":"jpeg|png|gif|webp"} : fast paid Claude read of one photo into a validated ProductInfo (title, description, category, condition, price, key features, tags) — the same code the photo capture flow runs (//api/extract-from-photo). Spends paid Anthropic credits; only when Josh asks. Nothing is saved or posted.
+- omni_analyze {"type":"image|text","query":"optional text/ASIN","imageBase64":"optional","imageMediaType":"optional image/jpeg"} : universal free-first product analyzer (local Ollama, then OpenRouter, then Anthropic only if the server key is set) — the same code the Omni-Lister page runs (/api/omni-lister/analyze). Shares the page’s ai-analyze budget. Nothing is saved, stored or posted.
+- omni_copywrite {"name":"Product","description":"...","price":0,"sku":"...","variantIndex":0,"aspect":"9:16"} : AIDA direct-response ad copy and the 5-scene commercial mission with creative variants — the same code the Omni-Lister page runs (/api/omni-lister/copywrite). Free template fallback; writes nothing, posts nothing. Shares the page’s ai-copywrite budget.
+- reseller_scan {"photos":[{"imageBase64":"...","mediaType":"image/jpeg","fileName":"front.jpg"}],"barcode":"optional UPC/EAN","titleHint":"optional"} : the full reseller scan pipeline (vision reads the photo, falls back to heuristics; same code as POST /api/analyze and /api/scan). Runs in preview mode — no photo is stored, no public URL is created, no listing or inventory row is written. Up to 5 photos, 12MB each, JPEG/PNG/WEBP only. Nothing is saved, stored or posted.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -4451,6 +4466,97 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       return { result: out && out.ok ? { ...out, note: "Read-only extraction — nothing was saved. Spends paid Anthropic credits only when Josh asks." } : { ok: false, error: out?.error || "Failed to extract product information." } };
     } catch (e: any) {
       return { result: { ok: false, error: e?.message || "Failed to extract product information." } };
+    }
+  }
+  if (name === "omni_analyze") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const type = String(a.type || "").trim().toLowerCase();
+    if (!["image", "text"].includes(type)) {
+      return { result: { error: 'Use type "image" with imageBase64, or type "text" with a query.' } };
+    }
+    if (!deps.omniAnalyze) {
+      return { result: { error: "Product analysis is not available right now." } };
+    }
+    try {
+      const out = await deps.omniAnalyze({
+        type,
+        query: a.query != null ? String(a.query) : undefined,
+        imageBase64: a.imageBase64 != null ? String(a.imageBase64) : undefined,
+        imageMediaType: a.imageMediaType != null ? String(a.imageMediaType) : undefined,
+      });
+      if (out && out.ok) return { result: { ...out, note: "Read-only analysis from the shared Omni-Lister analyzer — nothing was saved, stored or posted." } };
+      return { result: out && out.limited ? { available: false, error: out.error || "Customer usage limit reached. Please try again later." } : { ok: false, error: out?.error || "Product analysis failed. Please try again." } };
+    } catch {
+      return { result: { ok: false, error: "Product analysis failed. Please try again." } };
+    }
+  }
+  if (name === "omni_copywrite") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const name = String(a.name || "").trim();
+    if (!name) {
+      return { result: { error: 'Tell me the product name (for example {"name":"Nike Hoodie Black L"}).' } };
+    }
+    if (!deps.omniCopywrite) {
+      return { result: { error: "Ad copy generation is not available right now." } };
+    }
+    const price = a.price == null || a.price === "" ? 0 : Number(a.price);
+    try {
+      const out = await deps.omniCopywrite({
+        name: name.slice(0, 200),
+        description: a.description != null ? String(a.description).slice(0, 2000) : "",
+        price: Number.isFinite(price) ? price : 0,
+        sku: a.sku != null ? String(a.sku).slice(0, 64) : "SKU-ITEM",
+        image_url: a.image_url != null ? String(a.image_url).slice(0, 2000) : null,
+        cutout_url: a.cutout_url != null ? String(a.cutout_url).slice(0, 2000) : null,
+        reviews: a.reviews && typeof a.reviews === "object" ? a.reviews : {},
+        variantIndex: Number.isInteger(a.variantIndex) ? Number(a.variantIndex) : 0,
+        aspect: a.aspect != null ? String(a.aspect) : "9:16",
+      });
+      if (out && out.ok) return { result: { ...out, note: "Ad copy and commercial mission only — nothing is posted, and nothing was stored." } };
+      return { result: out && out.limited ? { available: false, error: out.error || "Customer usage limit reached. Please try again later." } : { ok: false, error: out?.error || "Failed to generate ad copy." } };
+    } catch {
+      return { result: { ok: false, error: "Failed to generate ad copy and commercial mission." } };
+    }
+  }
+  if (name === "reseller_scan") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    if (!deps.resellerScan) {
+      return { result: { error: "The scan pipeline is not available right now." } };
+    }
+    const photos = Array.isArray(a.photos)
+      ? a.photos
+          .filter((p: any) => p && typeof p.imageBase64 === "string" && p.imageBase64)
+          .slice(0, 5)
+          .map((p: any, i: number) => ({
+            imageBase64: String(p.imageBase64),
+            mediaType: p.mediaType != null ? String(p.mediaType) : "image/jpeg",
+            fileName: p.fileName != null ? String(p.fileName).slice(-80) : `scan-${i + 1}.jpg`,
+          }))
+      : [];
+    const barcode = a.barcode != null ? String(a.barcode).replace(/\D/g, "").slice(0, 14) : "";
+    if (!photos.length && !barcode) {
+      return { result: { error: "Send photos as an array of {imageBase64, mediaType, fileName}, or a barcode." } };
+    }
+    try {
+      const out = await deps.resellerScan({
+        photos,
+        barcode: barcode || undefined,
+        titleHint: a.titleHint != null ? String(a.titleHint).slice(0, 200) : undefined,
+      });
+      if (out && out.limited) return { result: { available: false, error: out.error || "Customer usage limit reached. Please try again later." } };
+      return { result: { ok: out?.ok !== false, scan: out, note: "Preview scan only — no photo was stored, no public URL was created, and no listing or inventory row was written." } };
+    } catch (e: any) {
+      const status = Number.isInteger(e?.status) ? Number(e.status) : 500;
+      return { result: { ok: false, error: status < 500 ? e.message : "The scan failed. Please try again." } };
     }
   }
   if (name === "bundle_suggestions") {

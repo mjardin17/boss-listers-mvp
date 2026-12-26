@@ -3,6 +3,7 @@
 
 import type { BuddyDeps } from "./tools";
 import { extractJson, generateText } from "../assistant/providerRouter";
+import { resellerScan as resellerScanLib } from "../resellerScan";
 import { listItems } from "../intake/store";
 import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
@@ -814,6 +815,58 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
             return { ok: true, data };
           } catch (error: any) {
             return { ok: false, error: error?.message || "Failed to extract product information" };
+          }
+        }
+      : undefined,
+    omniAnalyze: isOwner
+      ? async ({ type, query, imageBase64, imageMediaType }: { type: string; query?: string; imageBase64?: string; imageMediaType?: string }) => {
+          // The Omni-Lister analyzer (free-first). Shares the page's ai-analyze budget.
+          const { checkTenantRateLimit } = require("../rateLimit");
+          if (!checkTenantRateLimit(tenantId, "ai-analyze", { max: 20 }).allowed) {
+            return { limited: true, error: "Customer usage limit reached. Please try again later." };
+          }
+          try {
+            return await require("../omniAnalyze").omniAnalyze({ type, query, imageBase64, imageMediaType });
+          } catch (error: any) {
+            const status = Number.isInteger(error?.status) ? Number(error.status) : 500;
+            return { ok: false, error: status < 500 ? error.message : "Product analysis failed. Please try again." };
+          }
+        }
+      : undefined,
+    omniCopywrite: isOwner
+      ? async ({ name, description, price, sku, image_url, cutout_url, reviews, variantIndex, aspect }: { name: string; description?: string; price?: number | string; sku?: string; image_url?: string | null; cutout_url?: string | null; reviews?: any; variantIndex?: number; aspect?: string }) => {
+          // The Omni-Lister ad-copy flow. Shares the page's ai-copywrite budget.
+          const { checkTenantRateLimit } = require("../rateLimit");
+          if (!checkTenantRateLimit(tenantId, "ai-copywrite", { max: 20 }).allowed) {
+            return { limited: true, error: "Customer usage limit reached. Please try again later." };
+          }
+          const { writeCopy } = require("../ads4now/copywriter");
+          const { createCommercialMission } = require("../ads4now/commercialMission");
+          const priceNum = typeof price === "number" ? price : parseFloat(String(price)) || 0;
+          const brief = await writeCopy({ name, description, price: priceNum, reviews });
+          const mission = createCommercialMission(
+            { title: name, description, price: priceNum, sku, image_url, cutout_url, reviews },
+            brief,
+            { hookVariantIndex: variantIndex || 0, aspect },
+          );
+          return { ok: true, brief, mission, source: brief.source || "template" };
+        }
+      : undefined,
+    resellerScan: isOwner
+      ? async ({ photos, barcode, titleHint }: { photos: Array<{ imageBase64: string; mediaType?: string; fileName?: string }>; barcode?: string; titleHint?: string }) => {
+          // The App Router reseller scan runs in dryRun here: nothing is
+          // stored, nothing is uploaded, no listing or inventory row is
+          // written. Shares the page's ai-analyze budget.
+          const { checkTenantRateLimit } = require("../rateLimit");
+          if (!checkTenantRateLimit(tenantId, "ai-analyze", { max: 20 }).allowed) {
+            return { limited: true, error: "Customer usage limit reached. Please try again later." };
+          }
+          try {
+            return await resellerScanLib({ photos, barcode, titleHint, tenantId, userId: userId || undefined, requestId: `buddy-${Date.now()}` });
+          } catch (error: any) {
+            const status = Number.isInteger(error?.status) ? Number(error.status) : 500;
+            if (status < 500) return { ok: false, error: error.message };
+            throw error;
           }
         }
       : undefined,
