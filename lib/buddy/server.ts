@@ -113,7 +113,7 @@ const { checkSocialAccount } = require("../socialAccountHealth");
 const pinterestTenant = require("../pinterestTenant");
 const tokenManager = require("../tokenManager");
 
-export function depsForTenant(tenantId: string, options: { userId?: string; role?: string } = {}): BuddyDeps {
+export function depsForTenant(tenantId: string, options: { userId?: string; role?: string; accessToken?: string } = {}): BuddyDeps {
   const userId = options.userId || null;
   const isOwner = isOwnerTenant(tenantId, process.env);
   return {
@@ -956,6 +956,48 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
             return { ok: true, items: trimmed };
           } catch {
             return { ok: false, error: "Reading your saved listings failed. Please try again." };
+          }
+        }
+      : undefined,
+    cardReelUrl: isOwner
+      ? async ({ cardId }: { cardId: string }) => {
+          // GET /api/card-vault/[id]/reel — signed read URL for the current
+          // reel. Read-only; creates nothing. The vault is the caller's
+          // private one, so the link can only be signed with the caller's
+          // own access token (chat passes it through from the session).
+          if (!options.accessToken) {
+            return { ok: false, error: "Open Buddy from the signed-in browser session so the vault can sign a link as you." };
+          }
+          try {
+            const { cardReelDownloadUrl } = require("../cardReel");
+            const out = await cardReelDownloadUrl({ session: { userId, tenantId, accessToken: options.accessToken }, cardId });
+            return out.json;
+          } catch {
+            return { ok: false, error: "Fetching the reel link failed. Please try again." };
+          }
+        }
+      : undefined,
+    channelVideosList: isOwner
+      ? async () => {
+          // GET /api/channel-videos — platform-wide creator channel list.
+          try {
+            const { listChannels, getCategoryMapping } = require("../channelVideos");
+            const [channels, categoryMapping] = await Promise.all([listChannels(), getCategoryMapping()]);
+            return { ok: true, channels, categoryMapping };
+          } catch {
+            return { ok: false, error: "Reading the channels failed. Please try again." };
+          }
+        }
+      : undefined,
+    commercialJobStatus: isOwner
+      ? async ({ jobId }: { jobId: string }) => {
+          // GET /api/commercials — tenant-scoped commercial job status.
+          try {
+            const { getCommercialJob } = require("../commercialJob");
+            const out = await getCommercialJob({ tenantId, jobId });
+            return out.json;
+          } catch {
+            return { ok: false, error: "Reading the job failed. Please try again." };
           }
         }
       : undefined,

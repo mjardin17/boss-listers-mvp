@@ -2150,6 +2150,123 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(500).json({ ok: false, error: "Deleting the listing failed. Nothing was changed." });
       }
     }
+    if (action?.type === "card_reel_render") {
+      // Shared with POST /api/card-vault/[id]/reel — customer-scoped Remotion render.
+      const cardId = String(action.cardId || "").trim();
+      if (!/^card-[a-zA-Z0-9-]{8,80}$/.test(cardId)) return res.status(400).json({ ok: false, error: "Invalid card id." });
+      const { enforceCustomerRateLimit } = require("../../../lib/customerRateLimit");
+      if (!await enforceCustomerRateLimit(session, res, "card-showcase-reel", { max: 3, windowSeconds: 3600 })) return;
+      const { renderCardReel } = require("../../../lib/cardReel");
+      const out = await renderCardReel({ session, cardId });
+      return res.status(out.status).json(out.json);
+    }
+    if (action?.type === "channel_video_save") {
+      // Platform-wide creator channel config — owner only (like the page's
+      // admin surface, but stricter: other tenants' sessions are refused here).
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const channel = action.channel && typeof action.channel === "object" ? action.channel : null;
+      const id = String(channel?.id || "").trim();
+      const name = String(channel?.name || "").trim();
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) return res.status(400).json({ ok: false, error: "Bad channel id." });
+      if (!name || name.length > 200) return res.status(400).json({ ok: false, error: "Channel name is required (up to 200 characters)." });
+      if (JSON.stringify(channel).length > 16000) return res.status(400).json({ ok: false, error: "Channel object is too large." });
+      try {
+        const { listChannels, saveChannel } = require("../../../lib/channelVideos");
+        let previous: any = null;
+        try { previous = (await listChannels()).find((c: any) => c && String(c.id) === id) || null; } catch { previous = null; }
+        const saved = await saveChannel({ ...channel, id, name });
+        const message = previous
+          ? `Saved channel "${name}" (id ${id}). It was updated — the previous config is in this reply if you want it back.`
+          : `Saved channel "${name}" (id ${id}).`;
+        return res.status(200).json({ ok: true, message, channel: saved, previous });
+      } catch {
+        return res.status(500).json({ ok: false, error: "Saving the channel failed. Nothing was changed." });
+      }
+    }
+    if (action?.type === "channel_category_mapping") {
+      // Platform-wide category → channel mapping — owner only.
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const raw = action.categoryMapping && typeof action.categoryMapping === "object" && !Array.isArray(action.categoryMapping) ? action.categoryMapping : null;
+      if (!raw) return res.status(400).json({ ok: false, error: "categoryMapping must be an object." });
+      const entries = Object.entries(raw);
+      if (!entries.length || entries.length > 200) return res.status(400).json({ ok: false, error: "The mapping needs 1-200 entries." });
+      const mapping: Record<string, string> = {};
+      for (const [k, v] of entries) {
+        if (typeof k !== "string" || !k.trim() || k.length > 80) return res.status(400).json({ ok: false, error: "Every key must be a non-empty string of up to 80 characters." });
+        mapping[k.trim()] = String(v).slice(0, 500);
+      }
+      try {
+        const { getCategoryMapping, saveCategoryMapping } = require("../../../lib/channelVideos");
+        let previous: any = null;
+        try { previous = await getCategoryMapping(); } catch { previous = null; }
+        const saved = await saveCategoryMapping(mapping);
+        return res.status(200).json({ ok: true, message: `Saved the category → channel mapping (${entries.length} entr${entries.length === 1 ? "y" : "ies"}). The previous mapping is in this reply if you want it back.`, categoryMapping: saved, previous });
+      } catch {
+        return res.status(500).json({ ok: false, error: "Saving the mapping failed. Nothing was changed." });
+      }
+    }
+    if (action?.type === "channel_connection_update") {
+      // Link/unlink a channel's YouTube connection — owner only.
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const channelId = String(action.channelId || "").trim();
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(channelId)) return res.status(400).json({ ok: false, error: "Bad channel id." });
+      const youtubeChannelId = action.youtubeChannelId != null && String(action.youtubeChannelId).trim() !== "" ? String(action.youtubeChannelId).slice(0, 120) : null;
+      const status = action.status != null && String(action.status).trim() !== "" ? String(action.status).slice(0, 40) : null;
+      if (youtubeChannelId === null && status === null) return res.status(400).json({ ok: false, error: "Give me youtubeChannelId and/or status." });
+      if (youtubeChannelId !== null && !/^[A-Za-z0-9_@.-]{1,120}$/.test(youtubeChannelId)) return res.status(400).json({ ok: false, error: "youtubeChannelId contains unsupported characters." });
+      try {
+        const { listChannels, updateChannelConnection } = require("../../../lib/channelVideos");
+        let previous: any = null;
+        try { previous = (await listChannels()).find((c: any) => c && String(c.id) === channelId) || null; } catch { previous = null; }
+        if (!previous) return res.status(404).json({ ok: false, error: "Channel not found." });
+        const updated = await updateChannelConnection(
+          channelId,
+          youtubeChannelId !== null ? youtubeChannelId : previous.youtubeChannelId ?? null,
+          status !== null ? status : previous.status ?? null,
+        );
+        return res.status(200).json({ ok: true, message: `Updated channel ${channelId}’s YouTube connection. The previous values are in this reply.`, channel: updated, previous });
+      } catch {
+        return res.status(500).json({ ok: false, error: "Updating the connection failed. Nothing was changed." });
+      }
+    }
+    if (action?.type === "channel_video_delete") {
+      // Delete a platform-wide channel — owner only. Original kept in the reply.
+      const owner = await requireOwnerSession(req, res);
+      if (!owner) return;
+      const channelId = String(action.channelId || "").trim();
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(channelId)) return res.status(400).json({ ok: false, error: "Bad channel id." });
+      try {
+        const { listChannels, deleteChannel } = require("../../../lib/channelVideos");
+        let previous: any = null;
+        try { previous = (await listChannels()).find((c: any) => c && String(c.id) === channelId) || null; } catch { previous = null; }
+        if (!previous) return res.status(404).json({ ok: false, error: "Channel not found — it may already be deleted." });
+        await deleteChannel(channelId);
+        return res.status(200).json({ ok: true, message: `Deleted channel "${previous.name || channelId}". Its full config is in this reply — ask me to save it back if you want it restored.`, previous });
+      } catch {
+        return res.status(500).json({ ok: false, error: "Deleting the channel failed. Nothing was changed." });
+      }
+    }
+    if (action?.type === "commercial_job_create") {
+      // Shared with POST /api/commercials — tenant-owned listing, spends the pipeline.
+      const listingId = String(action.listingId || "").trim().slice(0, 120);
+      if (!listingId) return res.status(400).json({ ok: false, error: "listingId is required." });
+      const images = Array.isArray(action.images) ? action.images.filter((u: any) => typeof u === "string" && /^https:\/\//i.test(u)).slice(0, 20) : [];
+      if (!images.length) return res.status(400).json({ ok: false, error: "Give me at least one https image URL." });
+      const productName = action.productName != null ? String(action.productName).slice(0, 300) : undefined;
+      const description = action.description != null ? String(action.description).slice(0, 5000) : undefined;
+      try {
+        assertListable({ title: productName, description });
+      } catch (err: any) {
+        return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+      }
+      const price = action.price != null && Number.isFinite(Number(action.price)) ? Number(action.price) : null;
+      const { createCommercialJob } = require("../../../lib/commercialJob");
+      const out = await createCommercialJob({ tenantId: session.tenantId, listingId, images, productName, description, price, sessionId: action.sessionId });
+      return res.status(out.status).json(out.json);
+    }
     return res.status(400).json({ ok: false, error: "I don't know that action." });
   } catch (error: unknown) {
     return res.status(500).json({ ok: false, error: "That did not go through. Nothing was changed." });

@@ -308,6 +308,8 @@ function parsePostEverythingArgs(a: any): { productInfo?: any; marketplaces?: st
 }
 
 const INVENTORY_SKU_RE = /^[A-Za-z0-9._-]{1,60}$/;
+const CARD_ID_RE = /^card-[a-zA-Z0-9-]{8,80}$/;
+const CHANNEL_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const IMAGE_B64_RE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
 function parseInventorySaveArgs(a: any): { product?: any; error?: string } {
@@ -376,6 +378,27 @@ function parseListingSaveArgs(a: any): { item?: any; error?: string } {
   }
   if (raw.sessionId != null) item.sessionId = String(raw.sessionId).slice(0, 120);
   return { item };
+}
+
+const JOB_ID_RE = /^[A-Za-z0-9_-]{1,120}$/;
+const YT_ID_RE = /^[A-Za-z0-9_@.-]{0,120}$/;
+
+function parseChannelChannelArg(a: any): { channel?: any; error?: string } {
+  const raw = a && typeof a === "object" ? (a.channel && typeof a.channel === "object" ? a.channel : a) : {};
+  const id = String(raw.id || "").trim();
+  if (!CHANNEL_ID_RE.test(id)) return { error: "channel.id is required (letters, digits, dots, dashes, underscores; up to 80)." };
+  const name = String(raw.name || "").trim();
+  if (!name) return { error: "channel.name is required." };
+  if (name.length > 200) return { error: "channel.name must be 200 characters or fewer." };
+  const channel: any = { id, name };
+  for (const [key, max] of [["styleNotes", 2000], ["footer", 500], ["group", 80], ["description", 1000], ["account", 120], ["status", 40]] as Array<[string, number]>) {
+    if (raw[key] != null) channel[key] = String(raw[key]).slice(0, max);
+  }
+  if (Array.isArray(raw.tags)) {
+    channel.tags = raw.tags.slice(0, 20).map((t: any) => String(t || "").slice(0, 80));
+  }
+  if (JSON.stringify(channel).length > 16000) return { error: "channel is too large." };
+  return { channel };
 }
 
 export type BuddyDeps = {
@@ -546,6 +569,12 @@ export type BuddyDeps = {
   manualListingPackage?: (input: { product: any; platforms?: string[] }) => Promise<any>;
   /** Saved generated listings (App Router /api/listings, lib/store.js). Read-only list/get. */
   listingsList?: (input: { id?: string; sessionId?: string }) => Promise<any>;
+  /** Signed download URL for a Card Vault reel (read-only) shared with /api/card-vault/[id]/reel GET. */
+  cardReelUrl?: (input: { cardId: string }) => Promise<any>;
+  /** Channel-videos list + category mapping (read-only) shared with /api/channel-videos GET. */
+  channelVideosList?: () => Promise<any>;
+  /** Commercial job status (tenant-scoped read) shared with /api/commercials GET. */
+  commercialJobStatus?: (input: { jobId: string }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -570,6 +599,12 @@ export type ProposedAction =
   | { type: "inventory_save"; product: any; summary: string }
   | { type: "listing_save"; item: { id?: string | null; sessionId?: string; input: any; outputs: any; imageUrls?: string[] }; summary: string }
   | { type: "listing_delete"; id: string; title?: string; summary: string }
+  | { type: "card_reel_render"; cardId: string; summary: string }
+  | { type: "channel_video_save"; channel: any; summary: string }
+  | { type: "channel_category_mapping"; categoryMapping: Record<string, string>; summary: string }
+  | { type: "channel_connection_update"; channelId: string; youtubeChannelId?: string | null; status?: string | null; summary: string }
+  | { type: "channel_video_delete"; channelId: string; name?: string; summary: string }
+  | { type: "commercial_job_create"; listingId: string; images: string[]; productName?: string; description?: string; price?: number | null; sessionId?: string; summary: string }
   | {
       type: "store_edit";
       sku: string;
@@ -889,6 +924,15 @@ export const BUDDY_TOOL_NAMES = [
   "listings_list",
   "propose_listing_save",
   "propose_listing_delete",
+  "card_reel_url",
+  "propose_card_reel",
+  "channel_videos_list",
+  "propose_channel_video_save",
+  "propose_channel_category_mapping",
+  "propose_channel_connection_update",
+  "propose_channel_video_delete",
+  "commercial_job_status",
+  "propose_commercial_job",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -1033,6 +1077,15 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   listings_list: ["/api/listings"],
   propose_listing_save: ["/api/listings"],
   propose_listing_delete: ["/api/listings"],
+  card_reel_url: ["/api/card-vault/[id]/reel"],
+  propose_card_reel: ["/api/card-vault/[id]/reel"],
+  channel_videos_list: ["/api/channel-videos"],
+  propose_channel_video_save: ["/api/channel-videos"],
+  propose_channel_category_mapping: ["/api/channel-videos"],
+  propose_channel_connection_update: ["/api/channel-videos"],
+  propose_channel_video_delete: ["/api/channel-videos"],
+  commercial_job_status: ["/api/commercials"],
+  propose_commercial_job: ["/api/commercials"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -1145,6 +1198,15 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - listings_list {"id":"optional listing id","sessionId":"optional chat session id"} : list your saved generated listings (or read one by id) — the same data /api/listings serves. Read-only; nothing is changed.
 - propose_listing_save {"id":"omit to create, or pass to update","sessionId":"optional","input":{"title":"Nike Hoodie","price":"32"},"outputs":["optional pre-built outputs"],"imageUrls":["https://..."]} : save (or overwrite) a generated listing — needs your Confirm card. If you pass an existing id, the current listing comes back with the confirmation. Blocked items are refused.
 - propose_listing_delete {"id":"listing id from listings_list"} : delete one saved listing — needs your Confirm card. The listing’s full contents come back with the confirmation so it can be restored.
+- card_reel_url {"cardId":"card-xxxxxxxxxx"} : get a signed download URL (1 hour) for the Card Showcase reel already rendered for a card — the same read /api/card-vault/[id]/reel GET serves. Read-only.
+- propose_card_reel {"cardId":"card-xxxxxxxxxx"} : render a NEW 12-second Card Showcase reel (Remotion) into your private vault — needs your Confirm card. 3 renders per hour. The previous reel stays in the vault untouched.
+- channel_videos_list {} : list the creator channels and the category → channel mapping — the same read /api/channel-videos GET serves. Read-only.
+- propose_channel_video_save {"channel":{"id":"my-channel","name":"My Channel","styleNotes":"...","tags":["..."],"group":"..."}} : save/update a creator channel — needs your Confirm card. Owner only: these are platform-wide settings. The previous channel config comes back with the confirmation.
+- propose_channel_category_mapping {"categoryMapping":{"pokemon":"group-a","tools":"group-b"}} : save the category → channel mapping — needs your Confirm card. Owner only. The previous mapping comes back with the confirmation.
+- propose_channel_connection_update {"channelId":"my-channel","youtubeChannelId":"UC...","status":"connected|pending|disconnected"} : link/unlink a channel’s YouTube connection — needs your Confirm card. Owner only. Previous values come back with the confirmation.
+- propose_channel_video_delete {"channelId":"my-channel"} : DELETE a creator channel — needs your Confirm card. Owner only. Its full config comes back with the confirmation so it can be restored.
+- commercial_job_status {"jobId":"commercial_..."} : read one commercial generation job (tenant-scoped) — the same read /api/commercials GET serves. Read-only.
+- propose_commercial_job {"listingId":"listing-id","images":["https://..."],"productName":"...","description":"...","price":0} : queue a NEW commercial generation job for one of your listings — needs your Confirm card. Spends the video pipeline (when configured) and writes a commercial_jobs row; the listing must belong to you.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -5039,6 +5101,190 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         type: "listing_delete",
         id,
         summary: `Delete the saved listing ${id}. A copy of its contents is kept in the confirmation reply so it can be re-saved.`,
+      },
+    };
+  }
+  if (name === "card_reel_url") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const cardId = String(a.cardId || "").trim();
+    if (!CARD_ID_RE.test(cardId)) {
+      return { result: { error: "Give me the card id, for example card-xxxxxxxxxxxxxxxx." } };
+    }
+    if (!deps.cardReelUrl) {
+      return { result: { error: "Card reel download links are not available right now." } };
+    }
+    try {
+      const out = await deps.cardReelUrl({ cardId });
+      if (!out?.ok) return { result: { ok: false, error: out?.error || "No reel has been made for this card yet." } };
+      return { result: { ok: true, reelPath: out.reelPath, downloadUrl: out.downloadUrl, note: "The signed link works for one hour. Read-only — nothing was changed." } };
+    } catch {
+      return { result: { ok: false, error: "Fetching the reel link failed. Please try again." } };
+    }
+  }
+  if (name === "propose_card_reel") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const cardId = String(a.cardId || "").trim();
+    if (!CARD_ID_RE.test(cardId)) {
+      return { result: { error: "Give me the card id, for example card-xxxxxxxxxxxxxxxx." } };
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The reel renders only after he confirms (3 renders per hour); the previous reel stays in the vault untouched." },
+      action: {
+        type: "card_reel_render",
+        cardId,
+        summary: `Render a new 12-second Card Showcase reel for ${cardId} into your private vault. Spends this hour’s render budget (3/hour max).`,
+      },
+    };
+  }
+  if (name === "channel_videos_list") {
+    if (!deps.channelVideosList) {
+      return { result: { error: "Channel list is not available right now." } };
+    }
+    try {
+      const out = await deps.channelVideosList();
+      if (out?.error) return { result: { ok: false, error: out.error } };
+      return { result: { ok: true, channels: out.channels, categoryMapping: out.categoryMapping, note: "Read-only — nothing was changed." } };
+    } catch {
+      return { result: { ok: false, error: "Reading the channels failed. Please try again." } };
+    }
+  }
+  if (name === "propose_channel_video_save") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const parsed = parseChannelChannelArg(a);
+    if (parsed.error) return { result: { error: parsed.error } };
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Platform-wide channel config changes only after he confirms; previous values come back with the reply." },
+      action: {
+        type: "channel_video_save",
+        channel: parsed.channel,
+        summary: `Save the platform-wide channel "${parsed.channel.name}" (id ${parsed.channel.id}). Owner only. Previous config is kept.`,
+      },
+    };
+  }
+  if (name === "propose_channel_category_mapping") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const raw = a.categoryMapping && typeof a.categoryMapping === "object" && !Array.isArray(a.categoryMapping) ? a.categoryMapping : null;
+    if (!raw) return { result: { error: "Give me the categoryMapping object, for example {\"categoryMapping\":{\"pokemon\":\"group-a\"}}." } };
+    const entries = Object.entries(raw);
+    if (!entries.length) return { result: { error: "The mapping is empty." } };
+    if (entries.length > 200) return { result: { error: "At most 200 mapping entries." } };
+    const mapping: Record<string, string> = {};
+    for (const [k, v] of entries) {
+      if (typeof k !== "string" || !k.trim() || k.length > 80) return { result: { error: "Every key must be a non-empty string of up to 80 characters." } };
+      if (typeof v !== "string" && typeof v !== "number") return { result: { error: `Mapping for "${k}" must be a string (the channel group).` } };
+      mapping[k.trim()] = String(v).slice(0, 500);
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Platform-wide mapping changes only after he confirms; the previous mapping comes back with the reply." },
+      action: {
+        type: "channel_category_mapping",
+        categoryMapping: mapping,
+        summary: `Save the platform-wide category → channel mapping (${Object.keys(mapping).length} entries). Owner only. The previous mapping is kept.`,
+      },
+    };
+  }
+  if (name === "propose_channel_connection_update") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const channelId = String(a.channelId || "").trim();
+    if (!CHANNEL_ID_RE.test(channelId)) return { result: { error: "channelId must be 1-80 letters, digits, dots, dashes or underscores." } };
+    const youtubeChannelId = a.youtubeChannelId != null ? String(a.youtubeChannelId).slice(0, 120) : undefined;
+    const status = a.status != null ? String(a.status).slice(0, 40) : undefined;
+    if (youtubeChannelId == null && status == null) {
+      return { result: { error: "Give me youtubeChannelId and/or status." } };
+    }
+    if (youtubeChannelId != null && !YT_ID_RE.test(youtubeChannelId)) {
+      return { result: { error: "youtubeChannelId contains unsupported characters." } };
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The channel’s YouTube link changes only after he confirms; previous values come back with the reply." },
+      action: {
+        type: "channel_connection_update",
+        channelId,
+        youtubeChannelId: youtubeChannelId ?? null,
+        status: status ?? null,
+        summary: `Update channel ${channelId}’s YouTube connection${youtubeChannelId != null ? ` (id → ${youtubeChannelId})` : ""}${status != null ? ` (status → ${status})` : ""}. Owner only. Previous values are kept.`,
+      },
+    };
+  }
+  if (name === "propose_channel_video_delete") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const channelId = String(a.channelId || "").trim();
+    if (!CHANNEL_ID_RE.test(channelId)) return { result: { error: "channelId must be 1-80 letters, digits, dots, dashes or underscores." } };
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The channel is deleted only after he confirms; its full config comes back with the reply so it can be restored." },
+      action: {
+        type: "channel_video_delete",
+        channelId,
+        summary: `DELETE the platform-wide channel ${channelId}. Owner only. Its full config is kept and returned in the confirmation.`,
+      },
+    };
+  }
+  if (name === "commercial_job_status") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const jobId = String(a.jobId || "").trim();
+    if (!JOB_ID_RE.test(jobId)) return { result: { error: "Give me the commercial job id (commercial_...)." } };
+    if (!deps.commercialJobStatus) {
+      return { result: { error: "Commercial job status is not available right now." } };
+    }
+    try {
+      const out = await deps.commercialJobStatus({ jobId });
+      if (!out?.ok) return { result: { ok: false, error: out?.error || "Job not found." } };
+      return { result: { ok: true, job: out.job, note: "Read-only — nothing was changed." } };
+    } catch {
+      return { result: { ok: false, error: "Reading the job failed. Please try again." } };
+    }
+  }
+  if (name === "propose_commercial_job") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const listingId = String(a.listingId || "").trim();
+    if (!JOB_ID_RE.test(listingId)) return { result: { error: "listingId is required (the id of one of your listings)." } };
+    const images = Array.isArray(a.images) ? a.images.map((u: any) => String(u || "").trim()).filter((u: string) => /^https:\/\//i.test(u)).slice(0, 20) : [];
+    if (!images.length) return { result: { error: "Give me at least one https image URL for the commercial." } };
+    const productName = a.productName != null ? String(a.productName).slice(0, 300) : undefined;
+    const description = a.description != null ? String(a.description).slice(0, 5000) : undefined;
+    if (isBlockedItem({ title: productName, description })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    const priceRaw = a.price != null ? Number(a.price) : null;
+    if (a.price != null && (!Number.isFinite(priceRaw) || (priceRaw as number) < 0)) {
+      return { result: { error: "price must be a number of 0 or more." } };
+    }
+    const sessionId = a.sessionId != null ? String(a.sessionId).slice(0, 120) : undefined;
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The commercial job is queued only after he confirms; nothing is created or spent before that." },
+      action: {
+        type: "commercial_job_create",
+        listingId,
+        images,
+        productName,
+        description,
+        price: priceRaw,
+        sessionId,
+        summary: `Queue a commercial generation job for listing ${listingId} (${images.length} image(s)). Spends the video pipeline when configured.`,
       },
     };
   }

@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 198 | 76 | — | 46 | 76 |
-| Action routes in `app/api/` | 26 | 5 | — | 3 | 18 |
-| **Total action routes** | **224** | **81** | — | **49** | **94** |
+| Action routes in `pages/api/` | 198 | 78 | — | 47 | 73 |
+| Action routes in `app/api/` | 26 | 6 | — | 3 | 17 |
+| **Total action routes** | **224** | **84** | — | **50** | **90** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **109** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`, `listings_list`, `propose_listing_save`, `propose_listing_delete`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **118** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`, `listings_list`, `propose_listing_save`, `propose_listing_delete`, `card_reel_url`, `propose_card_reel`, `channel_videos_list`, `propose_channel_video_save`, `propose_channel_category_mapping`, `propose_channel_connection_update`, `propose_channel_video_delete`, `commercial_job_status`, `propose_commercial_job`)
 - Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -23,7 +23,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
 | Step 2 | 0 | Done — Lounge & Listing routes covered except variation posting (excluded while Arena builds it) |
-| Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
+| Step 3 | 9 | Remaining Video Studio, Creator routing/analytics/queue, and commercial routes |
 | Step 4 | 0 | Done — remove background / background picker / crop & brighten via `photo_background_remove`; StyleFrame render via `propose_styleframe_render` |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
 | Step 6 | 8 | Remaining Best Offers, Sell-API eBay sync, CSV cost import, Meta catalog refresh & Post Checker routes |
@@ -177,9 +177,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/card-intel/set-lookup` | POST | `pages/api/card-intel/set-lookup.ts` | MISSING (Backlog) — Look up trading card set intelligence. |
 | `/api/card-vault` | GET, POST | `pages/api/card-vault/index.js` | MISSING (Backlog) — Add a card to Card Vault. |
 | `/api/card-vault/[id]/list-this` | POST | `pages/api/card-vault/[id]/list-this.js` | MISSING (Backlog) — Create a listing draft from a vaulted card. |
-| `/api/card-vault/[id]/reel` | GET, POST | `pages/api/card-vault/[id]/reel.js` | MISSING (Step 3) — Generate a Card Showcase reel for a vaulted card. |
+| `/api/card-vault/[id]/reel` | GET, POST | `pages/api/card-vault/[id]/reel.js` | `card_reel_url` (signed 1h download URL; read-only) and `propose_card_reel` (Confirm card; 3 renders per hour; previous reel untouched) — shared `lib/cardReel.js`. |
 | `/api/card-vault/value` | GET, POST | `pages/api/card-vault/value.js` | MISSING (Backlog) — Refresh Card Vault valuation. |
-| `/api/channel-videos` | GET, PUT | `pages/api/channel-videos/index.js` | MISSING (Step 3) — Update channel-to-category video routing. |
+| `/api/channel-videos` | GET, PUT | `pages/api/channel-videos/index.js` | `channel_videos_list` (read-only), `propose_channel_video_save`, `propose_channel_category_mapping`, `propose_channel_connection_update`, `propose_channel_video_delete` — Confirm cards required; owner-only (platform-wide settings, stricter than the page); previous config/mapping returned for undo. |
 | `/api/channels/amazon/callback` | POST | `pages/api/channels/amazon/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
 | `/api/channels/amazon/disconnect` | POST | `pages/api/channels/amazon/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/bonanza/create-listing` | POST | `pages/api/channels/bonanza/create-listing.js` | `propose_post` |
@@ -191,7 +191,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/ebay/create-listing` | POST | `pages/api/channels/ebay/create-listing.js` | `propose_post` |
 | `/api/channels/ebay/disconnect` | POST | `pages/api/channels/ebay/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/ebay/listing-video` | GET, POST | `pages/api/channels/ebay/listing-video.js` | `ebay_listing_video`, `propose_ebay_listing_video`, `propose_video_draft_to_ebay` |
-| `/api/channels/ebay/listing-video-upload` | POST | `pages/api/channels/ebay/listing-video-upload.js` | MISSING (Step 3) — Upload video file to eBay listing. |
+| `/api/channels/ebay/listing-video-upload` | POST | `pages/api/channels/ebay/listing-video-upload.js` | EXEMPT (local-file-multipart): owner-only multipart upload of a local video file (up to 350 MB); a chat tool cannot receive the file and the route posts nothing — use the eBay listing video page. |
 | `/api/channels/ebay/sync` | GET, POST | `pages/api/channels/ebay/sync.js` | MISSING (Step 6) — Run eBay inventory/order sync now. |
 | `/api/channels/etsy/callback` | POST | `pages/api/channels/etsy/callback.js` | EXEMPT (oauth-callback): Browser OAuth redirect token exchange; Buddy never handles OAuth codes or secrets. |
 | `/api/channels/etsy/create-listing` | POST | `pages/api/channels/etsy/create-listing.js` | `propose_post`, `crosspost_draft` |
@@ -351,7 +351,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/card-brain/decisions` | POST | `app/api/card-brain/decisions/route.js` | MISSING (Backlog) — App Router record Card Brain sell/grade/hold decisions. |
 | `/api/card-brain/offers` | POST | `app/api/card-brain/offers/route.js` | MISSING (Backlog) — App Router create/update Card Brain buy offers. |
 | `/api/card-brain/rules` | GET, PUT | `app/api/card-brain/rules/route.js` | MISSING (Backlog) — App Router update Card Brain pricing/grading rules. |
-| `/api/commercials` | GET, POST | `app/api/commercials/route.js` | MISSING (Step 3) — App Router render/manage product commercials. |
+| `/api/commercials` | GET, POST | `app/api/commercials/route.js` | `commercial_job_status` (tenant-scoped read) and `propose_commercial_job` (Confirm card; verifies the listing is yours; spends the video pipeline when configured) — shared `lib/commercialJob.js`. |
 | `/api/council-monitor` | GET, POST | `app/api/council-monitor/route.ts` | MISSING (Backlog) — App Router run council monitor check. |
 | `/api/extract-from-photo` | POST | `app/api/extract-from-photo/route.ts` | `extract_product_from_photo` — shared `lib/photoProductExtract.js`; paid Anthropic only when paid buddies are enabled; read-only. |
 | `/api/generate-captions` | POST | `app/api/generate-captions/route.ts` | MISSING (Step 3) — App Router generate social/video captions. |
@@ -497,6 +497,12 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `listings_list` -> covers `/api/listings` (GET); tenant-scoped read of saved generated listings; nothing changed
 - `propose_listing_save` -> covers `/api/listings` (POST/PUT); Confirm card required; existing listing’s previous version returned for undo
 - `propose_listing_delete` -> covers `/api/listings` (DELETE); Confirm card required; full listing contents returned for restore
+- `card_reel_url` -> covers `/api/card-vault/[id]/reel` (GET); signed 1-hour download URL for the current reel; read-only; the vault link is signed with the caller’s own token
+- `propose_card_reel` -> covers `/api/card-vault/[id]/reel` (POST); Confirm card required; 3 renders per hour; previous reel untouched
+- `channel_videos_list` -> covers `/api/channel-videos` (GET); channel list + category mapping; read-only
+- `propose_channel_video_save` / `propose_channel_category_mapping` / `propose_channel_connection_update` / `propose_channel_video_delete` -> cover `/api/channel-videos` (PUT); Confirm cards required; owner-only (platform-wide); previous values returned for undo
+- `commercial_job_status` -> covers `/api/commercials` (GET); tenant-scoped job status; read-only
+- `propose_commercial_job` -> covers `/api/commercials` (POST); Confirm card required; listing ownership verified before any job is created or any pipeline spend
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

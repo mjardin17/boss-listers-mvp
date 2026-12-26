@@ -140,6 +140,9 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.deepEqual(coveredByRoute["/api/intake/run"], ["propose_intake_run"]);
   assert.deepEqual(coveredByRoute["/api/inventory"], ["propose_inventory_save"]);
   assert.deepEqual(coveredByRoute["/api/listings"], ["listings_list", "propose_listing_save", "propose_listing_delete"]);
+  assert.deepEqual(coveredByRoute["/api/card-vault/[id]/reel"], ["card_reel_url", "propose_card_reel"]);
+  assert.deepEqual(coveredByRoute["/api/channel-videos"], ["channel_videos_list", "propose_channel_video_save", "propose_channel_category_mapping", "propose_channel_connection_update", "propose_channel_video_delete"]);
+  assert.deepEqual(coveredByRoute["/api/commercials"], ["commercial_job_status", "propose_commercial_job"]);
   assert.ok(coveredByRoute["/api/video-drafts/[id]/variants"].includes("video_draft_manage"));
   assert.deepEqual(coveredByRoute["/api/video-calendar"], ["video_calendar"]);
   assert.deepEqual(coveredByRoute["/api/social/make-commercial"], ["make_video_draft"]);
