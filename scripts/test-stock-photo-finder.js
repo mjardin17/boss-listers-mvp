@@ -439,3 +439,20 @@ test("confirm: stock_photo_use re-checks with a fresh server-side search and app
   assert.ok(tools.BUDDY_TOOL_NAMES.includes("stock_photo_finder"));
   assert.deepEqual(tools.BUDDY_TOOL_ROUTES.stock_photo_finder, ["/api/stock/find-photo"]);
 });
+
+test("stock page: New-only button, used warning, and tap-to-use picker are wired to the finder route", () => {
+  const page = fs.readFileSync(path.resolve(__dirname, "../pages/stock.js"), "utf8");
+  const buttonGate = page.indexOf("Find stock photo");
+  assert.ok(buttonGate > 0);
+  const window = page.slice(Math.max(0, buttonGate - 600), buttonGate + 400);
+  assert.match(window, /new with tags/);
+  assert.match(window, /onFindPhoto\(item\)/, "the button opens the finder dialog");
+  assert.match(page, /className="st-finder-warn">Used items need real photos of the actual item/);
+  assert.match(page, /\/api\/stock\/find-photo/);
+  assert.match(page, /action: "use"/);
+  assert.match(page, /photo 1/);
+  assert.match(page, /{c\.source}/);
+  assert.match(page, /{c\.licence}/);
+  assert.match(page, /never removed/);
+  assert.doesNotMatch(page, /autoStock|stockPhotoChanges/);
+});

@@ -58,6 +58,15 @@ dialog.st-dlg h3{margin:0 0 14px;font-size:16px}
 .st-shoot .cam{background:#e0a84a;color:#1b1407}
 .st-shoot .lib{border:1px solid #33425a;color:#c9d2e0}
 .st-shoot label[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+.st-finder{display:grid;gap:10px}
+.st-finder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.st-finder-card{all:unset;cursor:pointer;display:grid;gap:6px;padding:8px;border:1px solid #33425a;border-radius:10px;background:#0c121c}
+.st-finder-card:hover{border-color:#e0a84a}
+.st-finder-card:focus-visible{outline:2px solid #e0a84a;outline-offset:2px}
+.st-finder-card img{width:100%;height:110px;object-fit:cover;border-radius:6px;background:#151e2d}
+.st-finder-card b{font-size:12.5px;font-weight:650}
+.st-finder-card span{font-size:11.5px;color:#8e9db3}
+.st-finder-warn{color:#e8b37f;font-size:13px;margin:0}
 .st-pics{display:flex;gap:8px;flex-wrap:wrap}
 .st-pic{position:relative}
 .st-pic img{width:76px;height:76px;object-fit:cover;border-radius:8px;border:1px solid #1f2a3b;display:block}
@@ -330,7 +339,7 @@ const STAGE_HELP = {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen, ticked, onToggleTick }) {
+function Row({ item, busy, onAct, onEdit, onPhoto, onFindPhoto, onVideo, onMakeVideo, onOpen, ticked, onToggleTick }) {
   const fileRef = useRef(null);
   const mainRef = useRef(null);
   const photoCount = Array.isArray(item.image_urls) && item.image_urls.length ? item.image_urls.length : item.image_url ? 1 : 0;
@@ -344,6 +353,9 @@ function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen,
           {item.sku} · {item.digital ? "digital, never runs out" : `qty ${item.quantity}`}{item.condition ? ` · ${item.condition}` : ""}{item.location ? ` · ${item.location}` : ""}{photoCount > 1 ? ` · ${photoCount} photos` : ""}
         </div>
         {item.stage === "intake" && item.missing.length ? <div className="st-need">Needs {item.missing.join(", ")}</div> : null}
+        {inHouse && item.condition && String(item.condition).trim().toLowerCase() !== "new" && String(item.condition).trim().toLowerCase() !== "new with tags" ? (
+          <div className="st-finder-warn">Used items need real photos of the actual item — eBay wants photos of the exact thing you are selling. A stock picture is reference only, so the stock-photo finder stays off for this item.</div>
+        ) : null}
       </div>
       <div className="st-price">
         {Number(item.price) > 0 ? money(item.price) : "No price"}
@@ -356,6 +368,9 @@ function Row({ item, busy, onAct, onEdit, onPhoto, onVideo, onMakeVideo, onOpen,
             <input ref={mainRef} type="file" accept="image/*" hidden onChange={(e) => { onPhoto(item, e.target.files?.[0], true); e.target.value = ""; }} />
             {photoCount < MAX_PHOTOS && <button className="st-btn quiet" disabled={busy} onClick={() => fileRef.current?.click()}>{photoCount ? "Add photo" : "Take photo"}</button>}
             {photoCount > 0 && <button className="st-btn quiet" disabled={busy} onClick={() => mainRef.current?.click()}>Change main photo</button>}
+            {onFindPhoto && (String(item.condition || "").trim().toLowerCase() === "new" || String(item.condition || "").trim().toLowerCase() === "new with tags") && (
+              <button className="st-btn quiet" disabled={busy} onClick={() => onFindPhoto(item)}>Find stock photo</button>
+            )}
           </>
         )}
         {item.stage === "listed" && item.ebay_listing_id && (
@@ -391,6 +406,7 @@ export default function StockPage() {
   const [notice, setNotice] = useState("");
   const [stage, setStage] = useState("needs_review");
   const [busy, setBusy] = useState(false);
+  const [finder, setFinder] = useState(null); // Stock Photo Finder dialog: { item, status, candidates, error }
   const [editing, setEditing] = useState(null);
   const [videoItem, setVideoItem] = useState(null);
   const [makeVideoChoice, setMakeVideoChoice] = useState(null); // { items, source: "row" | "ticked" | "group" }
@@ -398,6 +414,7 @@ export default function StockPage() {
   const [makeVideoMessage, setMakeVideoMessage] = useState("");
   const [makeVideoError, setMakeVideoError] = useState("");
   const dialogRef = useRef(null);
+  const finderRef = useRef(null);
   const [intakeItems, setIntakeItems] = useState([]);
   const [intakeCounts, setIntakeCounts] = useState({});
   const [intakeBusy, setIntakeBusy] = useState(false);
@@ -597,6 +614,13 @@ export default function StockPage() {
     if (!editing && d.open) d.close();
   }, [editing]);
 
+  useEffect(() => {
+    const d = finderRef.current;
+    if (!d) return;
+    if (finder && !d.open) d.showModal();
+    if (!finder && d.open) d.close();
+  }, [finder]);
+
   const shown = useMemo(() => (data ? data.items.filter((i) => i.stage === stage) : []), [data, stage]);
 
   async function send(body, done) {
@@ -629,6 +653,43 @@ export default function StockPage() {
     const saved = await send({ action, sku: item.sku }, (i) => `${i.title} ${words[action]}.`);
     if (saved) setStage(saved.stage);
   };
+  async function openFinder(item) {
+    setError(""); setNotice("");
+    setFinder({ item, status: "searching", candidates: [], error: "" });
+    try {
+      const r = await authedFetch("/api/stock/find-photo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sku: item.sku }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        setFinder((f) => (f ? { ...f, status: "error", error: j.error || "Stock photo search could not finish right now. Try again in a minute." } : f));
+        return;
+      }
+      if (j.eligible === false) {
+        setFinder((f) => (f ? { ...f, status: "blocked-used", warning: j.warning || "Used items need real photos of the actual item. A stock picture is reference only." } : f));
+        return;
+      }
+      setFinder((f) => (f ? { ...f, status: "ready", candidates: Array.isArray(j.candidates) ? j.candidates : [], note: j.note || "" } : f));
+    } catch {
+      setFinder((f) => (f ? { ...f, status: "error", error: "The request did not reach the server." } : f));
+    }
+  }
+  async function useStockPhoto(candidate) {
+    if (!finder) return;
+    setError(""); setNotice("");
+    setFinder((f) => (f ? { ...f, status: "using" } : f));
+    try {
+      const r = await authedFetch("/api/stock/find-photo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sku: finder.item.sku, action: "use", candidate }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        setFinder((f) => (f ? { ...f, status: "ready", error: j.error || "That stock photo could not be saved right now. Try again in a minute." } : f));
+        return;
+      }
+      setFinder(null);
+      setNotice(`Stock photo is now photo 1 for ${finder.item.title}. Your own photos are still there after it.${j.note ? ` ${j.note}` : ""}`);
+      await load();
+    } catch {
+      setFinder((f) => (f ? { ...f, status: "ready", error: "The request did not reach the server." } : f));
+    }
+  }
   async function addPhoto(item, file, replace) {
     if (!file) return;
     try {
@@ -1002,10 +1063,41 @@ export default function StockPage() {
 
         <section aria-label={`${stage} items`}>
           {shown.length
-            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} ticked={tickedSkus.includes(item.sku)} onToggleTick={toggleTicked} onOpen={(row) => setViewer({ name: row.title, photos: Array.isArray(row.image_urls) && row.image_urls.length ? row.image_urls : [row.image_url], priceSuggested: Number(row.price) > 0 ? row.price : null })} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} onMakeVideo={(row) => setMakeVideoChoice({ items: [draftItemFromRow(row)], source: "row" })} />)
+            ? shown.map((item) => <Row key={item.sku} item={item} busy={busy} ticked={tickedSkus.includes(item.sku)} onToggleTick={toggleTicked} onOpen={(row) => setViewer({ name: row.title, photos: Array.isArray(row.image_urls) && row.image_urls.length ? row.image_urls : [row.image_url], priceSuggested: Number(row.price) > 0 ? row.price : null })} onAct={act} onEdit={openEdit} onPhoto={addPhoto} onFindPhoto={openFinder} onVideo={(row) => setVideoItem({ listingId: row.ebay_listing_id, sku: row.sku, title: row.title, slug: row.slug, price: row.price, listedOnEbay: row.source === "ebay" })} onMakeVideo={(row) => setMakeVideoChoice({ items: [draftItemFromRow(row)], source: "row" })} />)
             : <p className="st-empty">Nothing here.</p>}
         </section>
       </div>
+
+      <dialog className="st-dlg" ref={finderRef} onClose={() => setFinder(null)}>
+        {finder && (
+          <div className="st-finder">
+            <h3>Find stock photo — {finder.item.title}</h3>
+            <p className="st-note">Free photos only, each with its source and licence. Nothing is used until you tap one. Tap one and it becomes photo 1 — your own tag and condition photos stay after it and are never removed.</p>
+            {finder.status === "searching" && <p className="st-note">Searching free sources…</p>}
+            {finder.status === "blocked-used" && <p className="st-finder-warn">{finder.warning}</p>}
+            {finder.status === "error" && <p className="st-err">{finder.error}</p>}
+            {finder.error && finder.status !== "error" && <p className="st-err">{finder.error}</p>}
+            {finder.status === "ready" && !finder.candidates.length && <p className="st-note">No free stock photos found for this item yet. Your own photos are unchanged — try Take photo instead.</p>}
+            {finder.status === "ready" && finder.candidates.length > 0 && (
+              <div className="st-finder-grid">
+                {finder.candidates.map((c, i) => (
+                  <button key={`${c.url}-${i}`} type="button" className="st-finder-card" onClick={() => useStockPhoto(c)} aria-label={`Use stock photo ${i + 1}: ${c.title || c.source}`}>
+                    <img src={c.thumbUrl || c.url} alt="" loading="lazy" />
+                    {c.title ? <b>{c.title}</b> : null}
+                    <span>{c.source}</span>
+                    <span>{c.licence}</span>
+                    <span>Tap to use as photo 1</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {finder.status === "using" && <p className="st-note">Saving photo 1…</p>}
+            <div className="st-dlg-acts">
+              <button type="button" className="st-btn quiet" onClick={() => setFinder(null)} disabled={finder.status === "using"}>Close</button>
+            </div>
+          </div>
+        )}
+      </dialog>
 
       <dialog className="st-dlg" ref={dialogRef} onClose={() => setEditing(null)}>
         {editing && (
