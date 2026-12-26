@@ -1567,6 +1567,40 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(failure.statusCode).json({ ok: false, error: failure.detail, reasonCode: failure.reasonCode, ...(failure.fixUrl ? { fixUrl: failure.fixUrl } : {}) });
     }
   }
+  if (action?.type === "stock_photo_use") {
+    // Stock Photo Finder: Josh confirmed using one free candidate as photo 1.
+    // Everything is re-checked here against the real item (blocked, New-only,
+    // not listed) and the candidate is re-found by a fresh server-side search
+    // — no URL from chat is trusted. His own photos stay after photo 1.
+    const owner = await requireOwnerSession(req, res);
+    if (!owner) return;
+    const sku = String(action.sku || "").trim();
+    const index = Number(action.index);
+    if (!sku || !Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ ok: false, error: "Choose a stock photo candidate first." });
+    }
+    try {
+      const { searchStockPhotos, applyStockPhoto } = require("../../../lib/stockPhotoFinder");
+      const item = await getStockItem(owner.tenantId, sku);
+      if (!item) return res.status(404).json({ ok: false, error: "Item not found" });
+      const found = await searchStockPhotos(item);
+      if (found.blocked) return res.status(403).json({ ok: false, error: found.error });
+      if (found.eligible === false) return res.status(400).json({ ok: false, error: found.warning });
+      if (!found.ok) return res.status(502).json({ ok: false, error: found.error || "The free photo sources could not be reached just now." });
+      const candidate = (found.candidates || [])[index];
+      if (!candidate) return res.status(400).json({ ok: false, error: "That photo candidate is no longer available. Search again on the Stock page." });
+      const out = await applyStockPhoto({ tenantId: owner.tenantId, sku, candidate });
+      if (!out.ok) return res.status(out.status || 400).json({ ok: false, error: out.error });
+      return res.status(200).json({
+        ok: true,
+        message: `Stock photo is now photo 1 for ${sku}. Your own photos are still there after it.`,
+        provenanceStored: out.provenanceStored,
+        ...(out.note ? { note: out.note } : {}),
+      });
+    } catch {
+      return res.status(500).json({ ok: false, error: "That stock photo could not be saved right now. Try again in a minute." });
+    }
+  }
   if (action?.type === "disconnect_account") {
     const owner = await requireOwnerSession(req, res);
     if (!owner) return;

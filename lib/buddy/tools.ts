@@ -212,6 +212,7 @@ function rejectedNonOwnerPrice(priceSource: unknown): string | null {
 export type BuddyDeps = {
   tenantId?: string;
   listProducts: () => Promise<Product[]>;
+  searchStockPhotosForSku?: (sku: string) => Promise<any>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
   listGroupDrafts?: () => Promise<GroupDraft[]>;
@@ -535,6 +536,12 @@ export type ProposedAction =
       labelCost?: number | null;
       summary: string;
     }
+  | {
+      type: "stock_photo_use";
+      sku: string;
+      index: number;
+      summary: string;
+    }
   | import("./lounge").LoungeProposal;
 
 export type ToolOutcome = {
@@ -628,6 +635,7 @@ export const BUDDY_TOOL_NAMES = [
   "ebay_sold_link",
   "inventory_summary",
   "inventory_search",
+  "stock_photo_finder",
   "broken_listings",
   "sales_recent",
   "propose_store_request",
@@ -674,6 +682,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_variation_ebay_edit: ["/api/intake/ebay-variation"],
   propose_variation_ebay_stock_link: ["/api/intake/ebay-variation"],
   propose_add_draft_photos: ["/api/intake", "/api/intake/bulk", "/api/uploads/image", "/api/stock"],
+  stock_photo_finder: ["/api/stock/find-photo"],
   draft_ebay_matches: ["/api/intake/matches"],
   propose_draft_edit: ["/api/stock", "/api/intake/matches"],
   variation_drafts_list: ["/api/intake/group-drafts", "/api/listings/variation-drafts"],
@@ -833,6 +842,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - ebay_sold_link {"query":"optional search words","sku":"optional stock sku","intakeId":"optional Lounge draft id","card":{"player":"...","set":"...","cardNumber":"..."}} : build the read-only "See sold on eBay" link (eBay Sold & Completed filter, plus card grade links when a card is given) so Joshua can check real sold listings himself. Never sets a price.
 - inventory_summary {} : counts of items by stage and total units.
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
+- stock_photo_finder {"sku":"exact stock sku","action":"search|use","index":0} : find free stock photos for a NEW / New-with-tags stock item (Openverse + Wikimedia Commons commercial-use-allowed, plus existing catalog lookups), showing each candidate's source and licence in plain words. Used items get a plain warning instead — eBay needs real photos of used items. action:"use" with a candidate index prepares ONE Confirm card to make that photo photo 1 (Josh's own photos stay after it, never removed; source + licence saved with it). Nothing is ever applied automatically.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
 - open_page {"page":"sourcing"} : show a button for the Sourcing Finder: rising items, source comparisons and the saved buy list. Nothing is purchased.
 - sales_recent {"days":7} : orders and money in the last N days.
@@ -3560,6 +3570,78 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       words.every((w) => `${p.title || ""} ${p.sku}`.toLowerCase().includes(w)),
     );
     return { result: { found: hits.length, items: hits.slice(0, limit).map(brief) } };
+  }
+  if (name === "stock_photo_finder") {
+    const sku = String(a.sku || "").trim();
+    const action = String(a.action || "search").trim().toLowerCase();
+    const links = [{ label: "Open Stock", path: "/stock" }];
+    if (!sku) {
+      return {
+        result: { error: "Name the stock item's exact SKU first (inventory_search can find it). Nothing was searched or changed." },
+        links,
+      };
+    }
+    if (!deps.searchStockPhotosForSku) {
+      return { result: { error: "Stock photo search is not available right now. Open Stock and tap Find stock photo on the item." }, links };
+    }
+    if (!["search", "use"].includes(action)) {
+      return { result: { error: 'Use action "search" to list free candidates, or action "use" with a candidate index to prepare the Confirm card.' }, links };
+    }
+    const out = stripSecrets(await deps.searchStockPhotosForSku(sku));
+    if (out?.blocked || out?.ok === false) {
+      return { result: { error: out?.error || "This item can't be given a stock photo." }, links };
+    }
+    if (out?.eligible === false) {
+      return {
+        result: { ok: true, eligible: false, sku, warning: out.warning || "Used items need real photos of the actual item. A stock picture is reference only, so the finder stays off.", candidates: [] },
+        links,
+      };
+    }
+    const candidates = (Array.isArray(out?.candidates) ? out.candidates : []).map((c: any, index: number) => ({
+      index,
+      url: c.url,
+      thumbUrl: c.thumbUrl || c.url,
+      title: c.title || "",
+      source: c.source || "",
+      licence: c.licence || "",
+      licenceUrl: c.licenceUrl || "",
+      pageUrl: c.pageUrl || c.url,
+    }));
+    if (action === "use") {
+      const index = Number(a.index ?? a.candidateIndex ?? a.candidate);
+      if (!Number.isInteger(index) || index < 0) {
+        return { result: { error: 'Say which candidate number to use, like {"action":"use","index":1}. Nothing was changed.' }, links };
+      }
+      const chosen = candidates[index];
+      if (!chosen) {
+        return { result: { error: `There ${candidates.length === 1 ? "is only 1 candidate" : `are ${candidates.length} candidates`} right now, so number ${index} does not exist. Search again first. Nothing was changed.` }, links };
+      }
+      return {
+        result: {
+          ok: true,
+          readyToUse: { index: chosen.index, title: chosen.title, source: chosen.source, licence: chosen.licence },
+          note: "Confirm card shown. Nothing changes until Josh taps Confirm — the stock photo becomes photo 1, his own photos stay after it and are never removed, and the source + licence are saved with the photo.",
+        },
+        action: {
+          type: "stock_photo_use",
+          sku,
+          index,
+          summary: `Use stock photo ${index + 1}${chosen.title ? ` "${chosen.title}"` : ""} as photo 1 for ${sku}. Source: ${chosen.source}. Licence: ${chosen.licence}. Your own photos stay after it and are never removed.`,
+        },
+        links,
+      };
+    }
+    return {
+      result: {
+        ok: true,
+        eligible: true,
+        sku,
+        query: out?.query || "",
+        candidates,
+        note: out?.note || "Free photos only, each with its source and licence. Josh taps one on the Stock page — or says use <number> here for a Confirm card. Nothing is applied automatically.",
+      },
+      links,
+    };
   }
   if (name === "sales_recent" || name === "morning_money") {
     const now = deps.now ? deps.now() : Date.now();

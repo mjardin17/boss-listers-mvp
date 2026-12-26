@@ -276,3 +276,166 @@ test("apply: before the photo_sources migration, the photo still applies and the
   assert.equal("photo_sources" in updates[0], false);
   assert.equal(out.item.image_urls[0], "https://images.example.test/ov-by.jpg");
 });
+
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const ts = require("typescript");
+const { loadTsModule } = require("./helpers/load-ts");
+const tools = loadTsModule("lib/buddy/tools.ts");
+
+function routeWith(stubs = {}) {
+  const filename = path.resolve(__dirname, "../pages/api/stock/find-photo.js");
+  const source = fs.readFileSync(filename, "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const mod = new Module(filename, module);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(path.dirname(filename));
+  const originalRequire = mod.require.bind(mod);
+  mod.require = (id) => Object.hasOwn(stubs, id) ? stubs[id] : originalRequire(id);
+  mod._compile(compiled, filename);
+  return mod.exports.default;
+}
+
+function fakeResponse() {
+  return { code: null, body: null, headers: {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; }, setHeader(key, value) { this.headers[key] = value; return this; } };
+}
+
+const ROUTE_SESSION = "../../../lib/requireSession";
+const ROUTE_INVENTORY = "../../../lib/supabaseInventory";
+const ROUTE_FINDER = "../../../lib/stockPhotoFinder";
+const ROUTE_ACTIONS = "../../../lib/stockActions";
+
+test("route: search loads the real item and returns candidates without saving anything", async () => {
+  const calls = [];
+  const handler = routeWith({
+    [ROUTE_SESSION]: { requireOwnerSession: async () => ({ tenantId: "tenant-1", userId: "u1" }) },
+    [ROUTE_INVENTORY]: { getStockItem: async (t, sku) => { calls.push(["get", t, sku]); return { ...NEW_ITEM, sku }; } },
+    [ROUTE_ACTIONS]: { SKU_RULE: /^[A-Za-z0-9._-]{1,80}$/ },
+    [ROUTE_FINDER]: {
+      searchStockPhotos: async (item) => { calls.push(["search", item.sku]); return { ok: true, eligible: true, query: "Acme Red Running Shoes", candidates: [{ url: "https://images.example.test/a.jpg", source: "Openverse", licence: "Free to use with credit to the creator (CC BY 4.0)" }] }; },
+      applyStockPhoto: async () => { throw new Error("search must never apply"); },
+    },
+  });
+  const res = fakeResponse();
+  await handler({ method: "POST", body: { sku: "NEW-1" } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.candidates.length, 1);
+  assert.deepEqual(calls, [["get", "tenant-1", "NEW-1"], ["search", "NEW-1"]]);
+
+  const denied = fakeResponse();
+  await handler({ method: "GET", body: {} }, denied);
+  assert.equal(denied.code, 405);
+});
+
+test("route: use delegates the candidate to applyStockPhoto; bad sku and missing item are plain errors", async () => {
+  const seen = [];
+  const handler = routeWith({
+    [ROUTE_SESSION]: { requireOwnerSession: async () => ({ tenantId: "tenant-1", userId: "u1" }) },
+    [ROUTE_INVENTORY]: { getStockItem: async () => null },
+    [ROUTE_ACTIONS]: { SKU_RULE: /^[A-Za-z0-9._-]{1,80}$/ },
+    [ROUTE_FINDER]: {
+      searchStockPhotos: async () => { throw new Error("unused"); },
+      applyStockPhoto: async (opts) => { seen.push(opts); return { ok: true, item: { sku: opts.sku }, provenanceStored: true }; },
+    },
+  });
+
+  let res = fakeResponse();
+  await handler({ method: "POST", body: { sku: "NEW-1" } }, res);
+  assert.equal(res.code, 404);
+
+  res = fakeResponse();
+  await handler({ method: "POST", body: { sku: "bad sku!" } }, res);
+  assert.equal(res.code, 400);
+  assert.match(res.body.error, /Choose an item/);
+
+  res = fakeResponse();
+  const candidate = { url: "https://images.example.test/a.jpg", source: "Openverse", licence: "Free to use with credit to the creator (CC BY 4.0)" };
+  await handler({ method: "POST", body: { sku: "NEW-1", action: "use", candidate } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(seen[0].tenantId, "tenant-1");
+  assert.deepEqual(seen[0].candidate, candidate);
+});
+
+test("route: POST is owner-only (non-owner never reaches the finder)", async () => {
+  let reached = false;
+  const handler = routeWith({
+    [ROUTE_SESSION]: { requireOwnerSession: async (req, res) => { res.status(403).json({ ok: false, error: "owner only" }); return null; } },
+    [ROUTE_INVENTORY]: { getStockItem: async () => { reached = true; return NEW_ITEM; } },
+    [ROUTE_ACTIONS]: { SKU_RULE: /^[A-Za-z0-9._-]{1,80}$/ },
+    [ROUTE_FINDER]: { searchStockPhotos: async () => { reached = true; return {}; }, applyStockPhoto: async () => { reached = true; return {}; } },
+  });
+  const res = fakeResponse();
+  await handler({ method: "POST", body: { sku: "NEW-1" } }, res);
+  assert.equal(res.code, 403);
+  assert.equal(reached, false);
+});
+
+test("Buddy stock_photo_finder: search lists candidates with licences; use only prepares a Confirm card", async () => {
+  const deps = {
+    searchStockPhotosForSku: async (sku) => {
+      assert.equal(sku, "NEW-1");
+      return {
+        ok: true, eligible: true, query: "Acme Red Running Shoes",
+        candidates: [
+          { url: "https://images.example.test/a.jpg", thumbUrl: "https://images.example.test/a-thumb.jpg", title: "Red sneaker", source: "Openverse — photo by Fixture Photographer", licence: "Free to use with credit to the creator (CC BY 4.0)", licenceUrl: "https://creativecommons.org/licenses/by/4.0/", pageUrl: "https://openverse.example.test/photos/1" },
+          { url: "https://images.example.test/b.jpg", title: "Sneaker side", source: "Wikimedia Commons", licence: "Free to use with credit to the creator, and share-alike (CC BY-SA 4.0)", licenceUrl: "", pageUrl: "https://upload.example.test/b.jpg" },
+        ],
+      };
+    },
+  };
+
+  const search = await tools.runTool("stock_photo_finder", { sku: "NEW-1", action: "search" }, deps);
+  assert.equal(search.result.ok, true);
+  assert.equal(search.result.candidates.length, 2);
+  assert.equal(search.result.candidates[0].index, 0);
+  assert.match(search.result.candidates[0].licence, /CC BY/);
+  assert.equal(search.action, undefined, "search alone must never propose a change");
+
+  const use = await tools.runTool("stock_photo_finder", { sku: "NEW-1", action: "use", index: 1 }, deps);
+  assert.equal(use.action?.type, "stock_photo_use");
+  assert.equal(use.action?.sku, "NEW-1");
+  assert.match(use.action?.summary, /Wikimedia Commons/);
+  assert.match(use.action?.summary, /never removed/);
+  assert.match(use.result.note, /Nothing changes until Josh taps Confirm/);
+
+  const badIndex = await tools.runTool("stock_photo_finder", { sku: "NEW-1", action: "use", index: 9 }, deps);
+  assert.match(badIndex.result.error, /does not exist/);
+  assert.equal(badIndex.action, undefined);
+
+  const noSku = await tools.runTool("stock_photo_finder", { action: "search" }, deps);
+  assert.match(noSku.result.error, /exact SKU/);
+});
+
+test("Buddy stock_photo_finder: used items get the warning and no candidates; blocked items stay unnamed", async () => {
+  const used = await tools.runTool(
+    "stock_photo_finder",
+    { sku: "USED-1", action: "search" },
+    { searchStockPhotosForSku: async () => ({ ok: true, eligible: false, warning: USED_WARNING, candidates: [] }) }
+  );
+  assert.equal(used.result.eligible, false);
+  assert.match(used.result.warning, /real photos of the actual item/);
+  assert.equal(used.result.candidates.length, 0);
+
+  const blocked = await tools.runTool(
+    "stock_photo_finder",
+    { sku: "Z-1", action: "use", index: 0 },
+    { searchStockPhotosForSku: async () => ({ ok: false, blocked: true, error: "This item can't be given a stock photo." }) }
+  );
+  assert.match(blocked.result.error, /can't be given a stock photo/);
+  assert.equal(blocked.action, undefined);
+});
+
+test("confirm: stock_photo_use re-checks with a fresh server-side search and applies owner-only", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../pages/api/buddy/confirm.ts"), "utf8");
+  const branchStart = source.indexOf("stock_photo_use");
+  assert.ok(branchStart > 0);
+  const branch = source.slice(branchStart, branchStart + 2600);
+  assert.match(branch, /requireOwnerSession/);
+  assert.match(branch, /searchStockPhotos\(item\)/);
+  assert.match(branch, /applyStockPhoto/);
+  assert.match(branch, /eligible === false/);
+  assert.ok(tools.BUDDY_TOOL_NAMES.includes("stock_photo_finder"));
+  assert.deepEqual(tools.BUDDY_TOOL_ROUTES.stock_photo_finder, ["/api/stock/find-photo"]);
+});

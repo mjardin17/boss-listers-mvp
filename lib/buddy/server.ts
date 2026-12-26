@@ -12,7 +12,7 @@ const { synthesizeVoiceover } = require("../freeVoice");
 const { buildTimedCaptions } = require("../captions");
 
 const { createClient } = require("@supabase/supabase-js");
-const { listStock, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
+const { listStock, getStockItem, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
 const { fetchSoldComps } = require("../compsIntelligence");
 const { removeBackground: removePhotoBackgroundLocal } = require("../backgroundRemoval");
 const { isPhotoBackgroundId, applyPhotoBackground } = require("../photoBackgrounds");
@@ -101,6 +101,11 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
   return {
     tenantId,
     listProducts: () => listStock(tenantId),
+    searchStockPhotosForSku: async (sku: string) => {
+      const item = await getStockItem(tenantId, sku);
+      if (!item) return { ok: false, error: "Item not found" };
+      return require("../stockPhotoFinder").searchStockPhotos(item);
+    },
     listLoungeItems: async () => listItems(tenantId),
     listGroupDrafts: async () => listGroupDrafts(tenantId),
     listVariationDrafts: async () => {
