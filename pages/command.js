@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { authedFetch, getSession } from "../lib/clientAuth";
 import BatchIntake from "../components/BatchIntake";
+import LotsPanel from "../components/LotsPanel";
 import CommandDesk from "../components/CommandDesk";
 
 const SITES = [
@@ -175,7 +176,12 @@ function CommandDashboard() {
             ))}
           </Section>
 
-          <Section n="7" title="Every tool">
+          <Section n="7" title="Lots">
+            <Muted>Private group listings (one price for everything). Preview only — nothing is posted from here.</Muted>
+            <div style={{ marginTop: 10 }}><LotsPanel /></div>
+          </Section>
+
+          <Section n="8" title="Every tool">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8 }}>
               {TOOLS.map(([label, href]) => (
                 <Link key={href} href={href} style={{ textAlign: "center", padding: "12px 8px", background: "#1b2330", borderRadius: 10, color: "#eef2f7", textDecoration: "none" }}>{label}</Link>

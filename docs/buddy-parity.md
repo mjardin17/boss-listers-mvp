@@ -10,12 +10,12 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 198 | 78 | — | 47 | 73 |
-| Action routes in `app/api/` | 26 | 6 | — | 3 | 17 |
-| **Total action routes** | **224** | **84** | — | **50** | **90** |
+| Action routes in `pages/api/` | 199 | 80 | — | 47 | 72 |
+| Action routes in `app/api/` | 26 | 5 | — | 3 | 18 |
+| **Total action routes** | **225** | **85** | — | **50** | **90** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **120** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`, `listings_list`, `propose_listing_save`, `propose_listing_delete`, `card_reel_url`, `propose_card_reel`, `channel_videos_list`, `propose_channel_video_save`, `propose_channel_category_mapping`, `propose_channel_connection_update`, `propose_channel_video_delete`, `commercial_job_status`, `propose_commercial_job`, `lot_create`, `lot_edit`)
-- Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **121** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`, `listings_list`, `propose_listing_save`, `propose_listing_delete`, `card_reel_url`, `propose_card_reel`, `channel_videos_list`, `propose_channel_video_save`, `propose_channel_category_mapping`, `propose_channel_connection_update`, `propose_channel_video_delete`, `commercial_job_status`, `propose_commercial_job`, `lot_create`, `lot_edit`, `lot_preview`)
+- Read-only `GET` API routes (not counted as action routes): **86** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
 ### MISSING Action Routes by Planned Step
@@ -256,6 +256,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/intake/ebay-variation` | GET, POST | `pages/api/intake/ebay-variation.ts` | `variation_ebay_status`, `propose_variation_ebay_post`, `propose_variation_ebay_pullback`, `propose_variation_ebay_edit`, `propose_variation_ebay_stock_link` — eBay-only Inventory API group and options; POST requires Confirm. |
 | `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | `variation_drafts_list`, `propose_variation_draft_edit`, `propose_approve_draft` |
 | `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | `draft_ebay_matches`, `propose_draft_edit` |
+| `/api/lots` | GET | `pages/api/lots/index.js` | Read-only list of the tenant's private lot drafts — the /command Lots section. |
+| `/api/lots/preview` | POST | `pages/api/lots/preview.js` | `lot_preview` — read-only dry run through the existing eBay group-listing validator and preview (`validateGroup` + `previewGroupPost`); tenant-scoped stock reads; blocked items refused; the raw eBay payload never leaves the server; nothing is posted. |
 | `/api/intake/run` | POST | `pages/api/intake/run.ts` | `propose_intake_run` — Confirm card required; advances queued Lounge items (free models; paid only when the Lounge allows); shares the page’s intake-run max-30 budget; drafts only. |
 | `/api/inventory` | GET, POST | `pages/api/inventory.js` | `propose_inventory_save` — Confirm card required (POST branch); unpublished draft via `publishToInventory`; blocked items refused; previous row returned in the reply. GET branch covered by existing read tools. |
 | `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | `analyze_product_photo` — shared `lib/productImageAnalysis.js`; session + shared ai-analyze budget; paid Anthropic only when paid buddies are enabled; read-only. |
@@ -503,6 +505,8 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_channel_video_save` / `propose_channel_category_mapping` / `propose_channel_connection_update` / `propose_channel_video_delete` -> cover `/api/channel-videos` (PUT); Confirm cards required; owner-only (platform-wide); previous values returned for undo
 - `commercial_job_status` -> covers `/api/commercials` (GET); tenant-scoped job status; read-only
 - `propose_commercial_job` -> covers `/api/commercials` (POST); Confirm card required; listing ownership verified before any job is created or any pipeline spend
+- `lot_preview` -> covers `/api/lots/preview` (POST); read-only dry run; no Confirm card needed; live posting stays behind the create-listing live gates and Josh's Approve
+- `lot_create` / `lot_edit` (private lot drafts; writes only via Confirm cards; not backed by an API route — executed in `/api/buddy/confirm` like other private-draft actions)
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

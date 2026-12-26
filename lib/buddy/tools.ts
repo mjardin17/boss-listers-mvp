@@ -940,6 +940,7 @@ export const BUDDY_TOOL_NAMES = [
   "propose_commercial_job",
   "lot_create",
   "lot_edit",
+  "lot_preview",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -1093,6 +1094,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_channel_video_delete: ["/api/channel-videos"],
   commercial_job_status: ["/api/commercials"],
   propose_commercial_job: ["/api/commercials"],
+  lot_preview: ["/api/lots/preview"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -1216,6 +1218,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_commercial_job {"listingId":"listing-id","images":["https://..."],"productName":"...","description":"...","price":0} : queue a NEW commercial generation job for one of your listings — needs your Confirm card. Spends the video pipeline (when configured) and writes a commercial_jobs row; the listing must belong to you.
 - lot_create {"title":"Lot of 5 2024 Mainline diecast cars","price":40,"memberSkus":["SKU1","SKU2"],"groupPhotoUrl":"https://..."} : create a PRIVATE lot draft — one price for everything together, quantity = the number of complete lots. Needs your Confirm card. Members must be real inventory items; the group photo (the shot with everything together) is required; photo order is group photo first, then every member's photos. Never posts; eBay listing preview only after a separate OK. Only use when Josh explicitly asks for a lot — never auto-group.
 - lot_edit {"lotId":"lot-...","operation":"add_member|remove_member|set_price|set_group_photo|set_title|undo","memberSku":"optional","price":0,"groupPhotoUrl":"optional","title":"optional"} : change a private lot draft — add/remove a member, change the price, the title or the group photo, or undo the last change. Always your Confirm card; a lot always keeps at least 2 members and the previous state is returned for one-card undo. Never posts.
+- lot_preview {"lotId":"lot-...","description":"optional","condition":"optional","categoryId":"optional eBay category id"} : DRY RUN of a private lot draft through the real eBay group-listing validator and preview (no eBay calls, nothing posted, XML never returned). Shows plain words: price, quantity, members, photo order, what is missing. Read-only; live posting stays behind PUBLISH_LIVE and your Approve.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -5479,6 +5482,71 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
     return {
       result: { ok: true, note: "Confirm card shown to Josh. Only after he confirms is the previous lot state restored." },
       action: { type: "lot_edit", lotId, operation, summary },
+    };
+  }
+  if (name === "lot_preview") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    if (!deps.getLot) {
+      return { result: { error: "Lots are not available right now." } };
+    }
+    const lotsLib = require("../lots");
+    const { dryRunLot } = require("../lotsPreview");
+    const lotId = String(a.lotId || "").trim();
+    if (!/^lot-[a-z0-9-]+$/i.test(lotId)) {
+      return { result: { error: "Give me the lot id (lot-...)." } };
+    }
+    let lot: any = null;
+    try {
+      lot = await deps.getLot({ lotId });
+    } catch {
+      lot = null;
+    }
+    if (!lot) {
+      return { result: { error: "I can't find that lot." } };
+    }
+    let products: Product[] = [];
+    try {
+      products = (await deps.listProducts()) as Product[];
+    } catch {
+      return { result: { error: "Inventory is unavailable right now. Try again in a moment." } };
+    }
+    const membersBySku = new Map((products || []).map((p: any) => [String(p?.sku || ""), p]));
+    for (const sku of lot.memberSkus || []) {
+      const row: any = membersBySku.get(sku);
+      if (!row) {
+        return { result: { error: `${sku} is not in your inventory anymore. Fix the lot before previewing.` } };
+      }
+      if (isBlockedItem(row)) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+    }
+    const description = a.description != null ? String(a.description).slice(0, 2000) : undefined;
+    if (description && isBlockedItem({ title: description })) {
+      return { result: { error: "That description can't be listed or posted from Boss Listers." } };
+    }
+    const condition = a.condition != null ? String(a.condition).slice(0, 60) : undefined;
+    const categoryId = a.categoryId != null ? String(a.categoryId).slice(0, 20) : undefined;
+    const out = dryRunLot({ lot, membersBySku, description, condition, categoryId });
+    if (!out.ok) {
+      return { result: { ok: false, errors: out.errors, error: `The lot dry run refused it: ${out.errors.join("; ")}.` } };
+    }
+    return {
+      result: {
+        ok: true,
+        lot: out.lot,
+        members: out.members,
+        photoOrder: out.photoOrder,
+        wouldEnd: out.wouldEnd,
+        readyForLive: out.readyForLive,
+        missing: out.missing,
+        description: out.descriptionUsed,
+        condition: out.conditionUsed,
+        categoryId: out.categoryUsed,
+        note: "Dry run only — nothing was posted, and the eBay payload never left the server. Live listing stays behind PUBLISH_LIVE and your Approve.",
+      },
     };
   }
   if (name === "bundle_suggestions") {
