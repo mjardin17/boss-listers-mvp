@@ -24,7 +24,7 @@ async function apiJson(url, options) {
 const hello = { role: "buddy", text: "Hi. Ask me to do something, or ask what's waiting in the Lounge. I'll show a confirmation before changing anything. I never post or list from Command." };
 // Private draft/Lounge actions /api/buddy/confirm allows from Command (never selling-site posts).
 const canRunHere = (card) =>
-  ["lounge_action", "set_price", "add_draft_photos", "draft_edit", "combine_lounge_group", "save_variation_draft", "group_draft_edit", "approve_draft"].includes(card.type) &&
+  ["lounge_action", "set_price", "add_draft_photos", "draft_edit", "combine_lounge_group", "save_variation_draft", "group_draft_edit", "approve_draft", "lot_create", "lot_edit"].includes(card.type) &&
   !(card.type === "group_draft_edit" && card.action?.operation === "deleteVariationDraft");
 
 export default function CommandDesk() {

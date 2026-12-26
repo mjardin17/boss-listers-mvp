@@ -71,3 +71,6 @@ stock-style-settings.json*
 
 # Key Station recorded step lists (per-site plain step texts, gitignored like the browser profile)
 .key-station-steps.json
+
+# Lot drafts are local data, never code
+data/lots.json

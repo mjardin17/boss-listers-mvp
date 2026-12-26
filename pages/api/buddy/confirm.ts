@@ -2267,6 +2267,105 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const out = await createCommercialJob({ tenantId: session.tenantId, listingId, images, productName, description, price, sessionId: action.sessionId });
       return res.status(out.status).json(out.json);
     }
+    if (action?.type === "lot_create") {
+      // Private lot draft — re-checked against real inventory here; nothing is listed or posted.
+      const lotsLib = require("../../../lib/lots");
+      const title = String(action.title || "").trim();
+      const price = Number(action.price);
+      const memberSkus = lotsLib.cleanSkuList(action.memberSkus);
+      const groupPhotoUrl = String(action.groupPhotoUrl || "").trim();
+      const check = lotsLib.validateLot({ title, price, memberSkus, groupPhotoUrl });
+      if (!check.ok) return res.status(400).json({ ok: false, error: check.errors.join("; ") });
+      if (!/^https:\/\//i.test(groupPhotoUrl)) return res.status(400).json({ ok: false, error: "A lot needs an https group photo." });
+      try {
+        assertListable({ title });
+      } catch (err: any) {
+        return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+      }
+      const members: any[] = [];
+      for (const sku of check.value.memberSkus) {
+        const row = await getStockItem(session.tenantId, sku).catch(() => null);
+        if (!row) return res.status(404).json({ ok: false, error: `${sku} is not in your inventory.` });
+        if (Number(row.quantity) < 1) return res.status(409).json({ ok: false, error: `${sku} has 0 in stock.` });
+        if (findBlockedListing(row)) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        members.push(row);
+      }
+      const created = lotsLib.createLot(session.tenantId, check.value);
+      if (!created.ok) return res.status(400).json({ ok: false, error: created.errors.join("; ") });
+      const lotQuantity = Math.min(...members.map((m) => Number(m.quantity) || 0));
+      return res.status(200).json({
+        ok: true,
+        lot: created.lot,
+        lotQuantity,
+        message: `Saved private lot draft "${created.lot.title}" (${created.lot.memberSkus.length} members, $${created.lot.price.toFixed(2)} for everything, ${lotQuantity} complete lot${lotQuantity === 1 ? "" : "s"}; photo order: group photo first, then member photos). Nothing is listed or synced — an eBay preview needs your separate OK.`,
+      });
+    }
+    if (action?.type === "lot_edit") {
+      // Private lot draft update — previous state snapshot goes back for one-card undo.
+      const lotsLib = require("../../../lib/lots");
+      const lotId = String(action.lotId || "").trim();
+      const operation = String(action.operation || "").trim();
+      const existing = lotsLib.getLot(session.tenantId, lotId);
+      if (!existing) return res.status(404).json({ ok: false, error: "Lot not found." });
+      if (operation === "undo") {
+        const out = lotsLib.undoLot(session.tenantId, lotId);
+        if (!out.ok) return res.status(400).json({ ok: false, error: out.error });
+        return res.status(200).json({ ok: true, lot: out.lot, restored: out.restored, message: `Restored the previous state of lot "${out.lot.title}".` });
+      }
+      if (operation === "add_member") {
+        const sku = String(action.memberSku || "").trim();
+        if (!lotsLib.SKU_RE.test(sku)) return res.status(400).json({ ok: false, error: "memberSku is required." });
+        if ((existing.memberSkus || []).includes(sku)) return res.status(409).json({ ok: false, error: `${sku} is already in this lot.` });
+        const row = await getStockItem(session.tenantId, sku).catch(() => null);
+        if (!row) return res.status(404).json({ ok: false, error: `${sku} is not in your inventory.` });
+        if (Number(row.quantity) < 1) return res.status(409).json({ ok: false, error: `${sku} has 0 in stock.` });
+        if (findBlockedListing(row)) {
+          return res.status(403).json({ ok: false, error: "This item can't be listed or posted from Boss Listers." });
+        }
+        const out = lotsLib.updateLot(session.tenantId, lotId, { memberSkus: [...(existing.memberSkus || []), sku] });
+        if (!out.ok) return res.status(400).json({ ok: false, error: (out.errors || [out.error]).join("; ") });
+        return res.status(200).json({ ok: true, lot: out.lot, previous: out.previous, message: `Added ${sku} to lot "${out.lot.title}".` });
+      }
+      if (operation === "remove_member") {
+        const sku = String(action.memberSku || "").trim();
+        if (!lotsLib.SKU_RE.test(sku)) return res.status(400).json({ ok: false, error: "memberSku is required." });
+        if (!(existing.memberSkus || []).includes(sku)) return res.status(404).json({ ok: false, error: `${sku} is not in this lot.` });
+        if ((existing.memberSkus || []).length <= 2) return res.status(400).json({ ok: false, error: "A lot needs at least 2 members." });
+        const out = lotsLib.updateLot(session.tenantId, lotId, { memberSkus: (existing.memberSkus || []).filter((s: string) => s !== sku) });
+        if (!out.ok) return res.status(400).json({ ok: false, error: (out.errors || [out.error]).join("; ") });
+        return res.status(200).json({ ok: true, lot: out.lot, previous: out.previous, message: `Removed ${sku} from lot "${out.lot.title}".` });
+      }
+      if (operation === "set_price") {
+        const price = Number(action.price);
+        if (!Number.isFinite(price) || price <= 0) return res.status(400).json({ ok: false, error: "A price greater than 0 is required." });
+        const out = lotsLib.updateLot(session.tenantId, lotId, { price });
+        if (!out.ok) return res.status(400).json({ ok: false, error: (out.errors || [out.error]).join("; ") });
+        return res.status(200).json({ ok: true, lot: out.lot, previous: out.previous, message: `Lot "${out.lot.title}" is now $${out.lot.price.toFixed(2)} for everything.` });
+      }
+      if (operation === "set_group_photo") {
+        const url = String(action.groupPhotoUrl || "").trim();
+        if (!/^https:\/\//i.test(url)) return res.status(400).json({ ok: false, error: "The group photo must be an https URL." });
+        const out = lotsLib.updateLot(session.tenantId, lotId, { groupPhotoUrl: url });
+        if (!out.ok) return res.status(400).json({ ok: false, error: (out.errors || [out.error]).join("; ") });
+        return res.status(200).json({ ok: true, lot: out.lot, previous: out.previous, message: `Lot "${out.lot.title}" now leads with the new group photo.` });
+      }
+      if (operation === "set_title") {
+        const title = String(action.title || "").trim();
+        if (!title) return res.status(400).json({ ok: false, error: "The title can't be empty." });
+        if (title.length > lotsLib.MAX_TITLE) return res.status(400).json({ ok: false, error: `The title is ${title.length} chars; eBay's limit is ${lotsLib.MAX_TITLE}.` });
+        try {
+          assertListable({ title });
+        } catch (err: any) {
+          return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+        }
+        const out = lotsLib.updateLot(session.tenantId, lotId, { title });
+        if (!out.ok) return res.status(400).json({ ok: false, error: (out.errors || [out.error]).join("; ") });
+        return res.status(200).json({ ok: true, lot: out.lot, previous: out.previous, message: `Lot renamed to "${out.lot.title}".` });
+      }
+      return res.status(400).json({ ok: false, error: "Unknown lot operation." });
+    }
     return res.status(400).json({ ok: false, error: "I don't know that action." });
   } catch (error: unknown) {
     return res.status(500).json({ ok: false, error: "That did not go through. Nothing was changed." });

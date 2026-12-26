@@ -1001,6 +1001,23 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
           }
         }
       : undefined,
+    listLots: async () => {
+      // Lot drafts are tenant-private; read-only for building Confirm cards.
+      try {
+        const lotsLib = require("../lots");
+        return lotsLib.listLots(tenantId);
+      } catch {
+        return [];
+      }
+    },
+    getLot: async ({ lotId }: { lotId: string }) => {
+      try {
+        const lotsLib = require("../lots");
+        return lotsLib.getLot(tenantId, lotId);
+      } catch {
+        return null;
+      }
+    },
     removePhotoBackground: isOwner
       ? async ({ photoUrl, backgroundId, edit }: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => {
           // The page route /api/omni-lister/remove-bg pays for housekeeping under a

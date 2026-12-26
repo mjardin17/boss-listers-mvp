@@ -575,6 +575,9 @@ export type BuddyDeps = {
   channelVideosList?: () => Promise<any>;
   /** Commercial job status (tenant-scoped read) shared with /api/commercials GET. */
   commercialJobStatus?: (input: { jobId: string }) => Promise<any>;
+  /** Lot drafts (private group listings). Reads used to build lot Confirm cards; writes happen only via confirmed handlers. */
+  listLots?: () => Promise<any[]>;
+  getLot?: (input: { lotId: string }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -605,6 +608,8 @@ export type ProposedAction =
   | { type: "channel_connection_update"; channelId: string; youtubeChannelId?: string | null; status?: string | null; summary: string }
   | { type: "channel_video_delete"; channelId: string; name?: string; summary: string }
   | { type: "commercial_job_create"; listingId: string; images: string[]; productName?: string; description?: string; price?: number | null; sessionId?: string; summary: string }
+  | { type: "lot_create"; title: string; price: number; memberSkus: string[]; groupPhotoUrl: string; summary: string }
+  | { type: "lot_edit"; lotId: string; operation: "add_member" | "remove_member" | "set_price" | "set_group_photo" | "set_title" | "undo"; memberSku?: string; price?: number; groupPhotoUrl?: string; title?: string; summary: string }
   | {
       type: "store_edit";
       sku: string;
@@ -933,6 +938,8 @@ export const BUDDY_TOOL_NAMES = [
   "propose_channel_video_delete",
   "commercial_job_status",
   "propose_commercial_job",
+  "lot_create",
+  "lot_edit",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -1207,6 +1214,8 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_channel_video_delete {"channelId":"my-channel"} : DELETE a creator channel — needs your Confirm card. Owner only. Its full config comes back with the confirmation so it can be restored.
 - commercial_job_status {"jobId":"commercial_..."} : read one commercial generation job (tenant-scoped) — the same read /api/commercials GET serves. Read-only.
 - propose_commercial_job {"listingId":"listing-id","images":["https://..."],"productName":"...","description":"...","price":0} : queue a NEW commercial generation job for one of your listings — needs your Confirm card. Spends the video pipeline (when configured) and writes a commercial_jobs row; the listing must belong to you.
+- lot_create {"title":"Lot of 5 2024 Mainline diecast cars","price":40,"memberSkus":["SKU1","SKU2"],"groupPhotoUrl":"https://..."} : create a PRIVATE lot draft — one price for everything together, quantity = the number of complete lots. Needs your Confirm card. Members must be real inventory items; the group photo (the shot with everything together) is required; photo order is group photo first, then every member's photos. Never posts; eBay listing preview only after a separate OK. Only use when Josh explicitly asks for a lot — never auto-group.
+- lot_edit {"lotId":"lot-...","operation":"add_member|remove_member|set_price|set_group_photo|set_title|undo","memberSku":"optional","price":0,"groupPhotoUrl":"optional","title":"optional"} : change a private lot draft — add/remove a member, change the price, the title or the group photo, or undo the last change. Always your Confirm card; a lot always keeps at least 2 members and the previous state is returned for one-card undo. Never posts.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -5286,6 +5295,190 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         sessionId,
         summary: `Queue a commercial generation job for listing ${listingId} (${images.length} image(s)). Spends the video pipeline when configured.`,
       },
+    };
+  }
+  if (name === "lot_create") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const lotsLib = require("../lots");
+    const title = String(a.title || "").trim();
+    const price = Number(a.price);
+    const memberSkus = lotsLib.cleanSkuList(a.memberSkus);
+    const groupPhotoUrl = a.groupPhotoUrl != null ? String(a.groupPhotoUrl).trim() : "";
+    const check = lotsLib.validateLot({ title, price, memberSkus, groupPhotoUrl });
+    if (!check.ok) {
+      return { result: { error: `${check.errors.join("; ")}. A lot is only made when you ask for one — give me a title, a price above 0, at least 2 real inventory SKUs, and the group photo.` } };
+    }
+    if (!/^https:\/\//i.test(groupPhotoUrl)) {
+      return { result: { error: "A lot needs the group photo — the shot with everything together. Upload it or pick one first, then ask me again." } };
+    }
+    if (isBlockedItem({ title })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    let products: Product[] = [];
+    try {
+      products = (await deps.listProducts()) as Product[];
+    } catch {
+      return { result: { error: "Inventory is unavailable right now. Try again in a moment." } };
+    }
+    const bySku = new Map((products || []).map((p) => [String((p as any)?.sku || ""), p]));
+    const missing = check.value.memberSkus.filter((sku: string) => !bySku.has(sku));
+    if (missing.length) {
+      return { result: { error: `I can't find ${missing.join(", ")} in your inventory — real items only, no guessing SKUs.` } };
+    }
+    const members = check.value.memberSkus.map((sku: string) => {
+      const p: any = bySku.get(sku);
+      const photos = lotsLib.memberPhotoUrls(p);
+      return { sku, title: String(p?.title || "").trim(), quantity: Number(p?.quantity) || 0, price: num(p?.price), photos: photos.length };
+    });
+    const outOfStock = members.find((m: any) => m.quantity < 1);
+    if (outOfStock) {
+      return { result: { error: `${outOfStock.sku} has 0 in stock — a lot needs every member available. Fix the stock first, then ask me again.` } };
+    }
+    const blockedMember = members.find((m: any) => isBlockedItem(m));
+    if (blockedMember) {
+      return { result: { error: `"${blockedMember.title || blockedMember.sku}" can't be listed or posted from Boss Listers.` } };
+    }
+    const lotQuantity = Math.min(...members.map((m: any) => m.quantity));
+    const summary =
+      `Lot "${check.value.title}" at $${check.value.price.toFixed(2)} for everything — one price, quantity ${lotQuantity} complete lot${lotQuantity === 1 ? "" : "s"} (limited by the scarcest member). ` +
+      `Members: ${members.map((m: any) => `${m.sku} "${m.title}" (${m.quantity} in stock, ${m.photos} photo${m.photos === 1 ? "" : "s"})`).join("; ")}. ` +
+      `Photo order: 1) the group photo first, then each member's photos in member order. ` +
+      `Private lot draft only — nothing is listed, synced or posted until you confirm an eBay preview and approve it.`;
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. The lot is saved only after he confirms; nothing is listed, synced or posted before that." },
+      action: {
+        type: "lot_create",
+        title: check.value.title,
+        price: check.value.price,
+        memberSkus: check.value.memberSkus,
+        groupPhotoUrl,
+        summary,
+      },
+    };
+  }
+  if (name === "lot_edit") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    if (!deps.getLot) {
+      return { result: { error: "Lots are not available right now." } };
+    }
+    const lotsLib = require("../lots");
+    const lotId = String(a.lotId || "").trim();
+    if (!/^lot-[a-z0-9-]+$/i.test(lotId)) {
+      return { result: { error: "Give me the lot id (lot-...)." } };
+    }
+    const LOT_OPS = ["add_member", "remove_member", "set_price", "set_group_photo", "set_title", "undo"] as const;
+    const operationRaw = String(a.operation || "").trim();
+    if (!(LOT_OPS as readonly string[]).includes(operationRaw)) {
+      return { result: { error: `operation must be one of: ${LOT_OPS.join(", ")}.` } };
+    }
+    const operation = operationRaw as (typeof LOT_OPS)[number];
+    let lot: any = null;
+    try {
+      lot = await deps.getLot({ lotId });
+    } catch {
+      lot = null;
+    }
+    if (!lot) {
+      return { result: { error: "I can't find that lot." } };
+    }
+    const memberSku = a.memberSku != null ? String(a.memberSku).trim() : "";
+    if (operation === "add_member" || operation === "remove_member") {
+      if (!lotsLib.SKU_RE.test(memberSku)) {
+        return { result: { error: "Give me the member's SKU." } };
+      }
+    }
+    if (operation === "add_member") {
+      if ((lot.memberSkus || []).includes(memberSku)) {
+        return { result: { error: `${memberSku} is already in this lot.` } };
+      }
+      let products: Product[] = [];
+      try {
+        products = (await deps.listProducts()) as Product[];
+      } catch {
+        return { result: { error: "Inventory is unavailable right now. Try again in a moment." } };
+      }
+      const p: any = (products || []).find((row: any) => String(row?.sku || "") === memberSku);
+      if (!p) {
+        return { result: { error: `I can't find ${memberSku} in your inventory — real items only, no guessing SKUs.` } };
+      }
+      if (Number(p?.quantity) < 1) {
+        return { result: { error: `${memberSku} has 0 in stock — a lot needs every member available.` } };
+      }
+      const memberTitle = String(p?.title || "").trim();
+      if (isBlockedItem({ title: memberTitle, sku: memberSku })) {
+        return { result: { error: `"${memberTitle || memberSku}" can't be listed or posted from Boss Listers.` } };
+      }
+      const photos = lotsLib.memberPhotoUrls(p);
+      const summary = `Add ${memberSku} "${memberTitle}" (${p.quantity} in stock, ${photos.length} photo${photos.length === 1 ? "" : "s"}) to lot "${lot.title}". Members become ${[...(lot.memberSkus || []), memberSku].join(", ")}. Photo order: group photo first (unchanged), then every member's photos in member order. The lot keeps its price; quantity follows the scarcest member. Private draft only — nothing is listed or posted.`;
+      return {
+        result: { ok: true, note: "Confirm card shown to Josh. The lot changes only after he confirms; the previous state comes back with the reply for one-card undo." },
+        action: { type: "lot_edit", lotId, operation, memberSku, summary },
+      };
+    }
+    if (operation === "remove_member") {
+      if (!(lot.memberSkus || []).includes(memberSku)) {
+        return { result: { error: `${memberSku} is not in this lot.` } };
+      }
+      if ((lot.memberSkus || []).length <= 2) {
+        return { result: { error: "A lot needs at least 2 members — remove one more only by making a new lot." } };
+      }
+      const summary = `Remove ${memberSku} from lot "${lot.title}". Members become ${(lot.memberSkus || []).filter((s: string) => s !== memberSku).join(", ")}. Photo order: group photo first (unchanged), then the remaining members' photos in member order. Private draft only — nothing is listed or posted.`;
+      return {
+        result: { ok: true, note: "Confirm card shown to Josh. The lot changes only after he confirms; the previous state comes back with the reply for one-card undo." },
+        action: { type: "lot_edit", lotId, operation, memberSku, summary },
+      };
+    }
+    if (operation === "set_price") {
+      const price = Number(a.price);
+      if (!Number.isFinite(price) || price <= 0) {
+        return { result: { error: "Give me a price greater than 0." } };
+      }
+      const rounded = Math.round(price * 100) / 100;
+      const summary = `Change lot "${lot.title}" price from $${Number(lot.price).toFixed(2)} to $${rounded.toFixed(2)} (one price for everything; quantity follows the scarcest member). Private draft only — nothing is listed or posted.`;
+      return {
+        result: { ok: true, note: "Confirm card shown to Josh. The lot changes only after he confirms; the previous price comes back with the reply for one-card undo." },
+        action: { type: "lot_edit", lotId, operation, price: rounded, summary },
+      };
+    }
+    if (operation === "set_group_photo") {
+      const groupPhotoUrl = a.groupPhotoUrl != null ? String(a.groupPhotoUrl).trim() : "";
+      if (!/^https:\/\//i.test(groupPhotoUrl)) {
+        return { result: { error: "The group photo must be an https URL — the shot with everything together." } };
+      }
+      const summary = `Change lot "${lot.title}" group photo from ${lot.groupPhotoUrl ? "its current photo" : "none"} to the new https photo. The listing photo order stays: group photo first, then every member's photos in member order. Private draft only — nothing is listed or posted.`;
+      return {
+        result: { ok: true, note: "Confirm card shown to Josh. The lot changes only after he confirms; the previous photo comes back with the reply for one-card undo." },
+        action: { type: "lot_edit", lotId, operation, groupPhotoUrl, summary },
+      };
+    }
+    if (operation === "set_title") {
+      const title = String(a.title || "").trim();
+      if (title.length > lotsLib.MAX_TITLE) {
+        return { result: { error: `The title is ${title.length} chars; eBay's limit is ${lotsLib.MAX_TITLE}.` } };
+      }
+      if (!title) {
+        return { result: { error: "The title can't be empty." } };
+      }
+      if (isBlockedItem({ title })) {
+        return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+      }
+      const summary = `Rename lot "${lot.title}" to "${title}". Everything else (members, price, photos) stays the same. Private draft only — nothing is listed or posted.`;
+      return {
+        result: { ok: true, note: "Confirm card shown to Josh. The lot changes only after he confirms; the previous title comes back with the reply for one-card undo." },
+        action: { type: "lot_edit", lotId, operation, title, summary },
+      };
+    }
+    // operation === "undo"
+    const summary = `Undo the last change to lot "${lot.title}" (restores the previous title, price, members and group photo). Private draft only — nothing is listed or posted.`;
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Only after he confirms is the previous lot state restored." },
+      action: { type: "lot_edit", lotId, operation, summary },
     };
   }
   if (name === "bundle_suggestions") {
