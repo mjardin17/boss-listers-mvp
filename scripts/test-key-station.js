@@ -647,3 +647,27 @@ test("alert paths: one tap from an alert opens the Station on that site's reconn
   assert.equal(reconnectLinkFor("etsy"), "/connected-accounts");
   assert.equal(reconnectLinkFor("facebook"), "/connected-accounts");
 });
+
+test("station page: 1s live poll, Your turn banner + Done continue, screenshot privacy, alert autostart", () => {
+  const page = fs.readFileSync(path.resolve(__dirname, "../pages/key-station.js"), "utf8");
+  assert.match(page, /setInterval\(load, 1000\)/, "screenshots refresh every second");
+  assert.match(page, /\/api\/buddy\/key-station/);
+  assert.match(page, /Your turn/);
+  assert.match(page, /Done, continue/);
+  assert.match(page, /Waiting for YOU/);
+  assert.match(page, /screenshotSkipped/);
+  assert.match(page, /sensitiveBlur \? "blur\(7px\)"/);
+  assert.match(page, /type="password"/, "takeover typing is hidden");
+  assert.match(page, /router\.query\.site/, "alert deep link selects the site");
+  assert.match(page, /normalizeKeyStationMode/);
+  assert.match(page, /\/api\/channels\/ebay\/callback/, "eBay finish reuses the existing callback handoff");
+  assert.match(page, /complete-ebay/);
+  assert.match(page, /What Buddy is doing/);
+  assert.match(page, /Recorded steps/);
+  assert.match(page, /never solves|Robot checks are always yours/);
+  assert.doesNotMatch(page, /solveCaptcha|autoApprove|acceptTerms/);
+  // Connections links into the Station on reconnect rows.
+  const connections = fs.readFileSync(path.resolve(__dirname, "../pages/connected-accounts.js"), "utf8");
+  assert.match(connections, /\/key-station\?site=\$\{encodeURIComponent\(id\)\}&mode=reconnect/);
+  assert.match(connections, /Open in Key Station/);
+});
