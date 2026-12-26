@@ -233,3 +233,350 @@ test("browser station reads: pauseOnGate:false inspects without pausing; default
   assert.ok(gated);
   await browser.stop();
 });
+
+const os = require("node:os");
+const { createKeyStation } = require("../lib/keyStation");
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+async function settle(times = 12) { for (let i = 0; i < times; i += 1) await flush(); }
+
+// A scripted fake Buddy browser for the conductor: readPage serves the
+// current scene; agentAction/fillVaultPassword record and may mutate it.
+function fakeConductorBrowser(scene) {
+  const calls = { beginTask: [], start: [], agent: [], filledPw: [], modes: [], pauses: [], results: [] };
+  let stage = "idle"; let callback = null; let url = "about:blank";
+  const browser = {
+    calls,
+    setScene(next) { scene = next; },
+    setCallback(cb) { callback = cb; stage = "callback"; },
+    snapshot() {
+      return {
+        active: stage !== "idle", stage, mode: calls.modes.includes("human") && stage === "paused" ? "human" : "buddy",
+        message: stage === "paused" ? "Your turn: paused" : "working",
+        url, title: "Buddy's browser", screenshot: null, log: [], callback,
+        task: "", result: "",
+      };
+    },
+    async getSnapshot() { return { ...browser.snapshot(), screenshot: "Zm9v", screenshotSkipped: false, sensitiveBlur: false, sensitive: false, log: [] }; },
+    async readPage() { return { url, title: scene.title || "", body: scene.body || "", controls: scene.controls || [], screenshot: "", gateReason: scene.gateReason || "", sensitiveBlur: !!scene.password }; },
+    async agentAction(action) {
+      calls.agent.push(action);
+      if (scene.onAgent) await scene.onAgent(action, browser);
+      if (stage === "paused") return { paused: true };
+      return { stage };
+    },
+    async fillVaultPassword(pw) { calls.filledPw.push(pw); if (scene.onFillPw) await scene.onFillPw(pw, browser); return { filled: 1 }; },
+    async beginTask(opts) { calls.beginTask.push(opts); url = opts.url; stage = "running"; if (scene.onBegin) await scene.onBegin(opts, browser); return browser.snapshot(); },
+    async start(opts) { calls.start.push(opts); url = opts.url; stage = "paused"; return browser.snapshot(); },
+    async setMode(m) { calls.modes.push(m); if (m === "buddy" && stage === "paused") stage = "running"; if (m === "human") stage = "paused"; return browser.snapshot(); },
+    pauseTask(reason) { calls.pauses.push(reason); stage = "paused"; return browser.snapshot(); },
+    addLog() {},
+    setResult(r) { calls.results.push(r); stage = r.stage || "done"; return browser.snapshot(); },
+    setInspectPauseSuppressed() {},
+    async stop() { stage = "idle"; currentSceneReset(); },
+  };
+  function currentSceneReset() { callback = null; url = "about:blank"; }
+  return browser;
+}
+
+function ctl(index, over = {}) {
+  return { index, role: "input", tag: "input", inputType: "text", name: "", autocomplete: "", label: "", placeholder: "", href: "", disabled: false, contenteditable: false, ...over };
+}
+
+function tempStepsFile(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "key-station-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, "steps.json");
+}
+
+const PROFILE = { email: "owner@example.test", shopName: "Fixture Shop", businessName: "Fixture Business", category: "Collectibles", contactLine: "Fixture contact line" };
+
+test("conductor signup: fills shop name from settings, vault-generates the password, then waits at the terms gate", async (t) => {
+  const stepsFile = tempStepsFile(t);
+  const created = [];
+  const scene = {
+    title: "Join Pinterest",
+    body: "Create your account. By continuing you agree to the terms.",
+    controls: [
+      ctl(0, { name: "shopName", label: "Shop name" }),
+      ctl(1, { inputType: "password", name: "password", autocomplete: "new-password", label: "Password" }),
+      ctl(2, { role: "button", tag: "button", inputType: "", label: "Agree and continue" }),
+    ],
+    gateReason: "This page asks for a password, one-time code, or payment detail.",
+  };
+  const browser = fakeConductorBrowser(scene);
+  const station = createKeyStation({
+    browser, stepsFile,
+    profileFor: async () => ({ ...PROFILE }),
+    createAndSaveStationPassword: async (o) => { created.push(o); return { password: "Generated-Fake-Pw-777!", last4: "777!", createdAt: "t" }; },
+    getStationPassword: async () => null,
+    getStationPasswordMeta: async () => ({ saved: false, last4: null, createdAt: null }),
+  });
+  await station.start({ siteId: "pinterest", mode: "signup", userId: "user-1", tenantId: "tenant-1", email: PROFILE.email });
+  await settle();
+
+  const types = browser.calls.agent.filter((a) => a.type === "type");
+  assert.equal(types.length, 1);
+  assert.equal(types[0].text, "Fixture Shop", "shop name came from saved settings");
+  assert.equal(created.length, 1, "exactly one vault password was generated");
+  assert.equal(browser.calls.filledPw.length, 1);
+  assert.equal(browser.calls.filledPw[0], "Generated-Fake-Pw-777!");
+  const st = station.statusSnapshot();
+  assert.match(st.waitingForYou, /terms|Agree/i);
+  assert.match(st.steps.map((s) => s.text).join("\n"), /Site: Pinterest\. Email: owner@example\.test/);
+  assert.match(st.steps.map((s) => s.text).join("\n"), /Created a strong password in your vault/);
+  const joined = JSON.stringify(st) + JSON.stringify(browser.calls.agent);
+  assert.equal(joined.includes("Generated-Fake-Pw-777!"), false, "the generated password never reaches steps, status, or agent logs");
+  assert.equal(browser.calls.agent.some((a) => /Agree/.test(a.expectedLabel || "")), false, "Buddy never taps Agree");
+});
+
+test("conductor signin: a vault password is filled silently; without one it is Your turn and nothing is typed", async (t) => {
+  const stepsFile = tempStepsFile(t);
+  const scene = {
+    title: "Sign in to eBay",
+    body: "Welcome back",
+    controls: [ctl(0, { inputType: "password", name: "password", autocomplete: "current-password", label: "Password" })],
+    gateReason: "",
+    onFillPw: (_pw, b) => b.setScene({ title: "Sign in to eBay", body: "Welcome back", controls: [ctl(0, { role: "button", tag: "button", inputType: "", label: "Sign in" })] }),
+  };
+  const browser = fakeConductorBrowser(scene);
+  const station = createKeyStation({
+    browser, stepsFile,
+    profileFor: async () => ({ ...PROFILE }),
+    getStationPassword: async () => "SavedVaultPw-111!",
+    createAndSaveStationPassword: async () => { throw new Error("sign-in must never generate a new password"); },
+    getStationPasswordMeta: async () => ({ saved: true, last4: "111!", createdAt: "t" }),
+    detectSignedIn: async () => false,
+  });
+  await station.start({ siteId: "shopify", mode: "signin", userId: "user-1", email: PROFILE.email });
+  await settle();
+  assert.deepEqual(browser.calls.filledPw, ["SavedVaultPw-111!"]);
+  const st = station.statusSnapshot();
+  assert.match(st.steps.map((s) => s.text).join("\n"), /Filled the password saved in your vault/);
+  assert.equal(JSON.stringify(st).includes("SavedVaultPw-111!"), false);
+
+  const browser2 = fakeConductorBrowser({ ...scene, onFillPw: null });
+  const station2 = createKeyStation({
+    browser: browser2, stepsFile,
+    profileFor: async () => ({ ...PROFILE }),
+    getStationPassword: async () => null,
+    createAndSaveStationPassword: async () => { throw new Error("must not generate on sign-in"); },
+    getStationPasswordMeta: async () => ({ saved: false, last4: null, createdAt: null }),
+  });
+  await station2.start({ siteId: "shopify", mode: "signin", userId: "user-1", email: PROFILE.email });
+  await settle();
+  assert.equal(browser2.calls.filledPw.length, 0, "no vault copy means Buddy types no password");
+  assert.match(station2.statusSnapshot().waitingForYou, /type the password yourself/i);
+});
+
+test("conductor gates: CAPTCHA, code, payment and consent each stop with a plain Your-turn reason", async (t) => {
+  const cases = [
+    { body: "I'm not a robot — complete the CAPTCHA to continue", match: /robot check|CAPTCHA/i },
+    { body: "Enter the verification code we sent", controls: [ctl(0, { name: "otp", label: "One-time code" })], match: /one-time code yourself/i },
+    { body: "Add a payment method to continue", controls: [ctl(0, { name: "cardNumber", label: "Card number" })], match: /payment details are always yours/i },
+  ];
+  for (const c of cases) {
+    const browser = fakeConductorBrowser({ title: "Check", body: c.body, controls: c.controls || [], gateReason: "" });
+    const station = createKeyStation({
+      browser, stepsFile: tempStepsFile(t),
+      profileFor: async () => ({ ...PROFILE }),
+      getStationPassword: async () => null,
+      getStationPasswordMeta: async () => ({ saved: false, last4: null, createdAt: null }),
+    });
+    await station.start({ siteId: "pinterest", mode: "signin", userId: "user-1", email: PROFILE.email });
+    await settle();
+    assert.match(station.statusSnapshot().waitingForYou, c.match, c.body);
+    assert.equal(browser.calls.agent.some((a) => a.type === "click"), false, "Buddy clicks nothing at a gate");
+  }
+});
+
+test("conductor continue: Done, continue re-checks; a cleared gate on a guided site finishes and records steps", async (t) => {
+  const stepsFile = tempStepsFile(t);
+  let signedIn = false;
+  const scene = {
+    title: "Sign in to Pinterest",
+    body: "Sign in",
+    controls: [ctl(0, { inputType: "password", name: "password", autocomplete: "current-password", label: "Password" })],
+    gateReason: "",
+  };
+  const browser = fakeConductorBrowser(scene);
+  const station = createKeyStation({
+    browser, stepsFile,
+    profileFor: async () => ({ ...PROFILE }),
+    getStationPassword: async () => null,
+    getStationPasswordMeta: async () => ({ saved: false, last4: null, createdAt: null }),
+    detectSignedIn: async () => signedIn,
+  });
+  await station.start({ siteId: "pinterest", mode: "signin", userId: "user-1", email: PROFILE.email });
+  await settle();
+  assert.match(station.statusSnapshot().waitingForYou, /type the password yourself/i);
+
+  // Josh types it himself (takeover keys never reach the conductor), the
+  // page now shows his signed-in home, and he taps Done, continue.
+  signedIn = true;
+  browser.setScene({ title: "Your boards", body: "Your boards", controls: [] });
+  await station.continueRun();
+  await settle();
+  const st = station.statusSnapshot();
+  assert.equal(st.finished, true);
+  assert.match(st.steps.map((s) => s.text).join("\n"), /finish any Connect step on Connections/i);
+  const recorded = JSON.parse(fs.readFileSync(stepsFile, "utf8"));
+  assert.ok(recorded.sites.pinterest.signin.steps.length >= 2, "the run recorded its step list per site");
+
+  // Next run on the same site+mode opens with the recorded steps.
+  const browser2 = fakeConductorBrowser({ title: "Sign in", body: "Sign in", controls: [] });
+  const station2 = createKeyStation({
+    browser: browser2, stepsFile,
+    profileFor: async () => ({ ...PROFILE }),
+    getStationPassword: async () => null,
+    getStationPasswordMeta: async () => ({ saved: false, last4: null, createdAt: null }),
+    detectSignedIn: async () => false,
+  });
+  await station2.start({ siteId: "pinterest", mode: "signin", userId: "user-1", email: PROFILE.email });
+  assert.match(station2.statusSnapshot().steps.map((s) => s.text).join("\n"), /Last time on Pinterest/);
+});
+
+test("conductor social OAuth: signed-in opens the authorize URL; callback finish stores tokens and marks Working", async (t) => {
+  const stepsFile = tempStepsFile(t);
+  const scene = { title: "Google sign in", body: "Sign in with Google", controls: [], gateReason: "" };
+  const browser = fakeConductorBrowser(scene);
+  const finished = [];
+  const persisted = [];
+  const station = createKeyStation({
+    browser, stepsFile,
+    profileFor: async () => ({ ...PROFILE }),
+    getStationPassword: async () => "VaultPwYouTube-222!",
+    getStationPasswordMeta: async () => ({ saved: true, last4: "222!", createdAt: "t" }),
+    detectSignedIn: async (_e, cur) => !!cur.oauthState || _e.body.includes("signed in home"),
+    buildSocialAuthorizeUrl: async ({ platform, userId }) => {
+      assert.equal(platform, "youtube");
+      assert.equal(userId, "user-1");
+      return { url: "https://accounts.google.test/o/oauth2/auth?state=fixed-state", state: "fixed-state" };
+    },
+    finishSocialOAuth: async (o) => { finished.push(o); return { platform: o.platform, accountIdentifier: "Fixture Channel" }; },
+    persistWorking: async (row) => { persisted.push(row); },
+  });
+  // Sign-in page shows a password box first; vault fills it (scene has none -> runner waits is wrong here,
+  // so drive via signed-in home directly: youtube signin opens authorize only after detection).
+  browser.setScene({ title: "Home", body: "signed in home", controls: [] });
+  await station.start({ siteId: "social-youtube", mode: "signin", userId: "user-1", email: PROFILE.email });
+  await settle();
+  assert.equal(browser.calls.beginTask.length, 2, "login page, then the OAuth authorize page");
+  assert.equal(browser.calls.beginTask[1].station.state, "fixed-state");
+  assert.match(browser.calls.beginTask[1].url, /accounts\.google\.test/);
+
+  browser.setCallback({ code: "fake-oauth-code", state: "fixed-state" });
+  await station.continueRun();
+  await settle();
+  assert.equal(finished.length, 1);
+  assert.equal(finished[0].code, "fake-oauth-code");
+  assert.equal(finished[0].platform, "youtube");
+  assert.equal(persisted[0].id, "social-youtube");
+  assert.equal(persisted[0].status, "ok");
+  const st = station.statusSnapshot();
+  assert.equal(st.finished, true);
+  assert.equal(st.callback, null, "social codes never leave the server in status");
+  assert.equal(JSON.stringify(st).includes("fake-oauth-code"), false);
+  assert.match(st.steps.map((s) => s.text).join("\n"), /tokens are saved in the vault and Connections shows it Working/);
+});
+
+test("conductor ebay reconnect: opens the proven authorize flow and waits for Josh's own approval", async (t) => {
+  const browser = fakeConductorBrowser({ title: "eBay", body: "Approve", controls: [] });
+  const station = createKeyStation({
+    browser, stepsFile: tempStepsFile(t),
+    env: { EBAY_CLIENT_ID: "fixture-client", EBAY_RUNAME: "https://app.example.test/channels/ebay-callback" },
+    randomState: () => "abcd1234-abcd-1234-abcd-123456789abc",
+    profileFor: async () => ({ ...PROFILE }),
+    getStationPasswordMeta: async () => ({ saved: false, last4: null, createdAt: null }),
+  });
+  await station.start({ siteId: "ebay", mode: "reconnect", userId: "user-1", email: PROFILE.email });
+  assert.equal(browser.calls.start.length, 1);
+  assert.equal(browser.calls.start[0].task, "reconnect-ebay");
+  assert.match(browser.calls.start[0].url, /^https:\/\/auth\.ebay\.com\/oauth2\/authorize\?/);
+  assert.match(browser.calls.start[0].url, /state=abcd1234-abcd-1234-abcd-123456789abc/);
+  assert.match(station.statusSnapshot().waitingForYou, /tap Approve yourself/i);
+  assert.equal(browser.calls.agent.length, 0, "Buddy takes no action on the eBay approval page");
+});
+
+test("conductor refusals: paste-key, not-used, unknown and busy browser are plain errors", async (t) => {
+  const browser = fakeConductorBrowser({ title: "x", body: "y", controls: [] });
+  const station = createKeyStation({ browser, stepsFile: tempStepsFile(t), profileFor: async () => ({ ...PROFILE }) });
+  await assert.rejects(station.start({ siteId: "bonanza", userId: "u" }), /Add key/);
+  await assert.rejects(station.start({ siteId: "amazon", userId: "u" }), /Not used for this workspace/);
+  await assert.rejects(station.start({ siteId: "myspace", userId: "u" }), /Choose a site/);
+  await station.start({ siteId: "pinterest", mode: "signin", userId: "u", email: PROFILE.email });
+  await assert.rejects(station.start({ siteId: "ebay", userId: "u" }), /already has a job/);
+  await station.cancel();
+});
+
+const Module = require("node:module");
+const tsxTranspile = require("typescript");
+function loadRouteWith(stubs) {
+  const filename = path.resolve(__dirname, "../pages/api/buddy/key-station.js");
+  const source = fs.readFileSync(filename, "utf8");
+  const compiled = tsxTranspile.transpileModule(source, { compilerOptions: { module: tsxTranspile.ModuleKind.CommonJS, target: tsxTranspile.ScriptTarget.ES2020, esModuleInterop: true } }).outputText
+    .replace('const node_module_1 = require("node:module");\n', "")
+    .replace("const require = (0, node_module_1.createRequire)(import.meta.url);\n", "");
+  const mod = new Module(filename, module);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(path.dirname(filename));
+  const orig = mod.require.bind(mod);
+  mod.require = (id) => Object.hasOwn(stubs, id) ? stubs[id] : orig(id);
+  mod._compile(compiled, filename);
+  return mod.exports.default;
+}
+function fakeRes() {
+  return { code: null, body: null, headers: {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, setHeader(k, v) { this.headers[k] = v; return this; } };
+}
+
+test("route: owner-only; start/continue/status delegate to the station with the session identity", async () => {
+  const calls = [];
+  const fakeStation = {
+    start: async (o) => { calls.push(["start", o]); return { stage: "running", steps: [] }; },
+    status: async (o) => { calls.push(["status", o]); return { stage: "running", steps: [], screenshot: "Zm9v" }; },
+    continueRun: async () => { calls.push(["continue"]); return { stage: "running", steps: [] }; },
+    statusSnapshot: () => ({ steps: [] }),
+    finishSocial: async () => { calls.push(["finish-social"]); return { ok: true }; },
+    completeEbay: async () => { calls.push(["complete-ebay"]); return { ok: true }; },
+    cancel: async () => { calls.push(["cancel"]); return { stage: "idle" }; },
+  };
+  const fakeBrowser = { setMode: async () => ({}), click: async () => ({}), type: async () => ({}) };
+  const handler = loadRouteWith({
+    "../../../lib/requireSession": { requireOwnerSession: async () => ({ userId: "user-1", tenantId: "tenant-1", email: "owner@example.test" }) },
+    "../../../lib/keyStation": { createKeyStation: () => fakeStation },
+    "../../../lib/buddy/browser": { browser: fakeBrowser },
+    "../../../lib/stockBannerSettings": { readBannerSettings: () => ({ contactLine: "" }) },
+    "../../../lib/supabaseRest": { rest: async () => [] },
+  });
+
+  let res = fakeRes();
+  await handler({ method: "POST", body: { action: "start", siteId: "social-youtube", mode: "signup" } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(calls[0][0], "start");
+  assert.equal(calls[0][1].userId, "user-1");
+  assert.equal(calls[0][1].tenantId, "tenant-1");
+  assert.equal(calls[0][1].email, "owner@example.test");
+
+  res = fakeRes();
+  await handler({ method: "GET" }, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.screenshot, "Zm9v");
+
+  res = fakeRes();
+  await handler({ method: "POST", body: { action: "bogus" } }, res);
+  assert.equal(res.code, 400);
+  assert.match(res.body.error, /Unknown Key Station action/);
+});
+
+test("route: non-owner never reaches the station", async () => {
+  let reached = false;
+  const handler = loadRouteWith({
+    "../../../lib/requireSession": { requireOwnerSession: async (_req, res) => { res.status(403).json({ ok: false, error: "owner only" }); return null; } },
+    "../../../lib/keyStation": { createKeyStation: () => ({ start: async () => { reached = true; return {}; }, status: async () => { reached = true; return {}; } }) },
+    "../../../lib/buddy/browser": { browser: {} },
+  });
+  const res = fakeRes();
+  await handler({ method: "POST", body: { action: "start", siteId: "ebay" } }, res);
+  assert.equal(res.code, 403);
+  assert.equal(reached, false);
+});
