@@ -74,7 +74,7 @@ test("vault storage: password saved only in the encrypted store blob; reads expo
   const PASSWORD = "VaultFixture-Pass-9876!xyz";
   const meta = await saveStationPassword({
     env: { SECRET_KEY: "fixture" }, userId: "user-1", siteId: "social-youtube",
-    email: "owner@example.test", password: PASSWORD, storeImpl, now: Date.parse("2026-12-25T10:00:00Z"),
+    email: "fixture-owner", password: PASSWORD, storeImpl, now: Date.parse("2026-12-25T10:00:00Z"),
   });
   assert.equal(saved.length, 1);
   assert.equal(saved[0].platform, "station-password-social-youtube");
@@ -101,7 +101,7 @@ test("vault storage: password saved only in the encrypted store blob; reads expo
 test("vault create+save: generated value returns once in memory and lands only in the store", async () => {
   const saved = [];
   const out = await createAndSaveStationPassword({
-    userId: "user-1", siteId: "pinterest", email: "owner@example.test",
+    userId: "user-1", siteId: "pinterest", email: "fixture-owner",
     storeImpl: async (_e, _u, platform, creds) => { saved.push({ platform, creds }); },
     now: Date.parse("2026-12-25T11:00:00Z"),
   });
@@ -289,7 +289,7 @@ function tempStepsFile(t) {
   return path.join(dir, "steps.json");
 }
 
-const PROFILE = { email: "owner@example.test", shopName: "Fixture Shop", businessName: "Fixture Business", category: "Collectibles", contactLine: "Fixture contact line" };
+const PROFILE = { email: "fixture-owner", shopName: "Fixture Shop", businessName: "Fixture Business", category: "Collectibles", contactLine: "Fixture contact line" };
 
 test("conductor signup: fills shop name from settings, vault-generates the password, then waits at the terms gate", async (t) => {
   const stepsFile = tempStepsFile(t);
@@ -323,7 +323,7 @@ test("conductor signup: fills shop name from settings, vault-generates the passw
   assert.equal(browser.calls.filledPw[0], "Generated-Fake-Pw-777!");
   const st = station.statusSnapshot();
   assert.match(st.waitingForYou, /terms|Agree/i);
-  assert.match(st.steps.map((s) => s.text).join("\n"), /Site: Pinterest\. Email: owner@example\.test/);
+  assert.match(st.steps.map((s) => s.text).join("\n"), /Site: Pinterest\. Email: fixture-owner/);
   assert.match(st.steps.map((s) => s.text).join("\n"), /Created a strong password in your vault/);
   const joined = JSON.stringify(st) + JSON.stringify(browser.calls.agent);
   assert.equal(joined.includes("Generated-Fake-Pw-777!"), false, "the generated password never reaches steps, status, or agent logs");
@@ -542,7 +542,7 @@ test("route: owner-only; start/continue/status delegate to the station with the 
   };
   const fakeBrowser = { setMode: async () => ({}), click: async () => ({}), type: async () => ({}) };
   const handler = loadRouteWith({
-    "../../../lib/requireSession": { requireOwnerSession: async () => ({ userId: "user-1", tenantId: "tenant-1", email: "owner@example.test" }) },
+    "../../../lib/requireSession": { requireOwnerSession: async () => ({ userId: "user-1", tenantId: "tenant-1", email: "fixture-owner" }) },
     "../../../lib/keyStation": { station: fakeStation },
     "../../../lib/buddy/browser": { browser: fakeBrowser },
     "../../../lib/stockBannerSettings": { readBannerSettings: () => ({ contactLine: "" }) },
@@ -555,7 +555,7 @@ test("route: owner-only; start/continue/status delegate to the station with the 
   assert.equal(calls[0][0], "start");
   assert.equal(calls[0][1].userId, "user-1");
   assert.equal(calls[0][1].tenantId, "tenant-1");
-  assert.equal(calls[0][1].email, "owner@example.test");
+  assert.equal(calls[0][1].email, "fixture-owner");
 
   res = fakeRes();
   await handler({ method: "GET" }, res);
