@@ -526,10 +526,11 @@ test("propose_disconnect_account requires Confirm, rejects env-only sites, and C
   assert.equal(ytProp.action?.kind, "social");
   assert.equal(ytProp.action?.platform, "youtube");
 
-  // Env-only channels (Facebook Marketplace, Bonanza) cannot be disconnected from chat
+  // Paste-once key channels (Facebook Marketplace, Bonanza) cannot be disconnected from chat;
+  // Key Keeper Step 5 moved them from env-only to Add key + secure vault.
   const bonanzaProp = await tools.runTool("propose_disconnect_account", { platform: "bonanza" }, deps);
   assert.equal(bonanzaProp.action, undefined);
-  assert.match(bonanzaProp.result.error, /server environment settings/i);
+  assert.match(bonanzaProp.result.error, /Add key|secure vault/i);
 
   // Phone commandMode rejects disconnect_account and pinterest_create_board
   assert.equal(phoneCommand.isPhoneCommandAction("disconnect_account"), false);

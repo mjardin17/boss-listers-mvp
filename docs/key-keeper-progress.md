@@ -217,7 +217,63 @@ No live phone alert or post was sent by tests.
 
 ---
 
+## DONE — Step 5: one Connections screen, paste-once keys
+
+The existing `/connected-accounts` page **is** the Connections screen (still one screen, no second
+page). Every site is one row with: the site name, a plain status — **Working / Needs sign-in /
+Not used** (an expiring login reads Working and its row still carries the expiry warning) — the
+last real post/listing proof with its date (`lib/connectionProof.js`, unchanged), a plain-words
+line saying **where its key is stored**, and one primary button: **Reconnect** for browser
+sign-in sites, **Add key** for sites that take a pasted key. Amazon, Etsy and TikTok Shop stay
+"Not used" with no button.
+
+**Add key (paste once, tested, saved encrypted).** Bonanza, the Facebook Marketplace Page token
+and the Whatnot personal access token now work the same easy way (`lib/connectionKeyVault.js`,
+`lib/connectionKeySites.js`, `pages/api/buddy/connection-keys.js`):
+
+* Josh taps **Add key**, pastes the key once into a small form, and taps **Save key and test**. The
+  server tests it with **one cheap read-only call** — Facebook Page `GET` (the Facebook
+  connector's own live check with the pasted values), Bonanza `getCategories` (read-only; the cert
+  and seller token are not even sent), Whatnot's existing seller authenticate — and **only a key
+  the site accepts is saved**, into the existing encrypted stores (AES-256-GCM `lib/tokenManager.js`
+  for Bonanza/Facebook; the existing encrypted tenant-connection RPC for Whatnot, whose form keeps
+  its category/shipping-profile fields). The row then shows Working, or says plainly why not
+  (rejected key / could not be reached just now — a network problem never saves and never calls a
+  key bad). Re-check on the row re-runs that read-only test on the saved key.
+* **Josh never edits `.env` files** (the old Bonanza/Facebook ".env.local" instructions are gone
+  from the screen) and never needs to know where keys live — each row says so in plain words (the
+  single source is `storageTextForRow` in `lib/connectionKeySites.js`, shared by the page, Buddy
+  and the Keeper). A pasted value is **never printed, logged or echoed — only its last 4
+  characters** after a passing test; the page clears the form the moment the answer returns.
+  Saving/testing keys is **owner-only**; status reads need a session. Keys that still live in
+  server settings are reported as such, with the Add key step to move them into the vault.
+* The Keeper counts a vault key that passed its read-only check as configured
+  (`lib/connectionKeeper.js`, mirroring the Pinterest override), missing Bonanza/Facebook keys
+  point at Add key instead of server secret settings, and the `keysite-*` vault rows are excluded
+  from the social-login checks so they can never be misread as social accounts.
+
+**Buddy tool.** **`connection_keys`** (`status` / `test` / `add`) in `lib/buddy/tools.ts`, wired in
+`lib/buddy/server.ts`: status shows each paste-key site (saved?, last 4 only, last test, storage
+words), `test` re-runs the read-only check on the saved key (owner-only), and `add` hands Josh the
+Add key steps. Keys never pass through chat (`detectSecretInput` refuses them). The new route is
+covered in `BUDDY_TOOL_ROUTES`/`COVERED_READ_ROUTES` with `MAX_MISSING_ACTION_ROUTES` still **113**;
+`docs/buddy-parity.md` and the Checker route registry were updated. `connected_accounts_status`
+and the sign-in checklist now also merge the vault status into their rows.
+
+**Verification:** `scripts/test-key-keeper-step5.js` (wired into `npm test`) uses fake HTTP only —
+site fakes throw on anything unexpected and assert the read-only calls (Facebook GET, Bonanza
+`getCategories` with no cert/token in the body), rejected/network cases save nothing, the stored
+row is ciphertext behind the real encryptor, results never contain a pasted value (last 4 only),
+retest flips the row honestly, the route is owner-guarded, and Buddy output is secret-free. One
+existing label pin in `scripts/test-social-connections.js` was updated for the plain statuses.
+Browser smoke loaded `/connected-accounts`, `/command`, `/start` and `/stock` (all 200; the
+Connections rows render with Add key forms) and confirmed the new route requires a session.
+No real site was called and nothing was posted by tests.
+
+---
+
 ## NEXT
 
-* **5 — one Connections screen with last real post proof**: a single screen that shows each site, its
-  state, and the proof of the last real post that went out through it. Not part of Step 4.
+* **6 — legacy connectors read the vault**: the Bonanza/Facebook listing connectors still read
+  server `.env` values when present. Reading the pasted vault keys inside those connectors (so a
+  vault-only setup posts without any server `.env` copies) is the follow-on, not part of Step 5.
