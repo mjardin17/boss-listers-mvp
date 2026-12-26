@@ -16,6 +16,7 @@ const {
   listNewEbayListings,
   assessCarryOver,
   saveCarryOverReport,
+  createWaitingVideoDrafts,
 } = require("../lib/newEbayListings");
 const { runEbayInventorySync } = require("../lib/inventorySyncService");
 
@@ -202,4 +203,141 @@ test("Buddy tool new_ebay_listings: read-only status with carry report, injected
   assert.match(out.result.newListings[0].carryOver, /Shopify/);
   const bad = await tools.runTool("new_ebay_listings", { action: "post" }, deps);
   assert.match(bad.result.error, /Read-only/);
+});
+
+// ---------- step 3: one waiting draft per new listing ----------
+
+test("step 3: saved style for the category makes a stock commercial; no saved style makes the plain video", async () => {
+  const { restCall, rows } = fakeRest();
+  await recordNewEbayListing({ tenantId: TENANT, product: ebayProduct(), restCall });
+  await recordNewEbayListing({ tenantId: TENANT, product: ebayProduct({ sku: "EBAY-2", title: "Vintage desk lamp brass", ebayListingId: "999" }), restCall });
+
+  const seen = [];
+  const createDraftFn = async (args) => { seen.push(args); return { id: `draft-${args.items[0].sku}` }; };
+  const listStylesFn = () => [
+    { id: "ready-cards", ready: true, category: "cards", backgroundId: "ready-bg" },
+    { id: "mine-1", category: "cards", backgroundId: "cards-holo-sweep-1", introText: "My cards", fontSize: "big", speed: "calm" },
+  ];
+  const items = [
+    { sku: "EBAY-1", title: "Pokemon 151 Charizard ex SIR", price: 399.99, imageUrl: "https://img.example.invalid/card.jpg", ebayListingId: "123456789012", productId: "prod-1" },
+    { sku: "EBAY-2", title: "Vintage desk lamp brass", price: 45, imageUrl: "https://img.example.invalid/lamp.jpg", ebayListingId: "999", productId: "prod-2" },
+  ];
+  const results = await createWaitingVideoDrafts({ tenantId: TENANT, newListings: items, restCall, createDraftFn, listStylesFn });
+  assert.equal(results.length, 2);
+  assert.equal(results[0].created, true);
+  assert.equal(results[0].kind, "stock-commercial");
+  assert.equal(seen[0].stockCommercial.backgroundId, "cards-holo-sweep-1", "the SAVED style wins over the ready-made one");
+  assert.equal(seen[0].stockCommercial.mode, "single");
+  assert.equal(seen[0].items[0].priceMedian, 399.99);
+  assert.equal(seen[0].items[0].storeUrl, "https://www.ebay.com/itm/123456789012");
+  assert.equal(seen[0].items[0].ebayListingId, "123456789012");
+  assert.equal(results[1].created, true);
+  assert.equal(results[1].kind, "plain");
+  assert.equal(seen[1].stockCommercial, null);
+  // Both rows marked with their draft id, exactly once each.
+  assert.equal(rows.find((r) => r.sku === "EBAY-1").status, "draft_created");
+  assert.equal(rows.find((r) => r.sku === "EBAY-1").video_draft_id, "draft-EBAY-1");
+  assert.equal(items[0].videoDraftId, "draft-EBAY-1");
+
+  // Second pass: drafts already exist -> skipped, builder not called again.
+  seen.length = 0;
+  const again = await createWaitingVideoDrafts({ tenantId: TENANT, newListings: items, restCall, createDraftFn, listStylesFn });
+  assert.equal(again[0].skipped, "draft_already_created");
+  assert.equal(again[1].skipped, "draft_already_created");
+  assert.equal(seen.length, 0);
+});
+
+test("step 3: no photo and blocked items are skipped without calling the draft builder", async () => {
+  const { restCall } = fakeRest();
+  let called = 0;
+  const createDraftFn = async () => { called++; return { id: "x" }; };
+  const results = await createWaitingVideoDrafts({
+    tenantId: TENANT,
+    newListings: [
+      { sku: "NP-1", title: "No photo item", price: 10, imageUrl: null },
+      { sku: "BAD-9", title: "Base Set 2 Charizard 4/130", price: 10, imageUrl: "https://img.example.invalid/c.jpg" },
+    ],
+    restCall,
+    createDraftFn,
+    listStylesFn: () => [],
+  });
+  assert.equal(results[0].skipped, "no_photo");
+  assert.equal(results[1].skipped, "blocked");
+  assert.equal(called, 0);
+});
+
+test("step 3 via sync run: drafts are created for new listings and marked on their rows (fake builder)", async () => {
+  const { restCall, rows } = fakeRest();
+  await recordNewEbayListing({ tenantId: TENANT, product: ebayProduct(), productId: "prod-1", restCall });
+  const fetcher = { fetchAllListings: async () => [ebayProduct()] };
+  const syncService = {
+    syncEbayProducts: async () => ({
+      created: 1, updated: 0, skipped: 0, errors: [], conflicts: [],
+      newListings: [{ sku: "EBAY-1", title: ebayProduct().title, price: 399.99, imageUrl: ebayProduct().imageUrl, ebayListingId: "123456789012", productId: "prod-1" }],
+    }),
+    recordSyncLog: async () => ({}),
+    recordFailedSync: async () => ({}),
+  };
+  const created = [];
+  const result = await runEbayInventorySync({
+    tenantId: TENANT,
+    trigger: "scheduled",
+    deps: {
+      fetcher, syncService,
+      newListingRestCall: restCall,
+      videoDraftDeps: {
+        createDraftFn: async (args) => { created.push(args); return { id: "draft-sync-1" }; },
+        listStylesFn: () => [],
+      },
+    },
+  });
+  assert.equal(created.length, 1);
+  assert.equal(result.newListings[0].videoDraftId, "draft-sync-1");
+  assert.equal(result.newListings[0].draftKind, "plain");
+  assert.equal(rows[0].video_draft_id, "draft-sync-1");
+  assert.equal(rows[0].status, "draft_created");
+});
+
+// ---------- step 4: Approve offers "Put on eBay listing" (existing flow) ----------
+
+test("step 4: a step-3 draft waits as drafting, then Approve makes it eligible for Put on eBay listing", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "bl-ebay-first-"));
+  const prevData = process.env.DATA_DIR;
+  process.env.DATA_DIR = dataDir;
+  try {
+    const { createDraft, markReadyForReview, extractDraftEbayListing, isDraftApproved } = require("../lib/videoDraft");
+    const draft = await createDraft({
+      items: [{
+        id: "prod-1", sku: "EBAY-1", title: "Pokemon 151 Charizard ex SIR",
+        priceMedian: 399.99, priceSource: "ebay-listing",
+        imageUrl: "https://img.example.invalid/card.jpg",
+        storeUrl: "https://www.ebay.com/itm/123456789012",
+        ebayListingId: "123456789012", category: "cards", lane: "cards",
+      }],
+      channel: { name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+      format: "short",
+      tenantId: TENANT,
+      ownerUserId: null,
+    });
+    assert.equal(draft.status, "drafting", "the draft only waits — nothing posts on its own");
+    assert.ok(draft.trackedLink && draft.trackedLink.shortUrl, "tracked link present");
+    const listing = extractDraftEbayListing(draft);
+    assert.ok(listing, "single-item eBay draft resolves to its eBay listing");
+    assert.equal(listing.listingId, "123456789012");
+    assert.equal(isDraftApproved(draft), false, "not approved yet, so no Put on eBay offer");
+
+    const approved = await markReadyForReview(draft.id);
+    assert.equal(approved.status, "ready_for_review");
+    assert.equal(isDraftApproved(approved), true, "after Approve the existing Put on eBay listing panel is offered");
+    // The existing eBay Media API send stays behind its explicit confirm word.
+    const ebayVideo = require("../lib/ebayListingVideo");
+    assert.equal(typeof ebayVideo.SEND_VIDEO_CONFIRM, "string");
+    assert.ok(ebayVideo.SEND_VIDEO_CONFIRM.length > 0);
+  } finally {
+    if (prevData === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prevData;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });
