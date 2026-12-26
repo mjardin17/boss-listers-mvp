@@ -131,3 +131,105 @@ test("credentialVault facade: generator and station password helpers delegate to
   assert.equal(pub.saved, true);
   assert.equal(JSON.stringify(pub).includes("FacadeFixture"), false);
 });
+
+const { createBuddyBrowser, gateReason } = require("../lib/buddy/browser");
+
+// A fake page good enough for controlsFromPage: evaluate ignores the DOM
+// function and returns the canned control list; locator().nth() records
+// fill/click against those indices.
+function fakeStationPage({ title = "Create your account", body = "Create account", controls = [] } = {}) {
+  const page = {
+    currentUrl: "about:blank", closed: false, typed: [], filled: [], clicks: [], kb: [],
+    url() { return this.currentUrl; },
+    isClosed() { return this.closed; },
+    title: async () => title,
+    evaluate: async () => controls,
+    mouse: { click: async (x, y) => page.clicks.push([x, y]), wheel: async () => {} },
+    keyboard: { insertText: async (v) => page.kb.push(v) },
+    waitForTimeout: async () => {},
+    screenshot: async () => Buffer.from("mock-screen-bytes"),
+    viewportSize: () => ({ width: 1280, height: 800 }),
+    goto: async function (url) { this.currentUrl = url; },
+    locator: (selector) => ({
+      innerText: async () => body,
+      nth: (i) => ({
+        click: async () => page.clicks.push(["control", i]),
+        fill: async (value) => page.filled.push([i, value]),
+      }),
+    }),
+  };
+  const context = { pages: () => [page], newPage: async () => page, close: async () => { page.closed = true; } };
+  return { page, launch: async () => context };
+}
+
+const SHOP_CONTROL = { index: 0, role: "input", tag: "input", inputType: "text", name: "shopName", autocomplete: "", label: "Shop name", placeholder: "", href: "", disabled: false, contenteditable: false };
+const PASSWORD_CONTROL = { index: 1, role: "input", tag: "input", inputType: "password", name: "password", autocomplete: "new-password", label: "Password", placeholder: "", href: "", disabled: false, contenteditable: false };
+const CONFIRM_CONTROL = { ...PASSWORD_CONTROL, index: 2, name: "confirmPassword", autocomplete: "new-password", label: "Confirm password" };
+
+test("browser gates: CAPTCHA page pauses with a robot-check reason and Buddy never acts on it", async () => {
+  assert.match(gateReason({ url: "https://example.com/", title: "Verify", body: "Please complete the CAPTCHA robot check", controls: [] }), /robot check/i);
+  const { page, launch } = fakeStationPage({ title: "Verify you are human", body: "I'm not a robot — complete the CAPTCHA", controls: [] });
+  const browser = createBuddyBrowser({ launchPersistentContext: launch, profileDir: "/tmp/key-station-test" });
+  await browser.beginTask({ task: "browser-task", url: "https://www.example.com/signup" });
+  const evidence = await browser.readPage({ pauseOnGate: false });
+  assert.match(evidence.gateReason, /robot check/i);
+  await browser.stop();
+  assert.equal(page.closed, true);
+});
+
+test("browser screenshots: secret pages skip the picture while Buddy drives and blur it in human takeover", async () => {
+  const { launch } = fakeStationPage({ controls: [SHOP_CONTROL, PASSWORD_CONTROL] });
+  const browser = createBuddyBrowser({ launchPersistentContext: launch, profileDir: "/tmp/key-station-test" });
+  await browser.beginTask({ task: "browser-task", url: "https://www.example.com/signup" });
+
+  const driving = await browser.getSnapshot();
+  assert.equal(driving.screenshot, null, "no clear screenshot of a password page while Buddy drives");
+  assert.equal(driving.screenshotSkipped, true);
+  assert.equal(driving.sensitive, true);
+
+  await browser.setMode("human");
+  const takeover = await browser.getSnapshot();
+  assert.equal(typeof takeover.screenshot, "string", "Josh gets a picture he can click through while typing");
+  assert.equal(takeover.sensitiveBlur, true, "the picture is flagged blur — clients must blur it");
+  await browser.stop();
+});
+
+test("browser fillVaultPassword: types only into password boxes, logs nothing secret; other fills stay blocked", async () => {
+  const { page, launch } = fakeStationPage({ controls: [SHOP_CONTROL, PASSWORD_CONTROL, CONFIRM_CONTROL] });
+  const browser = createBuddyBrowser({ launchPersistentContext: launch, profileDir: "/tmp/key-station-test" });
+  await browser.beginTask({ task: "browser-task", url: "https://www.example.com/signup" });
+
+  const SECRET = "RunnerOnly-VaultValue-4242!";
+  const out = await browser.fillVaultPassword(SECRET);
+  assert.equal(out.filled, 2, "password + confirm boxes both filled");
+  assert.deepEqual(page.filled, [[1, SECRET], [2, SECRET]]);
+  const snap = await browser.getSnapshot();
+  assert.equal(JSON.stringify(snap).includes(SECRET), false, "the vault password never appears in snapshots");
+  assert.equal(JSON.stringify(snap.log).includes(SECRET), false);
+
+  // The ordinary agent path still refuses to type into a secret box: it
+  // pauses for Josh and records no fill for that attempt.
+  const fillsBefore = page.filled.length;
+  const attempt = await browser.agentAction({ type: "type", target: 1, expectedLabel: "Password", text: "whatever123" }, { pauseOnGate: false });
+  assert.equal(attempt.paused, true);
+  assert.equal(page.filled.length, fillsBefore, "no secret-box typing happened through the agent path");
+  const after = browser.snapshot();
+  assert.equal(after.stage, "paused", "touching a secret box pauses for Josh");
+  await browser.stop();
+});
+
+test("browser station reads: pauseOnGate:false inspects without pausing; default read still pauses at gates", async () => {
+  const { launch } = fakeStationPage({ controls: [SHOP_CONTROL, PASSWORD_CONTROL] });
+  const browser = createBuddyBrowser({ launchPersistentContext: launch, profileDir: "/tmp/key-station-test" });
+  await browser.beginTask({ task: "browser-task", url: "https://www.example.com/signup" });
+
+  const raw = await browser.readPage({ pauseOnGate: false });
+  assert.equal(browser.snapshot().stage, "running");
+  assert.match(raw.gateReason, /password/i);
+  assert.equal(raw.sensitiveBlur, true);
+
+  const gated = await browser.readPage();
+  assert.equal(browser.snapshot().stage, "paused", "default reads keep the original pause-at-gate safety");
+  assert.ok(gated);
+  await browser.stop();
+});

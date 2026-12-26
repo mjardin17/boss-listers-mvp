@@ -68,3 +68,6 @@ stock-banner-settings.json*
 
 # My styles hold Joshua's own commercial setups: never commit (this repo is public)
 stock-style-settings.json*
+
+# Key Station recorded step lists (per-site plain step texts, gitignored like the browser profile)
+.key-station-steps.json

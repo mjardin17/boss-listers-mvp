@@ -150,7 +150,7 @@ export default function BuddyBrowser() {
       {active && <>
         <div style={{ margin: "12px 0 8px", padding: "8px 10px", borderRadius: 7, background: "#202d40", fontSize: 13, overflowWrap: "anywhere" }}><b>Address</b> · {browser.url || "Opening…"} · <b>Control</b> · {browser.mode === "human" ? "You" : "Buddy"}</div>
         <div style={{ background: "#090e16", border: "1px solid #45546a", borderRadius: 8, overflow: "hidden", minHeight: 180, display: "grid", placeItems: "center" }}>
-          {browser.screenshot ? <img ref={imageRef} src={`data:image/jpeg;base64,${browser.screenshot}`} alt="Live view of Buddy's browser" onClick={clickImage} style={{ display: "block", width: "100%", height: "auto", cursor: browser.mode === "human" ? "crosshair" : "default" }} /> : <p>Opening the browser…</p>}
+          {browser.screenshot ? <img ref={imageRef} src={`data:image/jpeg;base64,${browser.screenshot}`} alt="Live view of Buddy's browser" onClick={clickImage} style={{ display: "block", width: "100%", height: "auto", cursor: browser.mode === "human" ? "crosshair" : "default", filter: browser.sensitiveBlur ? "blur(7px)" : undefined }} /> : browser.screenshotSkipped ? <p>This page asks for a password, code, or card detail, so the picture is hidden while Buddy drives. Take over to type it yourself.</p> : <p>Opening the browser…</p>}
         </div>
         {browser.mode === "human" && <form onSubmit={sendTyping} style={{ display: "flex", gap: 8, marginTop: 9 }}>
           <input aria-label="Type into the browser" value={typing} onChange={(e) => setTyping(e.target.value)} placeholder="Click a field in the browser, then type (your typing is not logged)" style={{ flex: 1, minWidth: 0, padding: 10, borderRadius: 7 }} />
