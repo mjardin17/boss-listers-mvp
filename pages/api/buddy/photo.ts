@@ -11,27 +11,12 @@ import { buildCrossListDrafts } from "../../../lib/crossListEngine/adaptListing"
 import { fetchSoldComps } from "../../../lib/compsIntelligence";
 
 const { requireSession } = require("../../../lib/requireSession");
-const { readPhoto, completeListing } = require("../../../lib/buddy/photo");
-const { validMargin } = require("../../../lib/buddy/repricing");
+const { readPhoto, completeListing, savedMargin } = require("../../../lib/buddy/photo");
 
 export const config = { api: { bodyParser: { sizeLimit: "8mb" } }, maxDuration: 180 };
 
 const MAX_BYTES = 6 * 1024 * 1024;
 const MIMES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
-
-/** The caller's saved minimum margin, or null when none is configured. */
-async function savedMargin(tenantId: string): Promise<number | null> {
-  try {
-    const { createClient } = require("@supabase/supabase-js");
-    const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-    const { data, error } = await db.from("pricing_settings").select("margin_pct").eq("tenant_id", tenantId).maybeSingle();
-    if (error) return null;
-    const pct = data ? Number(data.margin_pct) : null;
-    return validMargin(pct) ? pct : null;
-  } catch {
-    return null;
-  }
-}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {

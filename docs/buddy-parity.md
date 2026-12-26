@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 198 | 64 | — | 46 | 88 |
-| Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **224** | **64** | — | **49** | **111** |
+| Action routes in `pages/api/` | 198 | 67 | — | 46 | 85 |
+| Action routes in `app/api/` | 26 | 1 | — | 3 | 22 |
+| **Total action routes** | **224** | **68** | — | **49** | **107** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **90** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **94** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`)
 - Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -22,7 +22,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
-| Step 2 | 17 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
+| Step 2 | 13 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 0 | Done — remove background / background picker / crop & brighten via `photo_background_remove`; StyleFrame render via `propose_styleframe_render` |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
@@ -156,12 +156,12 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/buddy/lessons` | GET, POST | `pages/api/buddy/lessons.ts` | EXEMPT (buddy-runtime): Internal Buddy correction-lesson store written automatically by chat. |
 | `/api/buddy/memory` | GET, POST, DELETE | `pages/api/buddy/memory.js` | EXEMPT (buddy-runtime): Internal Buddy memory store read and written automatically by chat. |
 | `/api/buddy/offers` | GET, POST | `pages/api/buddy/offers.js` | MISSING (Step 6) — Create or toggle Best Offer auto-responder rules. |
-| `/api/buddy/photo` | POST | `pages/api/buddy/photo.ts` | MISSING (Step 2) — Photo-to-draft analysis (chat attachment flow exists; no direct Buddy tool yet). |
+| `/api/buddy/photo` | POST | `pages/api/buddy/photo.ts` | `photo_listing_draft` — same free-first read (paid only when Buddy paid buddies are enabled) with a comps-backed listing preview; nothing saved or posted. |
 | `/api/buddy/social-check` | GET, POST | `pages/api/buddy/social-check.js` | `social_account_checks`, `posting_phone_alerts` |
 | `/api/buddy/connection-keys` | GET, POST | `pages/api/buddy/connection-keys.js` | `connection_keys` |
 | `/api/buddy/repeat-buyer-preference` | POST | `pages/api/buddy/repeat-buyer-preference.ts` | MISSING (Backlog) — Mark a repeat buyer as opted out. |
 | `/api/buddy/repricing` | GET, POST | `pages/api/buddy/repricing.js` | `repricing_suggestions` |
-| `/api/buddy/variation` | POST | `pages/api/buddy/variation.ts` | MISSING (Step 2) — Photo chunk analysis and variation grouping (handoff only; no Buddy tool yet). |
+| `/api/buddy/variation` | POST | `pages/api/buddy/variation.ts` | `variation_photos_preview` — free-providers-only chunk analysis, grouping and edits into a private preview; nothing saved or posted. |
 | `/api/card-batch` | GET, POST | `pages/api/card-batch/index.ts` | MISSING (Backlog) — Upload a batch of scanned trading cards. |
 | `/api/card-batch/[id]` | PATCH | `pages/api/card-batch/[id].ts` | MISSING (Backlog) — Edit a scanned card review row. |
 | `/api/card-batch/identify` | POST | `pages/api/card-batch/identify.ts` | MISSING (Backlog) — Identify scanned card crops via catalogs. |
@@ -258,7 +258,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | `draft_ebay_matches`, `propose_draft_edit` |
 | `/api/intake/run` | POST | `pages/api/intake/run.ts` | MISSING (Step 2) — Advance queued Lounge items through intake pipeline. |
 | `/api/inventory` | GET, POST | `pages/api/inventory.js` | MISSING (Step 2) — Create/publish a generated listing into tenant inventory. |
-| `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | MISSING (Step 2) — Analyze product image into draft fields. |
+| `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | `analyze_product_photo` — shared `lib/productImageAnalysis.js`; session + shared ai-analyze budget; paid Anthropic only when paid buddies are enabled; read-only. |
 | `/api/inventory/ebay-webhook` | GET, POST | `pages/api/inventory/ebay-webhook.js` | EXEMPT (webhook): External eBay notification webhook; machine-to-machine only. |
 | `/api/inventory/post-to-platforms` | POST | `pages/api/inventory/post-to-platforms.js` | `propose_post`, `crosspost_draft` |
 | `/api/inventory/sync-ebay` | POST | `pages/api/inventory/sync-ebay.js` | `run_stock_sync` |
@@ -353,7 +353,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/card-brain/rules` | GET, PUT | `app/api/card-brain/rules/route.js` | MISSING (Backlog) — App Router update Card Brain pricing/grading rules. |
 | `/api/commercials` | GET, POST | `app/api/commercials/route.js` | MISSING (Step 3) — App Router render/manage product commercials. |
 | `/api/council-monitor` | GET, POST | `app/api/council-monitor/route.ts` | MISSING (Backlog) — App Router run council monitor check. |
-| `/api/extract-from-photo` | POST | `app/api/extract-from-photo/route.ts` | MISSING (Step 2) — App Router extract listing details from photo. |
+| `/api/extract-from-photo` | POST | `app/api/extract-from-photo/route.ts` | `extract_product_from_photo` — shared `lib/photoProductExtract.js`; paid Anthropic only when paid buddies are enabled; read-only. |
 | `/api/generate-captions` | POST | `app/api/generate-captions/route.ts` | MISSING (Step 3) — App Router generate social/video captions. |
 | `/api/identify-card` | POST | `app/api/identify-card/route.js` | MISSING (Backlog) — App Router identify a single trading card photo. |
 | `/api/kdp/exports/cover` | POST | `app/api/kdp/exports/cover/route.ts` | MISSING (Backlog) — App Router export KDP book cover. |
@@ -478,6 +478,10 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_daily_short` -> covers `/api/social/post-video`
 - `video_suggestions` (read-only / advisory / navigation / confirm-card helper)
 - `propose_styleframe_render` -> covers `/api/omni-lister/styleframe`; list the six StyleFrame keyframe presets; render waits for one Confirm card (it re-renders only that preset’s previous keyframes; the original photo is never altered)
+- `photo_listing_draft` -> covers `/api/buddy/photo`; read one item photo with the same free-first code (paid only when paid buddies are on) into a listing preview held above the saved margin floor; nothing saved or posted
+- `variation_photos_preview` -> covers `/api/buddy/variation`; free-providers-only photo chunk analysis, grouping and edits into a private variation-draft preview; nothing saved or posted
+- `analyze_product_photo` -> covers `/api/inventory/analyze-product-image`; shared product-image analysis (paid Anthropic; Buddy shares the page’s ai-analyze budget and requires paid buddies); read-only
+- `extract_product_from_photo` -> covers `/api/extract-from-photo`; shared validated ProductInfo extraction (paid Anthropic; requires paid buddies); read-only
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

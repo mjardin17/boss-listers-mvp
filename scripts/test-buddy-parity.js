@@ -123,6 +123,10 @@ test("every action route in pages/api and app/api has a Buddy tool, a reasoned e
   assert.deepEqual(coveredByRoute["/api/video-drafts/youtube-channels"], ["video_draft_channel"]);
   assert.deepEqual(coveredByRoute["/api/omni-lister/remove-bg"], ["photo_background_remove"]);
   assert.deepEqual(coveredByRoute["/api/omni-lister/styleframe"], ["propose_styleframe_render"]);
+  assert.deepEqual(coveredByRoute["/api/buddy/photo"], ["photo_listing_draft"]);
+  assert.deepEqual(coveredByRoute["/api/buddy/variation"], ["variation_photos_preview"]);
+  assert.deepEqual(coveredByRoute["/api/inventory/analyze-product-image"], ["analyze_product_photo"]);
+  assert.deepEqual(coveredByRoute["/api/extract-from-photo"], ["extract_product_from_photo"]);
   assert.ok(coveredByRoute["/api/video-drafts/[id]/variants"].includes("video_draft_manage"));
   assert.deepEqual(coveredByRoute["/api/video-calendar"], ["video_calendar"]);
   assert.deepEqual(coveredByRoute["/api/social/make-commercial"], ["make_video_draft"]);

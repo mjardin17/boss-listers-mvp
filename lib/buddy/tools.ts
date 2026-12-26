@@ -107,6 +107,11 @@ const {
 } = require("../videoSiteVariants");
 const { getMondayWeekStart, stockCommercialDraftEntries } = require("../weeklyVideoCalendar");
 const STYLEFRAME = require("../styleframeRender");
+
+const LISTING_PHOTO_MIMES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const PRODUCT_IMAGE_MIMES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+const MAX_VARIATION_PHOTOS = 50;
+
 const { morningLine: autoReconnectMorningLine } = require("./autoReconnect");
 const {
   HUMAN_STEP_NOTE,
@@ -356,6 +361,14 @@ export type BuddyDeps = {
   priceCheck?: (title: string) => Promise<any>;
   /** Free local background cutout of a product photo URL (Photo Studio Step 1). */
   removePhotoBackground?: (input: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => Promise<any>;
+  /** Reads one item photo into a listing draft preview (shared with /api/buddy/photo). */
+  analyzeListingPhoto?: (input: { imageBase64: string; mediaType: string; cost: number | null }) => Promise<any>;
+  /** Photo -> variation draft analysis/grouping/edit (shared with /api/buddy/variation). Never posts. */
+  analyzeVariationPhotos?: (input: { action: string; photos?: Array<{ imageBase64: string; mediaType?: string; index?: number }>; startIndex?: number; analyses?: any[]; draft?: any; instruction?: string; correction?: string }) => Promise<any>;
+  /** Paid product-image analysis shared with /api/inventory/analyze-product-image. */
+  analyzeProductPhoto?: (input: { imageBase64: string; imageMediaType: string }) => Promise<any>;
+  /** Paid photo -> ProductInfo extraction shared with /api/extract-from-photo. */
+  extractProductFromPhoto?: (input: { imageBase64: string; imageMediaType: string }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -672,6 +685,10 @@ export const BUDDY_TOOL_NAMES = [
   "propose_daily_short",
   "photo_background_remove",
   "propose_styleframe_render",
+  "photo_listing_draft",
+  "variation_photos_preview",
+  "analyze_product_photo",
+  "extract_product_from_photo",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -797,6 +814,10 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_daily_short: ["/api/social/post-video"],
   photo_background_remove: ["/api/omni-lister/remove-bg"],
   propose_styleframe_render: ["/api/omni-lister/styleframe"],
+  photo_listing_draft: ["/api/buddy/photo"],
+  variation_photos_preview: ["/api/buddy/variation"],
+  analyze_product_photo: ["/api/inventory/analyze-product-image"],
+  extract_product_from_photo: ["/api/extract-from-photo"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -890,6 +911,10 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - propose_daily_short {} : suggest a real active, published, in-stock item and prepare a TikTok Inbox Short action; requires a Confirm card and a connected TikTok creator account.
 - photo_background_remove {"sku":"...","backgroundId":"optional white|light-grey|soft-gradient|wood|marble|felt|black-display|original","brightness":100,"contrast":100,"rotate":0,"cropAspect":"optional free|1:1|4:3|3:2|16:9"} : free LOCAL cutout of that item's first real photo (rembg isnet-general-use/u2net on this computer; paid engines only if Joshua set his own key), optionally placed on a code-generated generic background with a soft contact shadow, and optionally edited with brightness/contrast percents (50-150), rotate (-45 to 45 degrees) and a center crop aspect. Returns the transparent cutout (and the background/edited versions when picked); the original photo is never altered. No cost.
 - propose_styleframe_render {"action":"list"} or {"action":"render","cutoutUrl":"optional /cutouts/... web path, default /cutouts/wc-shorts-cutout.png","preset":"optional amazon_white|minimalist_dark|cyber_neon|luxury_warm|commercial_showcase|commercial_features (default amazon_white)","renderAction":"optional render_keyframes (default) | render_gif","sku":"optional folder name for the rendered files"} : list the six StyleFrame Studio presets, or render StyleFrame keyframes / a 360 turntable gif from a cutout image. Re-rendering a preset replaces that preset's previous keyframes in public/styleframes/<sku>/, so rendering needs Josh's Confirm card; the cutout itself and the original product photo are never altered.
+- photo_listing_draft {"imageBase64":"...","imageMediaType":"image/jpeg|png|webp|heic|heif","cost":optional number} : read one item photo with the same code as the Buddy photo drop (/api/buddy/photo). Free providers by default; paid models only when Josh enabled paid buddies. Returns a draft preview (title, condition, fields) plus a per-channel listing preview with a price from verified sold comps held above the saved margin floor — never invented. Nothing is saved or posted; saving/listing happens through the usual Confirm cards.
+- variation_photos_preview {"action":"analyze_chunk|suggest|group|edit","photos":[{"imageBase64":"...","mediaType":"...","index":0}],"startIndex":0,"analyses":[...],"draft":{...},"instruction":"...","correction":"..."} : analyze and group a stack of item photos into a variation-listing draft preview — the same code as the chat photo stack (/api/buddy/variation). Free providers only (paid models held). Up to 50 photos per batch, 8 per chunk. Nothing is saved or posted; variation posting is not offered here.
+- analyze_product_photo {"imageBase64":"...","imageMediaType":"jpeg|png|gif|webp"} : Claude vision reads a product photo into product fields (title, condition, brand, sizes, materials, care, UPC, quantity) plus web lookup when unsure and sold/listed prices — the same code the Add-product page runs (/api/inventory/analyze-product-image). Spends paid Anthropic credits; only when Josh asks, sharing the ai-analyze budget with the page. Nothing is saved or posted.
+- extract_product_from_photo {"imageBase64":"...","imageMediaType":"jpeg|png|gif|webp"} : fast paid Claude read of one photo into a validated ProductInfo (title, description, category, condition, price, key features, tags) — the same code the photo capture flow runs (//api/extract-from-photo). Spends paid Anthropic credits; only when Josh asks. Nothing is saved or posted.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -4319,6 +4344,114 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         summary: `Render ${isGif ? "the 360° turntable GIF" : "the four styleframe keyframes"} with the ${normalized.preset} preset into public/styleframes/${normalized.sku}/ (replaces this preset's previous keyframes; the original photo is untouched).`,
       },
     };
+  }
+  if (name === "photo_listing_draft") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const mimeType = LISTING_PHOTO_MIMES.includes(String(a.imageMediaType || "")) ? String(a.imageMediaType) : null;
+    if (!mimeType) {
+      return { result: { error: "Send imageMediaType as image/jpeg, image/png, image/webp, image/heic or image/heif." } };
+    }
+    const b64 = typeof a.imageBase64 === "string" ? a.imageBase64 : "";
+    if (!b64) {
+      return { result: { error: "Missing imageBase64. Ask Josh to attach the photo again." } };
+    }
+    const cost = a.cost == null || a.cost === "" ? null : Number(a.cost);
+    if (!deps.analyzeListingPhoto) {
+      return { result: { error: "Photo reading is not available right now." } };
+    }
+    try {
+      const out = await deps.analyzeListingPhoto({ imageBase64: b64, mediaType: mimeType, cost: cost != null && Number.isFinite(cost) && cost >= 0 ? cost : null });
+      if (out && out.ok) {
+        return {
+          result: {
+            ...out,
+            note: "Draft preview only — nothing was saved or posted. When Josh approves, the usual save/list Confirm cards call the real code.",
+          },
+        };
+      }
+      return { result: { ok: false, error: out?.error || "I couldn't read that photo just now." } };
+    } catch (e: any) {
+      return { result: { ok: false, error: "I couldn't read that photo just now. Try again." } };
+    }
+  }
+  if (name === "variation_photos_preview") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    if (!deps.analyzeVariationPhotos) {
+      return { result: { error: "Variation photo analysis is not available right now." } };
+    }
+    const action = String(a.action || "suggest").trim().toLowerCase();
+    if (!["analyze_chunk", "suggest", "group", "edit"].includes(action)) {
+      return { result: { error: 'Use action "analyze_chunk", "suggest", "group" or "edit". Nothing posts.' } };
+    }
+    const photos = Array.isArray(a.photos)
+      ? a.photos.slice(0, MAX_VARIATION_PHOTOS).map((p: any, i: number) => ({
+          imageBase64: typeof p?.imageBase64 === "string" ? p.imageBase64 : "",
+          mediaType: typeof p?.mediaType === "string" ? p.mediaType : "image/jpeg",
+          index: Number.isInteger(p?.index) ? p.index : i,
+        }))
+      : undefined;
+    try {
+      const out = await deps.analyzeVariationPhotos({
+        action,
+        photos,
+        startIndex: Number.isInteger(a.startIndex) ? Number(a.startIndex) : undefined,
+        analyses: Array.isArray(a.analyses) ? a.analyses.slice(0, MAX_VARIATION_PHOTOS) : undefined,
+        draft: a.draft,
+        instruction: a.instruction != null ? String(a.instruction).slice(0, 500) : undefined,
+        correction: a.correction != null ? String(a.correction).slice(0, 500) : undefined,
+      });
+      const note = "Private variation draft preview only — nothing is saved or posted, and variation posting is not offered from here.";
+      return { result: out && out.ok ? { ...out, note } : { ok: false, error: out?.error || "Variation photo analysis failed." } };
+    } catch {
+      return { result: { ok: false, error: "Variation photo analysis failed. The completed chunks are safe to retry." } };
+    }
+  }
+  if (name === "analyze_product_photo") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    if (!deps.analyzeProductPhoto) {
+      return { result: { error: "Product photo analysis is not available right now." } };
+    }
+    const mimeType = PRODUCT_IMAGE_MIMES.includes(String(a.imageMediaType || "")) ? String(a.imageMediaType) : null;
+    if (!mimeType || typeof a.imageBase64 !== "string" || !a.imageBase64) {
+      return { result: { error: "Send imageBase64 and imageMediaType (jpeg, png, gif or webp)." } };
+    }
+    try {
+      const out = await deps.analyzeProductPhoto({ imageBase64: a.imageBase64, imageMediaType: mimeType });
+      if (out?.limited) return { result: { available: false, error: out.error || "Customer usage limit reached. Please try again later." } };
+      if (out?.unavailable) return { result: { available: false, error: out.error } };
+      return { result: out && out.ok ? { ...out, note: "Read-only analysis — nothing was saved. Spends paid Anthropic credits only when Josh asks." } : { ok: false, error: out?.error || "Image analysis failed." } };
+    } catch (e: any) {
+      return { result: { ok: false, error: e?.message || "Image analysis failed. Please try again." } };
+    }
+  }
+  if (name === "extract_product_from_photo") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    if (!deps.extractProductFromPhoto) {
+      return { result: { error: "Photo extraction is not available right now." } };
+    }
+    const mimeType = PRODUCT_IMAGE_MIMES.includes(String(a.imageMediaType || "")) ? String(a.imageMediaType) : null;
+    if (!mimeType || typeof a.imageBase64 !== "string" || !a.imageBase64) {
+      return { result: { error: "Send imageBase64 and imageMediaType (jpeg, png, gif or webp)." } };
+    }
+    try {
+      const out = await deps.extractProductFromPhoto({ imageBase64: a.imageBase64, imageMediaType: mimeType });
+      if (out?.unavailable) return { result: { available: false, error: out.error } };
+      return { result: out && out.ok ? { ...out, note: "Read-only extraction — nothing was saved. Spends paid Anthropic credits only when Josh asks." } : { ok: false, error: out?.error || "Failed to extract product information." } };
+    } catch (e: any) {
+      return { result: { ok: false, error: e?.message || "Failed to extract product information." } };
+    }
   }
   if (name === "bundle_suggestions") {
     const products = (await deps.listProducts())

@@ -3,12 +3,12 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { extractJson, generateText } from "../../../lib/assistant/providerRouter";
 const { requireSession } = require("../../../lib/requireSession");
 const { enforceTenantRateLimit } = require("../../../lib/rateLimit");
-const { analyzeVariationChunk, groupVariationPhotos, suggestVariation, editVariation, MAX_PHOTOS, MAX_CHUNK_PHOTOS } = require("../../../lib/buddy/variation");
+const { analyzeVariationChunk, groupVariationPhotos, suggestVariation, editVariation, variationFreeOptions, MAX_PHOTOS, MAX_CHUNK_PHOTOS } = require("../../../lib/buddy/variation");
 export const config = { api: { bodyParser: { sizeLimit: "40mb" } }, maxDuration: 180 };
 const MAX_BYTES=6*1024*1024,MAX_TOTAL_BYTES=28*1024*1024;
 const MIMES=["image/jpeg","image/png","image/webp","image/heic","image/heif"];
 function timedFetch(url:string,init:any={}){return fetch(url,{...init,signal:init.signal||AbortSignal.timeout(45000)});}
-function freeOptions(){return{fetchImpl:timedFetch,allowPaid:false,validateText:(text:string)=>extractJson(text),hold:(provider:string)=>["deepseek","openai","anthropic"].includes(provider)?"Paid models are disabled for Buddy photo analysis.":null};}
+function freeOptions(){return{...variationFreeOptions(),fetchImpl:timedFetch,validateText:(text:string)=>extractJson(text)};}
 function decodePhotos(raw:any[],baseIndex=0){const photos=[];let total=0;for(let i=0;i<raw.length;i++){const p=raw[i],bytes=Buffer.from(typeof p?.imageBase64==="string"?p.imageBase64:"","base64");if(!bytes.length||bytes.length>MAX_BYTES)throw Object.assign(new Error("Each photo must be under 6 MB."),{status:400});total+=bytes.length;if(total>MAX_TOTAL_BYTES)throw Object.assign(new Error("This photo chunk is too large. Choose smaller images."),{status:413});photos.push({bytes,mime:MIMES.includes(p?.mediaType)?p.mediaType:"image/jpeg",index:Number.isInteger(p?.index)?p.index:baseIndex+i});}return photos;}
 export default async function handler(req:NextApiRequest,res:NextApiResponse){
   if(req.method!=="POST"){res.setHeader("Allow","POST");return res.status(405).json({ok:false,error:"Method not allowed"});}

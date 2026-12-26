@@ -2,7 +2,7 @@
 // Real data for the buddy: the signed-in tenant's products and orders.
 
 import type { BuddyDeps } from "./tools";
-import { generateText } from "../assistant/providerRouter";
+import { extractJson, generateText } from "../assistant/providerRouter";
 import { listItems } from "../intake/store";
 import { listGroupDrafts } from "../intake/groupDrafts";
 import { readEbayPolicies } from "../intake/ebayDraft";
@@ -13,7 +13,6 @@ const { buildTimedCaptions } = require("../captions");
 
 const { createClient } = require("@supabase/supabase-js");
 const { listStock, getStockItem, getProductForCommercial, updateStockItem, syncToFacebook, syncToInstagram } = require("../supabaseInventory");
-const { fetchSoldComps } = require("../compsIntelligence");
 const { removeBackground: removePhotoBackgroundLocal } = require("../backgroundRemoval");
 const { isPhotoBackgroundId, applyPhotoBackground } = require("../photoBackgrounds");
 const { applyPhotoEdit, normalizePhotoEdit, isIdentityEdit } = require("../photoEdits");
@@ -72,6 +71,21 @@ const {
 } = require("../ebayListingVideo");
 const shelfline = require("../shelflineClient");
 const { generateWeeklyMissionForTenant } = require("../weeklyMission");
+const { readPhoto, completeListing, savedMargin } = require("../buddy/photo");
+const { buildCrossListDrafts } = require("../crossListEngine/adaptListing");
+const { loungeAllowsPaid } = require("../buddy/lessons");
+const { fetchSoldComps } = require("../compsIntelligence");
+const {
+  suggestVariation,
+  analyzeVariationChunk,
+  groupVariationPhotos,
+  editVariation,
+  variationFreeOptions,
+  MAX_CHUNK_PHOTOS,
+  MAX_PHOTOS,
+} = require("../buddy/variation");
+const { analyzeProductImage } = require("../productImageAnalysis");
+const { extractProductFromPhoto: extractProductFromPhotoLib } = require("../photoProductExtract");
 const { savedShippingPolicyId, saveShippingPolicyId } = require("../ebaySettings");
 const { ebayMatches, ebayItemSetup } = require("../itemPriceSearch");
 const {
@@ -674,6 +688,133 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
           const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
           const today = localDateKey(new Date(), process.env.MORNING_RUN_TIMEZONE || "America/New_York");
           return shippingSaver.decide(db, tenantId, today, planId, false);
+        }
+      : undefined,
+    analyzeListingPhoto: isOwner
+      ? async ({ imageBase64, mediaType, cost }: { imageBase64: string; mediaType: string; cost: number | null }) => {
+          // The Buddy photo drop (/api/buddy/photo) runs this same flow: free
+          // providers first (paid only when Josh enabled paid buddies), sold
+          // comps held above the saved margin floor. This Buddy dep shares it
+          // with the page route.
+          const bytes = Buffer.from(imageBase64, "base64");
+          const MAX_BYTES = 6 * 1024 * 1024;
+          if (!bytes.length || bytes.length > MAX_BYTES) return { ok: false, error: "Send one photo under 6 MB." };
+          const MIMES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+          const mime = MIMES.includes(mediaType) ? mediaType : "image/jpeg";
+          const allowPaid = await loungeAllowsPaid();
+          const out = await readPhoto({
+            bytes,
+            mime,
+            generateTextImpl: generateText,
+            providerOptions: { allowPaid, validateText: (text: string) => extractJson(text) },
+          });
+          if (out.ok && out.draft) {
+            const marginPct = await savedMargin(tenantId);
+            let comps: any = null;
+            try {
+              comps = await fetchSoldComps({ query: out.title, source: "buddy_photo_listing", stage: "photo_listing" });
+            } catch {
+              comps = null; // Never invent a price when comps are unavailable.
+            }
+            const listing = completeListing({ draft: out.draft, fields: out.fields || {}, comps, marginPct, cost });
+            if (listing.price != null) {
+              listing.channelDrafts = buildCrossListDrafts(listing.crossListInput);
+            }
+            delete listing.crossListInput;
+            out.listing = listing;
+            if (listing.price != null) {
+              out.reply = `${out.reply}\nListing draft ready: $${Number(listing.price).toFixed(2)} (${listing.reason}) Every-channel drafts are on the card; one Approve saves it and posts.`;
+            } else {
+              out.reply = `${out.reply}\n${listing.reason}`;
+            }
+          }
+          return out;
+        }
+      : undefined,
+    analyzeVariationPhotos: isOwner
+      ? async ({ action, photos, startIndex, analyses, draft, instruction, correction }: { action: string; photos?: Array<{ imageBase64: string; mediaType?: string; index?: number }>; startIndex?: number; analyses?: any[]; draft?: any; instruction?: string; correction?: string }) => {
+          // The chat photo stack (/api/buddy/variation). Free providers only —
+          // paid models held — nothing is saved or posted.
+          const MIMES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+          const MAX_BYTES = 6 * 1024 * 1024;
+          const MAX_TOTAL = 28 * 1024 * 1024;
+          const decode = () => {
+            const rows = Array.isArray(photos) ? photos : [];
+            const out: Array<{ bytes: Buffer; mime: string; index: number }> = [];
+            let total = 0;
+            for (let i = 0; i < rows.length; i++) {
+              const p: any = rows[i];
+              const bytes = Buffer.from(String(p?.imageBase64 || ""), "base64");
+              if (!bytes.length || bytes.length > MAX_BYTES) throw Object.assign(new Error("Each photo must be under 6 MB."), { status: 400 });
+              total += bytes.length;
+              if (total > MAX_TOTAL) throw Object.assign(new Error("This photo chunk is too large. Choose smaller images."), { status: 413 });
+              out.push({ bytes, mime: MIMES.includes(p?.mediaType) ? p?.mediaType : "image/jpeg", index: Number.isInteger(p?.index) ? p.index : (startIndex || 0) + i });
+            }
+            return out;
+          };
+          const providerOptions = {
+            ...variationFreeOptions(),
+            fetchImpl: (url: any, init: any = {}) => fetch(url, { ...init, signal: init.signal || AbortSignal.timeout(45000) }),
+            validateText: (text: string) => extractJson(text),
+          };
+          try {
+            if (action === "edit") {
+              return await editVariation({ draft, instruction, generateTextImpl: generateText, providerOptions });
+            }
+            if (action === "group") {
+              const rows = Array.isArray(analyses) ? analyses : [];
+              if (rows.length > MAX_PHOTOS) return { ok: false, error: `Group no more than ${MAX_PHOTOS} photos at once.` };
+              return await groupVariationPhotos({ analyses: rows, correction: correction || "", generateTextImpl: generateText, providerOptions });
+            }
+            const decoded = decode();
+            if (action === "suggest") {
+              if (decoded.length > MAX_PHOTOS) return { ok: false, error: `No more than ${MAX_PHOTOS} photos per batch.` };
+              return await suggestVariation({ photos: decoded, generateTextImpl: generateText, providerOptions });
+            }
+            if (action === "analyze_chunk") {
+              if (decoded.length > MAX_CHUNK_PHOTOS) return { ok: false, error: `Analyze up to ${MAX_CHUNK_PHOTOS} photos per resumable chunk.` };
+              return await analyzeVariationChunk({ photos: decoded, generateTextImpl: generateText, providerOptions });
+            }
+            return { ok: false, error: 'Use action "analyze_chunk", "suggest", "group" or "edit".' };
+          } catch (error: any) {
+            const status = error?.status || error?.statusCode;
+            if (status) return { ok: false, error: error.message, failed: true };
+            throw error;
+          }
+        }
+      : undefined,
+    analyzeProductPhoto: isOwner
+      ? async ({ imageBase64, imageMediaType }: { imageBase64: string; imageMediaType: string }) => {
+          // The Add-product page runs this exact code. It spends PAID Anthropic
+          // credits, so Buddy shares the page's ai-analyze budget and refuses
+          // to spend when Josh has paid buddies held. Nothing is saved.
+          const { checkTenantRateLimit } = require("../rateLimit");
+          const budget = checkTenantRateLimit(tenantId, "ai-analyze", { max: 20 });
+          if (!budget.allowed) return { limited: true, error: "Customer usage limit reached. Please try again later." };
+          if (!(await loungeAllowsPaid())) {
+            return { unavailable: true, error: "Paid AI is held in Buddy. Turn on paid buddies in Buddy Lounge (or set your own Anthropic key) to use Claude vision here, or drop the photo in the free chat reader instead." };
+          }
+          try {
+            return await analyzeProductImage({ imageBase64, imageMediaType });
+          } catch (error: any) {
+            const status = Number.isInteger(error?.status) ? error.status : 500;
+            return { ok: false, error: status < 500 ? error.message : "Image analysis failed. Please try again." };
+          }
+        }
+      : undefined,
+    extractProductFromPhoto: isOwner
+      ? async ({ imageBase64, imageMediaType }: { imageBase64: string; imageMediaType: string }) => {
+          // The photo capture flow runs this exact code. Paid Anthropic call —
+          // only when Josh asks and paid buddies are enabled. Nothing is saved.
+          if (!(await loungeAllowsPaid())) {
+            return { unavailable: true, error: "Paid AI is held in Buddy. Turn on paid buddies in Buddy Lounge (or set your own Anthropic key) to use Claude vision here." };
+          }
+          try {
+            const data = await extractProductFromPhotoLib({ base64: imageBase64, mimeType: imageMediaType });
+            return { ok: true, data };
+          } catch (error: any) {
+            return { ok: false, error: error?.message || "Failed to extract product information" };
+          }
         }
       : undefined,
     removePhotoBackground: isOwner
