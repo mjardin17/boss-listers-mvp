@@ -4,6 +4,11 @@
 // (lib/youtubeChannels.js). Real data only: fixtures are generic test items
 // and channel metadata — never a real listing, never tokens.
 
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bl-yt-channels-"));
+
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -162,4 +167,138 @@ test("a stored pick for a channel that was removed falls back to the category de
   const resolved = resolveDraftChannel({ draft, channels: CHANNELS, mapping: MAPPING });
   assert.equal(resolved.channel.channelTitle, "Diecast");
   assert.equal(resolved.source, "category-default");
+});
+
+// --- Step 2: pick storage on the video draft (real draft files in a tmp DATA_DIR) ---
+const fakeFetch = async () =>
+  new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+
+const { createDraft, getDraft, setDraftYouTubeChannel, listYouTubeChannelOptions } = require("../lib/videoDraft");
+
+const cardItem = {
+  id: "yt-test-card-1",
+  title: "1999 trading card, holo",
+  set: "Test Set",
+  cardNumber: "12/120",
+  condition: "Near Mint",
+  priceMedian: 25,
+  priceSource: "eBay sold",
+  lane: "trading_cards",
+  category: "trading_cards",
+  imageUrl: "https://store.example/item/12/photo.jpg",
+  storeUrl: "https://store.example/item/12",
+};
+const diecastItem = {
+  id: "yt-test-diecast-1",
+  title: "1:64 diecast car, loose",
+  lane: "diecast",
+  category: "diecast",
+  imageUrl: "https://store.example/item/64/photo.jpg",
+  storeUrl: "https://store.example/item/64",
+};
+
+test("createDraft stores the category-default YouTube pick with the draft", async () => {
+  const draft = await createDraft({
+    items: [cardItem],
+    channel: { id: "ch-cards", name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+  });
+  assert.equal(draft.youtubeChannelId, "UC-cards-test");
+  assert.equal(draft.youtubeChannelTitle, "Cards");
+  assert.equal(draft.youtubeChannelSource, "category-default");
+  assert.equal(draft.youtubeChannel.channelId, "UC-cards-test");
+  assert.ok(draft.youtubeChannelUpdatedAt);
+  const stored = await getDraft(draft.id);
+  assert.equal(stored.youtubeChannelId, "UC-cards-test");
+});
+
+test("createDraft honors an explicit YouTube pick even against the category default", async () => {
+  const draft = await createDraft({
+    items: [cardItem], // category default would be Cards
+    channel: { id: "ch-cards", name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+    youtubeChannelId: "UC-retro-test",
+  });
+  assert.equal(draft.youtubeChannelId, "UC-retro-test");
+  assert.equal(draft.youtubeChannelTitle, "Retro Toys");
+  assert.equal(draft.youtubeChannelSource, "manual");
+});
+
+test("createDraft rejects a YouTube pick that is not connected", async () => {
+  await assert.rejects(
+    () =>
+      createDraft({
+        items: [cardItem],
+        channel: { id: "ch-cards", name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+        format: "short",
+        tenantId: "tenant-yt-test",
+        ownerUserId: "user-yt-test",
+        fetchImpl: fakeFetch,
+        youtubeChannels: CHANNELS,
+        youtubeChannelId: "UC-unconnected",
+      }),
+    /not connected/i,
+  );
+});
+
+test("unknown category stores no pick — Josh chooses, nothing is guessed", async () => {
+  const draft = await createDraft({
+    items: [{ ...cardItem, id: "yt-test-other-1", lane: "kitchen", category: "kitchen", title: "Wooden spoon" }],
+    channel: null,
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+  });
+  assert.equal(draft.youtubeChannelId, null);
+  assert.equal(draft.youtubeChannelSource, null);
+});
+
+test("a draft's YouTube pick can be changed later and stays stored with the draft", async () => {
+  const draft = await createDraft({
+    items: [cardItem],
+    channel: { id: "ch-cards", name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+  });
+  assert.equal(draft.youtubeChannelId, "UC-cards-test");
+
+  const changed = await setDraftYouTubeChannel(draft.id, "UC-diecast-test", { youtubeChannels: CHANNELS });
+  assert.equal(changed.youtubeChannelId, "UC-diecast-test");
+  assert.equal(changed.youtubeChannelTitle, "Diecast");
+  assert.equal(changed.youtubeChannelSource, "manual");
+
+  const stored = await getDraft(draft.id);
+  assert.equal(stored.youtubeChannelId, "UC-diecast-test");
+
+  // Change again back to Cards, then to a never-connected id (rejected).
+  const back = await setDraftYouTubeChannel(draft.id, "UC-cards-test", { youtubeChannels: CHANNELS });
+  assert.equal(back.youtubeChannelId, "UC-cards-test");
+  await assert.rejects(
+    () => setDraftYouTubeChannel(draft.id, "UC-unconnected", { youtubeChannels: CHANNELS }),
+    /not connected/i,
+  );
+  const still = await getDraft(draft.id);
+  assert.equal(still.youtubeChannelId, "UC-cards-test");
+
+  // Unknown draft id returns null, not a throw.
+  assert.equal(await setDraftYouTubeChannel("no-such-draft", "UC-cards-test", { youtubeChannels: CHANNELS }), null);
+});
+
+test("channel options for the picker list connected channels only, safe metadata", async () => {
+  const options = await listYouTubeChannelOptions({ youtubeChannels: CHANNELS });
+  assert.deepEqual(options.map((c) => c.channelTitle), ["Cards", "Diecast", "Retro Toys"]);
+  assert.equal(JSON.stringify(options).includes("secret"), false);
 });

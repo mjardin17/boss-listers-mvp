@@ -12,6 +12,7 @@ const {
   markFailed,
   markDeclined,
   scheduleDraft,
+  setDraftYouTubeChannel,
 } = require("../../../../lib/videoDraft");
 
 export const config = { api: { bodyParser: { sizeLimit: "1mb" } }, maxDuration: 30 };
@@ -54,6 +55,23 @@ export default async function handler(req, res) {
     if (action === "decline") {
       const updated = await markDeclined(String(id), body.reason);
       return res.status(200).json({ ok: true, draft: updated, message: "Draft declined. Nothing was published." });
+    }
+
+    if (action === "set_youtube_channel") {
+      const channelId = String(body.channelId || "").trim();
+      try {
+        const updated = await setDraftYouTubeChannel(String(id), channelId, { source: "manual" });
+        if (!updated) {
+          return res.status(404).json({ ok: false, error: "Draft not found." });
+        }
+        return res.status(200).json({
+          ok: true,
+          draft: updated,
+          message: `Video draft now goes to ${updated.youtubeChannelTitle}. Draft-only — nothing posts until you approve and it publishes in Shelfline.`,
+        });
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ ok: false, error: err.message || "Could not set the YouTube channel." });
+      }
     }
 
     if (action === "schedule") {
