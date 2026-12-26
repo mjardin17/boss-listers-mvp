@@ -277,3 +277,37 @@ No real site was called and nothing was posted by tests.
 * **6 — legacy connectors read the vault**: the Bonanza/Facebook listing connectors still read
   server `.env` values when present. Reading the pasted vault keys inside those connectors (so a
   vault-only setup posts without any server `.env` copies) is the follow-on, not part of Step 5.
+
+---
+
+## Stock Photo Finder (follow-up job, completed)
+
+Built on top of the same stock system (no second photo system):
+
+- `lib/stockPhotoFinder.js` — search + licences + tap-to-use apply. Free
+  sources first: Openverse `license_type=commercial`, Wikimedia Commons
+  free licences only, and the existing barcode catalog lookups
+  (`lib/productLookupService.js`) used for search words; a catalog image
+  is offered only when its reuse licence is stated (Open Food Facts
+  images are CC BY-SA per its terms). Retailer/brand images with no stated
+  reuse licence are never offered. 3-6 candidates, deduped, each with
+  source + licence in plain words.
+- Only condition exactly **New / New with tags** is eligible. Used items
+  show the plain warning (eBay needs real photos of the actual item; a
+  stock picture is reference only) and never trigger a search.
+- Apply is tap-only (never automatic): the chosen photo becomes photo 1,
+  Josh's own photos stay after it and are never removed
+  (`stockList.stockPhotoChanges` — refuses plainly when already present
+  or the photo set is full), and the approval is sent back like other
+  photo changes. Source + licence are stored with the photo in the new
+  `products.photo_sources` JSONB (`202612280001_stock_photo_sources.sql`;
+  queries fall back tier-by-tier until applied). The blocked Base Set 2
+  Charizard 4/130 is refused before search/save and never named.
+- `pages/api/stock/find-photo.js` (owner-only) + the **Find stock photo**
+  button/picker on `/stock`, and Buddy `stock_photo_finder`
+  (search lists candidates; use prepares ONE Confirm card executed by
+  `confirm.ts` with a fresh server-side search — no URL from chat is
+  trusted). Parity: `MAX_MISSING_ACTION_ROUTES` stays **113**, this route
+  is covered.
+- Tests: `scripts/test-stock-photo-finder.js` (fake HTTP only; real data
+  only, no fake images; nothing auto-applies). Full `npm test` green.
