@@ -311,3 +311,47 @@ Built on top of the same stock system (no second photo system):
   is covered.
 - Tests: `scripts/test-stock-photo-finder.js` (fake HTTP only; real data
   only, no fake images; nothing auto-applies). Full `npm test` green.
+
+---
+
+## Key Station (follow-up job, completed)
+
+One screen — **Key Station** (`pages/key-station.js`) — over the existing
+Buddy browser (`lib/buddy/browser.js`), the encrypted vault
+(`lib/tokenManager.js` via `lib/stationCredentialVault.js`, with
+`lib/vault/credentialVault.js` extended as the generator facade), and the
+Connections screen. No second browser, no second vault.
+
+- `lib/keyStation.js` conducts each job in the one persistent Buddy
+  browser: it fills **only** non-secret fields from saved settings (shop
+  name, business name, category, public contact line), and types a
+  password **only from the vault** — saved earlier, or freshly
+  generated+saves there on sign-up (`fillVaultPassword` in the browser,
+  value never logged/returned). Passwords Josh types himself are never
+  captured. Codes, CAPTCHAs, payment, terms, consent and email always
+  stop the run at a plain **Waiting for YOU** step; the screen shows a
+  big Your-turn banner and Josh acts in the same window, then taps
+  **Done, continue**. Buddy never solves robot checks, never accepts
+  terms/consent, never enters payment details.
+- Screenshots: secret pages (password/code/card fields) send **no**
+  picture while Buddy drives (`screenshotSkipped`) and a blurred one in
+  takeover (`sensitiveBlur`, honored by BuddyBrowser too). The Station
+  polls every second. Plain failures say what happened.
+- Finishes reuse the existing OAuth paths: eBay via the proven
+  `finishEbayReconnect` handoff; socials via the same
+  verify → exchange → store steps as the OAuth callback, then the keeper
+  row is marked Working. Asking in the Station ("make me a new YouTube
+  account") is the permission — no Confirm card; the step list shows the
+  site and email used.
+- Upgrades: (a) alert Reconnect links (`phoneReconnectPath`,
+  `reconnectPath`, posting fixUrls, checker/auto-reconnect links) open
+  `/key-station?site=…&mode=reconnect` already on that site's job;
+  paste-key sites stay on Connections Add key. (b) Successful runs save
+  a plain recorded step list per site+mode
+  (`.key-station-steps.json`, gitignored); the next run shows it first.
+- Buddy `key_station` tool (status/start/continue) + navigation entry;
+  parity `MAX_MISSING_ACTION_ROUTES` stays **113**. Vault data stays in
+  Supabase; browser profile and recorded steps stay gitignored.
+- Tests: `scripts/test-key-station.js` (scripted fake browser + fake
+  vault only; nothing launches Chromium or posts live). Full
+  `npm test` green.
