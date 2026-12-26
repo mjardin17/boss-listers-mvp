@@ -8,7 +8,7 @@ listing through the existing eBay Media API code. Nothing posts on its own.
 
 ## DONE
 
-### Steps 1–2 — detect + carry-over report (this commit)
+### Steps 1–2 — detect + carry-over report
 
 - `lib/newEbayListings.js` — the first-seen memory:
   - `recordNewEbayListing` records a first-seen listing ONCE per tenant+sku
@@ -38,27 +38,34 @@ listing through the existing eBay Media API code. Nothing posts on its own.
   `lib/buddy/tools.ts`, route covered so parity stays at the cap.
 - `scripts/test-ebay-first.js` — fake eBay fetcher/rest only.
 
-## NEXT
 
 ### Step 3 — one waiting commercial draft per new listing
 
-- After the carry-over check in `runEbayInventorySync`, for each new
-  listing create ONE waiting video draft through the existing
-  `lib/videoDraft.js` `createDraft` (real eBay photos + price, tracked
-  link via `registerVideoLink`): a stock commercial when a saved style
-  matches the item's category (`lib/stockStyleSettings.js` `listStyles` +
-  `detectCategory`), otherwise the plain item video. Draft waits in
-  `/video-drafts` (status `drafting`, Approve there) — nothing posts.
-  Recorded via `markVideoDraftCreated`; skipped when the listing has no
-  photo or the item is blocked.
+- `createWaitingVideoDrafts` in `lib/newEbayListings.js`, called from
+  `runEbayInventorySync` right after the carry-over check (never on dry
+  runs): for each new listing it creates ONE draft through the existing
+  `lib/videoDraft.js` `createDraft` — real eBay photo + price, `ebayListingId`
+  and the eBay item URL on the item, tracked link from `registerVideoLink`.
+  A stock commercial is used when Josh has a SAVED style for the item's
+  category (non-ready styles from `listStyles`, category via
+  `detectCategory`); otherwise the plain item video. The draft waits at
+  status `drafting` in `/video-drafts`; the row is marked
+  `status=draft_created` + `video_draft_id` so it is never made twice.
+  No-photo, blocked, and already-drafted listings are skipped; per-item
+  failures never break the sync.
 
-### Step 4 — "Put on eBay listing" on Approve
+### Step 4 — "Put on eBay listing" on Approve (existing flow, verified)
 
-- The button already exists on approved drafts (`app/video-drafts/page.tsx`
-  `ebayListingForApprovedDraft` + `components/EbayListingVideoPanel.js`,
-  backed by `lib/ebayListingVideo.js`). Step 3 drafts are single-item eBay
-  drafts, so they are eligible the moment Josh approves — verify end to
-  end with a fake eBay client, and confirm nothing is ever automatic.
+- The offer already existed: once a single-item eBay draft is approved
+  (`ready_for_review`/`approved`/`published`), `/video-drafts` shows
+  "Put on eBay listing" (`ebayListingForApprovedDraft` +
+  `components/EbayListingVideoPanel.js`) backed by the eBay Media API code
+  in `lib/ebayListingVideo.js`, which still requires its explicit confirm
+  word. Step-3 drafts carry `ebayListingId`, so they are eligible the
+  moment Josh approves — verified in `scripts/test-ebay-first.js` with the
+  real draft builder in a temp data dir. Nothing is ever automatic.
+
+## NEXT
 
 ### After implementation
 
