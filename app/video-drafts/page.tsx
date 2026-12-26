@@ -20,6 +20,13 @@ type Draft = {
     previewFrame?: string | null;
     totalSeconds?: number;
   } | null;
+  lotCommercial?: {
+    title?: string;
+    price?: number;
+    main_photo?: string | null;
+    items?: Array<{ title: string; photo: string }>;
+    totalSeconds?: number;
+  } | null;
   title: string;
   titleLength: number;
   titleMax: number;
@@ -670,6 +677,17 @@ export default function VideoDraftsPage() {
                             <span className={`rounded-full border px-2 py-0.5 font-semibold ${draft.captionsEnabled !== false ? "border-sky-500/40 bg-sky-500/10 text-sky-200" : "border-zinc-700 bg-zinc-900 text-zinc-400"}`}>
                               Captions: {draft.captionsEnabled !== false ? `${draft.captions?.cueCount ? `${draft.captions.cueCount} lines` : "on"}` : "off"}
                             </span>
+                          </p>
+                        )}
+                        {draft.kind === "lot-commercial" && draft.lotCommercial && (
+                          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                            <span className="rounded-full bg-sky-400/15 border border-sky-400/40 px-2 py-0.5 font-bold text-sky-200">
+                              Lot commercial{draft.lotCommercial.totalSeconds ? ` · ${draft.lotCommercial.totalSeconds}s` : ""}{draft.lotCommercial.items?.length ? ` · ${draft.lotCommercial.items.length} items` : ""}{draft.lotCommercial.price != null ? ` · $${Number(draft.lotCommercial.price).toFixed(2)} for the lot` : ""}
+                            </span>
+                            {draft.lotCommercial.main_photo && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={draft.lotCommercial.main_photo} alt="Group photo" className="h-14 w-14 rounded border border-zinc-700 object-cover" />
+                            )}
                           </p>
                         )}
                         {draft.kind === "stock-commercial" && draft.stockCommercial && (

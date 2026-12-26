@@ -941,6 +941,7 @@ export const BUDDY_TOOL_NAMES = [
   "lot_create",
   "lot_edit",
   "lot_preview",
+  "lot_video_draft",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -1219,6 +1220,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - lot_create {"title":"Lot of 5 2024 Mainline diecast cars","price":40,"memberSkus":["SKU1","SKU2"],"groupPhotoUrl":"https://..."} : create a PRIVATE lot draft — one price for everything together, quantity = the number of complete lots. Needs your Confirm card. Members must be real inventory items; the group photo (the shot with everything together) is required; photo order is group photo first, then every member's photos. Never posts; eBay listing preview only after a separate OK. Only use when Josh explicitly asks for a lot — never auto-group.
 - lot_edit {"lotId":"lot-...","operation":"add_member|remove_member|set_price|set_group_photo|set_title|undo","memberSku":"optional","price":0,"groupPhotoUrl":"optional","title":"optional"} : change a private lot draft — add/remove a member, change the price, the title or the group photo, or undo the last change. Always your Confirm card; a lot always keeps at least 2 members and the previous state is returned for one-card undo. Never posts.
 - lot_preview {"lotId":"lot-...","description":"optional","condition":"optional","categoryId":"optional eBay category id"} : DRY RUN of a private lot draft through the real eBay group-listing validator and preview (no eBay calls, nothing posted, XML never returned). Shows plain words: price, quantity, members, photo order, what is missing. Read-only; live posting stays behind PUBLISH_LIVE and your Approve.
+- lot_video_draft {"lotId":"lot-...","youtubeChannelId":"optional connected channel id","scheduledFor":"optional YYYY-MM-DD"} : make a LOT COMMERCIAL video draft from one of your lot drafts — the group photo plays 2s, each item in the lot plays 2s, then a 2s closing card (AI Orchestra lot commercial maker). Draft-only in Video Drafts with the channel dropdown; never publishes. Refuses with plain words when the lot has no group photo or fewer than 2 member photos.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -5548,6 +5550,127 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         note: "Dry run only — nothing was posted, and the eBay payload never left the server. Live listing stays behind PUBLISH_LIVE and your Approve.",
       },
     };
+  }
+  if (name === "lot_video_draft") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    if (!deps.getLot) {
+      return { result: { error: "Lots are not available right now." } };
+    }
+    if (!deps.createVideoDraft) {
+      return { result: { error: "Video draft creation is not available right now." } };
+    }
+    const lotsLib = require("../lots");
+    const lotId = String(a.lotId || "").trim();
+    if (!/^lot-[a-z0-9-]+$/i.test(lotId)) {
+      return { result: { error: "Give me the lot id (lot-...)." } };
+    }
+    let lot: any = null;
+    try {
+      lot = await deps.getLot({ lotId });
+    } catch {
+      lot = null;
+    }
+    if (!lot) {
+      return { result: { error: "I can't find that lot." } };
+    }
+    // Step 3 gate: no group photo, no draft — the commercial opens on the shot with everything together.
+    const groupPhotoUrl = String(lot.groupPhotoUrl || "").trim();
+    if (!/^https:\/\//i.test(groupPhotoUrl)) {
+      return { result: { error: "No video draft — this lot has no group photo yet. The lot commercial opens on the shot with everything together (2 seconds). Upload it or set it with lot_edit (set_group_photo), then ask me again. Nothing was created." } };
+    }
+    let products: Product[] = [];
+    try {
+      products = (await deps.listProducts()) as Product[];
+    } catch {
+      return { result: { error: "Inventory is unavailable right now. Try again in a moment." } };
+    }
+    const bySku = new Map((products || []).map((p: any) => [String(p?.sku || ""), p]));
+    const memberRows: any[] = [];
+    for (const sku of lot.memberSkus || []) {
+      const row: any = bySku.get(sku);
+      if (!row) {
+        return { result: { error: `No video draft — ${sku} is not in your inventory anymore. Fix the lot, then ask me again.` } };
+      }
+      memberRows.push({ sku, row, photos: lotsLib.memberPhotoUrls(row) });
+    }
+    if (isBlockedItem({ title: lot.title }) || memberRows.some((m) => isBlockedItem({ title: m.row?.title, sku: m.sku }))) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    // Step 3 gate: fewer than 2 member photos, no draft. Every member gets its own 2s moment.
+    const memberPhotosTotal = memberRows.reduce((sum, m) => sum + m.photos.length, 0);
+    if (memberPhotosTotal < 2) {
+      const noPhotos = memberRows.filter((m) => !m.photos.length).map((m) => m.sku);
+      return { result: { error: `No video draft — I need at least 2 photos of the items in this lot; right now there ${memberPhotosTotal === 1 ? "is 1" : "are none"}.${noPhotos.length ? ` No photos yet for: ${noPhotos.join(", ")}.` : ""} Add the photos, then ask me again. Nothing was created.` } };
+    }
+    const withoutPhoto = memberRows.filter((m) => !m.photos.length).map((m) => m.sku);
+    if (withoutPhoto.length) {
+      return { result: { error: `No video draft — each member plays for 2 seconds, so every member needs at least one photo. Missing: ${withoutPhoto.join(", ")}. Add the photos, then ask me again. Nothing was created.` } };
+    }
+    // Everything checks out — build the draft items from the real rows.
+    const items = memberRows.map(({ sku, row, photos }) => ({
+      id: sku,
+      sku,
+      title: String(row?.title || sku).trim(),
+      condition: row?.condition || null,
+      lane: row?.category || null,
+      category: row?.category || null,
+      imageUrl: photos[0],
+      image_url: photos[0],
+      image_urls: photos,
+      storeUrl: row?.slug ? `https://jardinsoutpost.pages.dev/product/${encodeURIComponent(row.slug)}` : "",
+      slug: row?.slug || null,
+      description: row?.description || "",
+      ebayListingId: row?.ebay_listing_id || null,
+      listedOnEbay: Boolean(row?.ebay_listing_id || row?.source === "ebay"),
+    }));
+    let scheduledFor: string | null = null;
+    if (a.scheduledFor !== undefined && a.scheduledFor !== null && String(a.scheduledFor).trim() !== "") {
+      const cleanDate = String(a.scheduledFor).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !Number.isFinite(Date.parse(`${cleanDate}T12:00:00Z`))) {
+        return { result: { error: "scheduledFor must be a real date in YYYY-MM-DD format." } };
+      }
+      scheduledFor = cleanDate;
+    }
+    const youtubeChannelId = a.youtubeChannelId != null ? String(a.youtubeChannelId).trim().slice(0, 200) : null;
+    try {
+      const draft = await deps.createVideoDraft({
+        items,
+        channel: null,
+        format: "short",
+        scheduledFor,
+        youtubeChannelId,
+        lotCommercial: {
+          title: lot.title,
+          mainPhoto: groupPhotoUrl,
+          price: Number(lot.price),
+          items: memberRows.map(({ row, photos }) => ({ title: String(row?.title || "").trim() || photos[0], photo: photos[0] })),
+        },
+      });
+      const lotCommercial = draft?.lotCommercial || {};
+      return {
+        result: {
+          ok: true,
+          lotId,
+          draft: {
+            id: draft?.id,
+            title: draft?.title,
+            status: draft?.status,
+            format: draft?.format,
+            channel: draft?.channel?.name || null,
+            youtubeChannelId: draft?.youtubeChannelId || youtubeChannelId || null,
+            totalSeconds: lotCommercial.totalSeconds ?? null,
+            scheduledFor: draft?.scheduledFor || null,
+          },
+          note: `Created lot commercial draft "${draft?.title}" — group photo ${lotCommercial.mainSeconds ?? 2}s, then ${items.length} item${items.length === 1 ? "" : "s"} at 2s each, 2s closing card (${lotCommercial.totalSeconds ?? "?"}s total). It is draft-only in Video Drafts with the channel dropdown — nothing was posted.`,
+        },
+        links: [{ label: "Open Video Drafts", path: "/video-drafts" }],
+      };
+    } catch (err: any) {
+      return { result: { error: err?.message || "Failed to create the lot commercial draft." } };
+    }
   }
   if (name === "bundle_suggestions") {
     const products = (await deps.listProducts())

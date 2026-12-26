@@ -28,7 +28,7 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
-    const { items, channel, format, stockCommercial, voiceoverEnabled, captionsEnabled, voice, captionStyle, youtubeChannelId } = body;
+    const { items, channel, format, stockCommercial, voiceoverEnabled, captionsEnabled, voice, captionStyle, youtubeChannelId, lotCommercial } = body;
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ ok: false, error: "At least one item is required." });
     }
@@ -50,14 +50,16 @@ export default async function handler(req, res) {
       // Stock commercial placement (single item or 3-6 item roundup). The
       // builder validates photo/title/guards and throws user-facing errors.
       stockCommercial: stockCommercial || null,
+      // Lot commercial placement (group photo 2s -> each item 2s -> 2s closing card).
+      lotCommercial: lotCommercial || null,
     });
 
     return res.status(201).json({ ok: true, draft });
   } catch (error) {
     console.error("[video-drafts]", error.message);
     // Placement/guard errors are safe to show (no internals, no secrets).
-    const wantsStock = Boolean(req.body && req.body.stockCommercial);
-    const status = error.statusCode === 403 || error.statusCode === 400 || (wantsStock && error.message && error.message.length < 400) ? (error.statusCode || 400) : null;
+    const wantsPlacement = Boolean(req.body && (req.body.stockCommercial || req.body.lotCommercial));
+    const status = error.statusCode === 403 || error.statusCode === 400 || (wantsPlacement && error.message && error.message.length < 400) ? (error.statusCode || 400) : null;
     if (status) return res.status(status).json({ ok: false, error: error.message });
     return res.status(500).json({ ok: false, error: "Failed to create video draft." });
   }
