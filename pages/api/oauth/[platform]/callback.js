@@ -45,6 +45,150 @@ function finish(req, res, status, body) {
   return res.status(status).json(body);
 }
 
+/**
+ * YouTube OAuth continuation: one Google account can manage several channels
+ * (brand accounts included). After the code is exchanged, list every channel
+ * the account can act as, store the token as a pending selection, and let the
+ * user pick exactly one channel to save as its own vault slot.
+ */
+async function handleYoutubeChannelSelection(req, res, platform, code, state, userAccessToken, stateUserId, env) {
+  // Resolve the signed-in user id (state carries it, or the session token).
+  let userId = stateUserId;
+  if (!userId && userAccessToken) {
+    try {
+      const meRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+        headers: {
+          Authorization: `Bearer ${userAccessToken}`,
+          apikey: env.SUPABASE_ANON_KEY,
+        },
+      });
+      if (meRes.ok) {
+        const me = await meRes.json();
+        userId = me.id;
+      }
+    } catch { /* userId stays null */ }
+  }
+  if (!userId) {
+    return finish(req, res, 401, { ok: false, error: 'Authentication required', platform });
+  }
+
+  // 1. Exchange the code for a token.
+  let tokenData;
+  try {
+    tokenData = await socialMediaAuth.getAccessToken(platform, code, state);
+  } catch (err) {
+    return finish(req, res, 502, { ok: false, error: 'Token exchange failed', platform });
+  }
+  if (!tokenData || !tokenData.accessToken) {
+    return finish(req, res, 502, { ok: false, error: 'Token exchange failed: no access token received', platform });
+  }
+
+  // 2. List every channel this Google account manages (brand accounts included).
+  let channels = [];
+  try {
+    const channelRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',
+      { headers: { Authorization: `Bearer ${tokenData.accessToken}` }, signal: AbortSignal.timeout(10_000) },
+    );
+    if (channelRes.ok) {
+      const data = await channelRes.json();
+      channels = (Array.isArray(data.items) ? data.items : []).map((item) => ({
+        channelId: item.id,
+        channelTitle: item.snippet?.title || 'Untitled channel',
+        channelThumbnailUrl: item.snippet?.thumbnails?.default?.url || null,
+        channelSubscriberCount: item.statistics?.subscriberCount || null,
+      }));
+    }
+  } catch { channels = []; }
+
+  if (!channels.length) {
+    return finish(req, res, 400, {
+      ok: false,
+      error: 'No YouTube channel found for this Google account. Create or switch to a channel, then connect again.',
+      platform,
+    });
+  }
+
+  // 3. Only one channel: save it directly as its own vault slot.
+  if (channels.length === 1) {
+    const [ch] = channels;
+    try {
+      await supabaseCredentials.deleteSocialMediaCredentials(env, userId, 'youtube', { channelId: ch.channelId });
+      await supabaseCredentials.storeSocialMediaCredentials(
+        env,
+        userId,
+        'youtube',
+        {
+          accessToken: tokenData.accessToken,
+          refreshToken: tokenData.refreshToken || null,
+          expiresAt: tokenData.expiresAt || null,
+          expiresIn: tokenData.expiresIn || null,
+          scopes: tokenData.scopes || [],
+          accountIdentifier: ch.channelTitle,
+          additionalData: { selectedChannel: true },
+        },
+        {
+          channelId: ch.channelId,
+          channelTitle: ch.channelTitle,
+          channelThumbnailUrl: ch.channelThumbnailUrl,
+          channelSubscriberCount: ch.channelSubscriberCount,
+        },
+      );
+    } catch (err) {
+      return finish(req, res, 500, { ok: false, error: 'Could not save the YouTube channel. Try connecting again.', platform });
+    }
+    return finish(req, res, 200, {
+      ok: true,
+      platform,
+      accountIdentifier: ch.channelTitle,
+      channel: ch,
+      message: `Connected YouTube channel "${ch.channelTitle}".`,
+    });
+  }
+
+  // 4. Several channels: store the token as a pending selection (channel_id =
+  //    null) and hand the channel list back so the user picks exactly one.
+  try {
+    await rest(env, 'DELETE', `/social_media_credentials?user_id=eq.${encodeURIComponent(userId)}&platform=eq.youtube&channel_id=is.null`);
+  } catch { /* best effort: clear any earlier pending selection */ }
+
+  try {
+    await supabaseCredentials.storeSocialMediaCredentials(
+      env,
+      userId,
+      'youtube',
+      {
+        accessToken: tokenData.accessToken,
+        refreshToken: tokenData.refreshToken || null,
+        expiresAt: tokenData.expiresAt || null,
+        expiresIn: tokenData.expiresIn || null,
+        scopes: tokenData.scopes || [],
+        accountIdentifier: null,
+        additionalData: { pendingChannelSelection: true, channels },
+      },
+      { channelId: null },
+    );
+  } catch (err) {
+    return finish(req, res, 500, { ok: false, error: 'Could not save the YouTube login. Try connecting again.', platform });
+  }
+
+  const payload = {
+    ok: true,
+    platform,
+    needsChannelSelection: true,
+    channels,
+    message: 'Pick the YouTube channel to connect (Cards, Diecast, or another brand account).',
+  };
+
+  if (String(req.headers.accept || '').includes('text/html')) {
+    // The channel picker lives on Connected accounts.
+    const dest = '/connected-accounts';
+    res.setHeader('Cache-Control', 'no-store');
+    return res.redirect(302, `${localReturnBase(state)}${dest}?youtube_select=1&thanks=1`);
+  }
+  return res.status(200).json(payload);
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
@@ -69,6 +213,13 @@ export default async function handler(req, res) {
   if (normalizedPlatform === 'pinterest') {
     const pinterestCallback = require('../../channels/pinterest/callback');
     return (pinterestCallback.default || pinterestCallback)(req, res);
+  }
+
+  // YouTube: one Google account can manage several channels (brand accounts
+  // included). After the token exchange, list every channel the account can
+  // act as and let the user pick exactly one to save as its own vault slot.
+  if (normalizedPlatform === 'youtube') {
+    return handleYoutubeChannelSelection(req, res, normalizedPlatform, code, state, userAccessToken, stateUserId, env);
   }
 
   if (!socialMediaAuth.OAUTH_CONFIGS[normalizedPlatform]) {

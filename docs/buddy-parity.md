@@ -10,9 +10,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 197 | 61 | — | 46 | 90 |
+| Action routes in `pages/api/` | 198 | 62 | — | 46 | 90 |
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
-| **Total action routes** | **223** | **61** | — | **49** | **113** |
+| **Total action routes** | **224** | **62** | — | **49** | **113** |
 
 - Registered Buddy tools in `lib/buddy/tools.ts` today: **86**
 - Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
@@ -307,6 +307,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/social/disconnect` | POST | `pages/api/social/disconnect.js` | `propose_disconnect_account` |
 | `/api/social/make-commercial` | GET, POST | `pages/api/social/make-commercial.js` | `make_video_draft` |
 | `/api/social/post-video` | GET, POST | `pages/api/social/post-video.js` | `propose_daily_short` |
+| `/api/social/youtube/select-channel` | POST | `pages/api/social/youtube/select-channel.js` | `youtube_channels` |
 | `/api/sourcing` | GET, POST | `pages/api/sourcing.js` | MISSING (Backlog) — Save item to Sourcing Finder buy list. |
 | `/api/stock` | GET, POST | `pages/api/stock.js` | `propose_add_draft_photos`, `propose_draft_edit`, `propose_approve_draft`, `propose_price`, `set_parcel` |
 | `/api/stock/find-photo` | POST | `pages/api/stock/find-photo.js` | `stock_photo_finder` |
@@ -497,3 +498,4 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `pinterest_boards` -> covers `/api/channels/pinterest/boards`
 - `key_keeper_alerts` -> covers `/api/checker` (plus Connection Keeper alerts & key names only)
 - `propose_disconnect_account` -> covers `/api/channels/amazon/disconnect`, `/api/channels/ebay/disconnect`, `/api/channels/etsy/disconnect`, `/api/channels/pinterest/disconnect`, `/api/channels/shopify/disconnect`, `/api/channels/tiktok-shop/disconnect`, `/api/channels/whatnot/disconnect`, `/api/social/disconnect`
+- `youtube_channels` -> covers `/api/social/youtube/select-channel` (status lists connected YouTube channels — name, thumbnail, subscriber count, never tokens; start hands the Google sign-in link for adding another channel)

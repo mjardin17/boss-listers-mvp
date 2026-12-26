@@ -215,6 +215,12 @@ export type BuddyDeps = {
   searchStockPhotosForSku?: (sku: string) => Promise<any>;
   keyStationAction?: (action: string, payload: Record<string, unknown>) => Promise<any>;
   listNewEbayListings?: (tenantId?: string) => Promise<any[]>;
+  /** The signed-in user's id (user-scoped social credentials). */
+  userId?: string;
+  /** List this user's connected YouTube channels (safe metadata, never tokens). */
+  listYouTubeChannels?: () => Promise<any[]>;
+  /** Hand the Google sign-in link to add one more YouTube channel. */
+  startYouTubeChannelConnection?: () => Promise<{ authUrl: string }>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
   listGroupDrafts?: () => Promise<GroupDraft[]>;
@@ -640,6 +646,7 @@ export const BUDDY_TOOL_NAMES = [
   "stock_photo_finder",
   "key_station",
   "new_ebay_listings",
+  "youtube_channels",
   "broken_listings",
   "sales_recent",
   "propose_store_request",
@@ -689,6 +696,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   stock_photo_finder: ["/api/stock/find-photo"],
   key_station: ["/api/buddy/key-station"],
   new_ebay_listings: ["/api/inventory/new-ebay-listings"],
+  youtube_channels: ["/api/social/youtube/select-channel"],
   draft_ebay_matches: ["/api/intake/matches"],
   propose_draft_edit: ["/api/stock", "/api/intake/matches"],
   variation_drafts_list: ["/api/intake/group-drafts", "/api/listings/variation-drafts"],
@@ -851,6 +859,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - stock_photo_finder {"sku":"exact stock sku","action":"search|use","index":0} : find free stock photos for a NEW / New-with-tags stock item (Openverse + Wikimedia Commons commercial-use-allowed, plus existing catalog lookups), showing each candidate's source and licence in plain words. Used items get a plain warning instead — eBay needs real photos of used items. action:"use" with a candidate index prepares ONE Confirm card to make that photo photo 1 (Josh's own photos stay after it, never removed; source + licence saved with it). Nothing is ever applied automatically.
 - key_station {"action":"status|start|continue","site":"youtube","mode":"signin|signup|reconnect"} : the Key Station in Buddy's browser (live page at /key-station). status reads the plain step list and any Waiting-for-YOU reason. start opens the sign-in/sign-up/reconnect walk-through in the browser — Josh asking (here or in the Station) IS the permission, so no Confirm card. Buddy fills only shop/business/category/public-contact fields from saved settings; a password comes only from the vault; one-time codes, CAPTCHAs, payment, terms and consent always wait for Josh himself in the browser window. Never put a password, code, or token in this tool — it refuses them.
 - new_ebay_listings {"action":"status","sku":"optional exact sku"} : read-only list of eBay listings the scheduled stock sync picked up for the first time (photo, title, price, when first seen), each with its carry-over report: which other connected sites already got it, which are connected but were not carried (nothing copies a new eBay listing there automatically — Outbound sync or a Confirm card puts it there), which are not connected, and Amazon/Etsy/TikTok Shop as Not used. Never posts anything.
+- youtube_channels {"action":"status"} : read-only list of Josh's connected YouTube channels (Cards, Diecast, brand accounts ...) with each channel's name, thumbnail and subscriber count — safe metadata only, never tokens. {"action":"start"} hands Josh the Google sign-in link for adding another channel; the channel pick itself happens in Connected accounts and never touches a token in chat. Never posts anything.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
 - open_page {"page":"sourcing"} : show a button for the Sourcing Finder: rising items, source comparisons and the saved buy list. Nothing is purchased.
 - sales_recent {"days":7} : orders and money in the last N days.
@@ -3766,6 +3775,61 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       },
       links,
     };
+  }
+  if (name === "youtube_channels") {
+    const links = [{ label: "Open Connected accounts", path: "/connected-accounts" }];
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} YouTube channels and tokens never go through chat.` }, links };
+    }
+    const action = String(a.action || "status").trim().toLowerCase();
+    if (!["status", "start"].includes(action)) {
+      return { result: { error: 'Use action "status" to list connected YouTube channels, or "start" to get the Google sign-in link for adding one.' }, links };
+    }
+    if (action === "start") {
+      if (!deps.startYouTubeChannelConnection) {
+        return { result: { error: "Adding a YouTube channel is not available right now. Open Connected accounts and tap Add another YouTube channel instead." }, links };
+      }
+      try {
+        const out = stripSecrets(await deps.startYouTubeChannelConnection());
+        if (!out.authUrl) {
+          return { result: { error: out.error || "Could not start the YouTube sign-in link." }, links };
+        }
+        return {
+          result: {
+            ok: true,
+            started: true,
+            note: "Open the link to sign in to Google and pick the channel to connect (Cards, Diecast, or a brand account). After you pick, the channel appears in Connected accounts with its own status, auto-refresh and remove button.",
+          },
+          links: [{ label: "Add a YouTube channel", path: out.authUrl }],
+        };
+      } catch (e) {
+        return { result: { error: String(e?.message || "The YouTube sign-in link could not be created.").slice(0, 260) }, links };
+      }
+    }
+    if (!deps.listYouTubeChannels) {
+      return { result: { error: "Connected YouTube channels are not available right now." }, links };
+    }
+    try {
+      const channels = stripSecrets(await deps.listYouTubeChannels());
+      const list = (Array.isArray(channels) ? channels : []).map((ch: any) => ({
+        channelId: ch.channelId || null,
+        channelTitle: ch.channelTitle || ch.accountIdentifier || null,
+        channelThumbnailUrl: ch.channelThumbnailUrl || null,
+        channelSubscriberCount: ch.channelSubscriberCount || null,
+      }));
+      return {
+        result: {
+          ok: true,
+          count: list.length,
+          channels: list,
+          note: "Safe metadata only — no tokens are returned. Each connected YouTube channel is its own vault slot with its own refresh token, status, auto-refresh and a remove button on Connected accounts.",
+        },
+        links,
+      };
+    } catch (e) {
+      return { result: { error: String(e?.message || "Connected YouTube channels could not be read.").slice(0, 260) }, links };
+    }
   }
   if (name === "sales_recent" || name === "morning_money") {
     const now = deps.now ? deps.now() : Date.now();

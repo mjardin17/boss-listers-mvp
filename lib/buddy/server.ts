@@ -94,6 +94,7 @@ const { API_CONNECTORS } = require("../channels/registry");
 const socialMediaAuth = require("../socialMediaAuth");
 const { checkSocialAccount } = require("../socialAccountHealth");
 const pinterestTenant = require("../pinterestTenant");
+const tokenManager = require("../tokenManager");
 
 export function depsForTenant(tenantId: string, options: { userId?: string; role?: string } = {}): BuddyDeps {
   const userId = options.userId || null;
@@ -261,6 +262,29 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
     getConnectionHealth: () =>
       getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
     loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),
+    userId,
+    listYouTubeChannels: async () => {
+      if (!userId) return [];
+      return require("../supabaseCredentials").listYouTubeChannels(process.env, userId);
+    },
+    startYouTubeChannelConnection: async () => {
+      if (!userId) return { authUrl: null, error: "No signed-in user." };
+      const localPort = String(process.env.HOST || "").match(/^(?:localhost|127\.0\.0\.1):(\d{2,5})$/);
+      const returnTag = localPort ? `.lh${localPort[1]}` : "";
+      const state = `${tokenManager.generateState()}.buddy.${returnTag}.${userId}`;
+      await tokenManager.storeOAuthState(
+        {
+          SUPABASE_URL: process.env.SUPABASE_URL,
+          SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+          SECRET_KEY: process.env.SECRET_KEY,
+        },
+        state,
+        "youtube",
+        600,
+      );
+      const authUrl = socialMediaAuth.getAuthorizationUrl("youtube", state);
+      return { authUrl };
+    },
     listSocialAccountStatuses: async () => {
       const ids = Object.keys(socialMediaAuth.OAUTH_CONFIGS);
       return Promise.all(
