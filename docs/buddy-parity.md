@@ -10,11 +10,11 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages in `pages/` | 64 | 18 | 16 | 10 | 20 |
 | Pages in `app/` | 22 | 3 | 0 | 0 | 19 |
-| Action routes in `pages/api/` | 198 | 72 | — | 46 | 80 |
+| Action routes in `pages/api/` | 198 | 76 | — | 46 | 76 |
 | Action routes in `app/api/` | 26 | 4 | — | 3 | 19 |
-| **Total action routes** | **224** | **76** | — | **49** | **99** |
+| **Total action routes** | **224** | **80** | — | **49** | **95** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **102** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **106** (`BUDDY_TOOL_NAMES`; includes round-2 `propose_styleframe_render`, `photo_listing_draft`, `variation_photos_preview`, `analyze_product_photo`, `extract_product_from_photo`, `omni_analyze`, `omni_copywrite`, `reseller_scan`, `omni_ingest_url`, `omni_save_product`, `post_everything_preview`, `propose_post_everything`, `propose_storefront_action`, `manual_listing_package`, `propose_manual_status`, `propose_intake_run`, `propose_inventory_save`)
 - Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
@@ -22,7 +22,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 
 | Target Step | Missing Action Routes | Focus |
 | --- | ---: | --- |
-| Step 2 | 5 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
+| Step 2 | 1 | Remaining Lounge & Listing routes (variation posting excluded while Arena builds it) |
 | Step 3 | 13 | Remaining Video Studio, Creator routing/analytics/queue, Card Vault reel, and upload routes |
 | Step 4 | 0 | Done — remove background / background picker / crop & brighten via `photo_background_remove`; StyleFrame render via `propose_styleframe_render` |
 | Step 5 | 10 | Remaining Account/Key/Setup routes (secret-accepting, browser-launch, and setup-guide routes) |
@@ -198,8 +198,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/channels/etsy/disconnect` | POST | `pages/api/channels/etsy/disconnect.js` | `propose_disconnect_account` |
 | `/api/channels/facebook/create-listing` | POST | `pages/api/channels/facebook/create-listing.js` | `propose_post`, `crosspost_draft` |
 | `/api/channels/facebook/test` | POST | `pages/api/channels/facebook/test.js` | `connected_accounts_status` |
-| `/api/channels/manual-package` | POST | `pages/api/channels/manual-package.js` | MISSING (Step 2) — Build manual marketplace copy-paste listing package. |
-| `/api/channels/manual-status` | POST | `pages/api/channels/manual-status.js` | MISSING (Step 2) — Mark manual marketplace listing status. |
+| `/api/channels/manual-package` | POST | `pages/api/channels/manual-package.js` | `manual_listing_package` — shared `lib/channels/manualPackage.js` builder with the same blocked-item guard; copy-paste packages for manual marketplaces; nothing posted or saved; CSV download stays on the page. |
+| `/api/channels/manual-status` | POST | `pages/api/channels/manual-status.js` | `propose_manual_status` — Confirm card required; upserts the marketplace_listings tracking row only (nothing posted); previous status/URL returned in the reply for a one-card undo. |
 | `/api/channels/payhip/webhook` | POST | `pages/api/channels/payhip/webhook.js` | EXEMPT (webhook): External Payhip sale webhook; machine-to-machine only. |
 | `/api/channels/pinterest/boards` | GET, POST, PATCH | `pages/api/channels/pinterest/boards.js` | `pinterest_boards` |
 | `/api/channels/pinterest/connect` | GET | `pages/api/channels/pinterest/connect.js` | `pinterest_connect` — browser sign-in link only; no codes or secrets in chat. |
@@ -256,8 +256,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/intake/ebay-variation` | GET, POST | `pages/api/intake/ebay-variation.ts` | `variation_ebay_status`, `propose_variation_ebay_post`, `propose_variation_ebay_pullback`, `propose_variation_ebay_edit`, `propose_variation_ebay_stock_link` — eBay-only Inventory API group and options; POST requires Confirm. |
 | `/api/intake/group-drafts` | GET, POST | `pages/api/intake/group-drafts.ts` | `variation_drafts_list`, `propose_variation_draft_edit`, `propose_approve_draft` |
 | `/api/intake/matches` | GET, POST | `pages/api/intake/matches.ts` | `draft_ebay_matches`, `propose_draft_edit` |
-| `/api/intake/run` | POST | `pages/api/intake/run.ts` | MISSING (Step 2) — Advance queued Lounge items through intake pipeline. |
-| `/api/inventory` | GET, POST | `pages/api/inventory.js` | MISSING (Step 2) — Create/publish a generated listing into tenant inventory. |
+| `/api/intake/run` | POST | `pages/api/intake/run.ts` | `propose_intake_run` — Confirm card required; advances queued Lounge items (free models; paid only when the Lounge allows); shares the page’s intake-run max-30 budget; drafts only. |
+| `/api/inventory` | GET, POST | `pages/api/inventory.js` | `propose_inventory_save` — Confirm card required (POST branch); unpublished draft via `publishToInventory`; blocked items refused; previous row returned in the reply. GET branch covered by existing read tools. |
 | `/api/inventory/analyze-product-image` | POST | `pages/api/inventory/analyze-product-image.js` | `analyze_product_photo` — shared `lib/productImageAnalysis.js`; session + shared ai-analyze budget; paid Anthropic only when paid buddies are enabled; read-only. |
 | `/api/inventory/ebay-webhook` | GET, POST | `pages/api/inventory/ebay-webhook.js` | EXEMPT (webhook): External eBay notification webhook; machine-to-machine only. |
 | `/api/inventory/post-to-platforms` | POST | `pages/api/inventory/post-to-platforms.js` | `propose_post`, `crosspost_draft` |
@@ -490,6 +490,10 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `post_everything_preview` -> covers `/api/post-everything` (dry run); every marketplace reports “skipped”; shares the page’s post-everything max-10 budget; nothing posted, hosted, written or charged
 - `propose_post_everything` -> covers `/api/post-everything` (live); Confirm card required before any real listing is created; blocked items refused; the post checker verifies outcomes afterward
 - `propose_storefront_action` -> covers `/api/storefronts/action`; owner-only eBay offer publish/end; Confirm card required; the confirm phrase is supplied server-side never from chat; blocked-item re-check before the change
+- `manual_listing_package` -> covers `/api/channels/manual-package`; shared copy-paste package builder (blocked-item guard inside); nothing posted or saved anywhere
+- `propose_manual_status` -> covers `/api/channels/manual-status`; Confirm card required; marketplace_listings tracking row only; previous status returned for undo
+- `propose_intake_run` -> covers `/api/intake/run`; Confirm card required; drafts forward only; shares the page’s intake-run max-30 budget
+- `propose_inventory_save` -> covers `/api/inventory` (POST); Confirm card required; unpublished draft; blocked items refused; previous row returned for undo
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

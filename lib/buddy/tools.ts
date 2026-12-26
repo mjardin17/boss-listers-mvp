@@ -38,6 +38,9 @@ import { generateText as routerGenerateText } from "../assistant/providerRouter"
 const { readLoungeActivity } = require("./loungeActivity");
 const { PLATFORM_FOR } = require("../postEverythingPlan");
 const POST_EVERYTHING_IDS: string[] = Object.keys(PLATFORM_FOR);
+const { MANUAL_PLATFORMS } = require("../channels/manualPackage");
+const MANUAL_PLATFORM_IDS: string[] = Object.keys(MANUAL_PLATFORMS);
+const MANUAL_STATUSES = ["draft", "ready_to_post", "posted", "sold", "ended"] as const;
 const { writeSpokenScript } = require("../voiceScriptWriter");
 const { synthesizeVoiceover } = require("../freeVoice");
 const { buildTimedCaptions } = require("../captions");
@@ -304,6 +307,54 @@ function parsePostEverythingArgs(a: any): { productInfo?: any; marketplaces?: st
   return { productInfo: info, marketplaces: [...seen], photoDataUrl };
 }
 
+const INVENTORY_SKU_RE = /^[A-Za-z0-9._-]{1,60}$/;
+const IMAGE_B64_RE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+function parseInventorySaveArgs(a: any): { product?: any; error?: string } {
+  const raw = a && typeof a === "object" ? a : {};
+  const sku = String(raw.sku || "").trim();
+  if (!sku) return { error: 'Give me the sku, for example {"sku":"BL-123","title":"Nike Hoodie","price":32}.' };
+  if (!INVENTORY_SKU_RE.test(sku)) return { error: "SKU may use letters, numbers, dots, dashes and underscores only (up to 60)." };
+  const title = String(raw.title || "").trim();
+  if (!title) return { error: "A title is required." };
+  if (title.length > 300) return { error: "Title must be 300 characters or fewer." };
+  const price = Number(raw.price);
+  if (!Number.isFinite(price) || price < 0) return { error: "price must be a number of 0 or more — the inventory keeps listings with real prices." };
+  const out: any = { sku, title, price: Math.round(price * 100) / 100 };
+  if (raw.description != null) out.description = String(raw.description).slice(0, 5000);
+  if (raw.condition != null) out.condition = String(raw.condition).slice(0, 60);
+  if (raw.category != null) out.category = String(raw.category).slice(0, 120);
+  if (raw.quantity != null) {
+    const q = Number.parseInt(String(raw.quantity), 10);
+    if (!Number.isInteger(q) || q < 0) return { error: "quantity must be a whole number of 0 or more." };
+    out.quantity = q;
+  }
+  for (const key of ["imageUrl", "image_url"] as const) {
+    if (raw[key] != null) {
+      const v = String(raw[key]);
+      if (!/^https?:\/\//i.test(v)) return { error: `${key} must be an https link — inline photos go in imageBase64 instead.` };
+      out[key] = v.slice(0, 2000);
+      break;
+    }
+  }
+  if (raw.imageBase64 != null) {
+    const b64 = String(raw.imageBase64);
+    const mime = String(raw.imageMediaType || "image/jpeg").toLowerCase();
+    if (!/^image\/(jpeg|jpg|png|webp|gif)$/.test(mime)) return { error: "imageMediaType must be image/jpeg, image/png, image/webp or image/gif." };
+    if (b64.length > 14 * 1024 * 1024) return { error: "imageBase64 is too large (10 MB at most)." };
+    out.imageBase64 = b64;
+    out.imageMediaType = mime;
+    if (raw.imageFilename != null) out.imageFilename = String(raw.imageFilename).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
+  }
+  const card = raw.cardDetails ?? raw.card_details;
+  if (card != null) {
+    if (Array.isArray(card) || typeof card !== "object") return { error: "cardDetails must be an object (for example { set: ..., number: ... })." };
+    if (JSON.stringify(card).length > 4000) return { error: "cardDetails is too large (4,000 characters of JSON at most)." };
+    out.cardDetails = card;
+  }
+  return { product: out };
+}
+
 export type BuddyDeps = {
   tenantId?: string;
   listProducts: () => Promise<Product[]>;
@@ -468,6 +519,8 @@ export type BuddyDeps = {
   omniIngestUrl?: (input: { url: string }) => Promise<any>;
   /** Post-everything dry-run preview shared with /api/post-everything. Live posting happens only via a confirm card. */
   postEverythingPreview?: (input: { productInfo: any; marketplaces: string[] }) => Promise<any>;
+  /** Manual-channel copy-paste listing packages shared with /api/channels/manual-package. Nothing is posted. */
+  manualListingPackage?: (input: { product: any; platforms?: string[] }) => Promise<any>;
   /** Hands a job to the other AIs. Returns the finished chat answer. */
   sendToLounge?: (job: { who?: string; words: string; kind?: string }) => Promise<any>;
 };
@@ -487,6 +540,9 @@ export type ProposedAction =
   | { type: "omni_save_product"; product: any; summary: string }
   | { type: "post_everything_live"; product: any; marketplaces: string[]; photoDataUrl?: string; summary: string }
   | { type: "storefront_offer_action"; action: "publish" | "end"; offerId: string; summary: string }
+  | { type: "manual_status_mark"; sku: string; marketplace: string; status: string; listingUrl?: string; listingId?: string; notes?: string; summary: string }
+  | { type: "intake_run"; summary: string }
+  | { type: "inventory_save"; product: any; summary: string }
   | {
       type: "store_edit";
       sku: string;
@@ -799,6 +855,10 @@ export const BUDDY_TOOL_NAMES = [
   "post_everything_preview",
   "propose_post_everything",
   "propose_storefront_action",
+  "manual_listing_package",
+  "propose_manual_status",
+  "propose_intake_run",
+  "propose_inventory_save",
   "video_suggestions",
   "weekly_mission",
   "promotion_capabilities",
@@ -936,6 +996,10 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   post_everything_preview: ["/api/post-everything"],
   propose_post_everything: ["/api/post-everything"],
   propose_storefront_action: ["/api/storefronts/action"],
+  manual_listing_package: ["/api/channels/manual-package"],
+  propose_manual_status: ["/api/channels/manual-status"],
+  propose_intake_run: ["/api/intake/run"],
+  propose_inventory_save: ["/api/inventory"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
@@ -1041,6 +1105,10 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - post_everything_preview {"productInfo":{"title":"...","price":0,"id":"..."},"marketplaces":["ebay","etsy"]} : dry run of the upload-page flow (/api/post-everything). Every marketplace reports "skipped" — nothing is posted, hosted, written or charged. Same marketplace ids as the page.
 - propose_post_everything {"productInfo":{"title":"...","price":0,"id":"..."},"marketplaces":["ebay","etsy"],"photoDataUrl":"optional data URL"} : prepare a LIVE post to real marketplaces for your Confirm card. Nothing happens until you tap Confirm; blocked items are refused; posting can’t be undone from here (the post checker verifies what went up).
 - propose_storefront_action {"action":"publish|end","offerId":"numeric eBay offer id"} : prepare an eBay offer change (publish live, or end/withdraw) for your Confirm card. Owner only — uses the shared platform eBay account. Nothing happens until you tap Confirm.
+- manual_listing_package {"sku":"BL-123","platforms":["facebook","mercari"]} or {"product":{...},"platforms":["depop"]} : build copy-paste listing packages (title, description, price, keywords, post URL, photo checklist) for the manual marketplaces — the same code the page uses (/api/channels/manual-package). Nothing is posted or saved anywhere; the CSV download stays on the page. Omit platforms to get them all.
+- propose_manual_status {"sku":"BL-123","marketplace":"facebook","status":"posted|draft|ready_to_post|sold|ended","listingUrl":"https://...","listingId":"...","notes":"..."} : record a manual listing’s lifecycle on marketplace_listings — needs your Confirm card. Only the tracking row changes; nothing is posted anywhere. The previous status comes back with the confirmation.
+- propose_intake_run {} : advance queued Lounge items through the intake pipeline (free models; paid only when the Lounge allows paid models) — needs your Confirm card. Drafts move forward only; nothing goes live; shares the page’s intake-run budget.
+- propose_inventory_save {"sku":"BL-123","title":"Nike Hoodie","price":32,"quantity":1,"imageUrl":"https://... OR imageBase64"} : save a listing to your inventory as an UNPUBLISHED draft — needs your Confirm card. Blocked items are refused; if the SKU already exists, its previous values are returned with the confirmation.
 - video_suggestions {} : read the "What sold from video" scoreboard (views, likes and comments from Shelfline joined by tracked link) and plain rules-only suggestions (view rules need 5 posts, sales rules need 5 real sales in a group). Returns the top three videos by views and by sales plus one thing to do next — read those out in plain words.
 - weekly_mission {"action":"optional read|approve|decline"} : read this week's proposed mission (built from real 7-day and 28-day sales, stock, video results, and Shelfline numbers) with each task's real number, sample size, and approval status, or approve/decline it when Joshua explicitly says so in chat (approving only creates local drafts and never posts live).
 - promotion_capabilities {} : explain which promotion integrations exist; do not claim unsupported scheduling or attribution.
@@ -4768,6 +4836,114 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         action: action as "publish" | "end",
         offerId,
         summary: action === "publish" ? `PUBLISH eBay offer ${offerId} live` : `END (withdraw) eBay offer ${offerId} — it stops selling on eBay`,
+      },
+    };
+  }
+  if (name === "manual_listing_package") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    let product: any = a.product && typeof a.product === "object" ? a.product : null;
+    const sku = String(a.sku || "").trim();
+    if (!product && sku) {
+      if (!deps.listProducts) return { result: { error: "Saved listings are not available right now." } };
+      product = (await deps.listProducts()).find((x) => x.sku === sku) || null;
+      if (!product) return { result: { error: `No saved item with sku "${sku}". Search first.` } };
+    }
+    if (!product) {
+      return { result: { error: 'Give me a saved sku ({"sku":"BL-123"}) or an inline product object ({"product":{"title":"...","price":32}}).' } };
+    }
+    let platforms: string[] | undefined;
+    if (a.platforms != null) {
+      if (!Array.isArray(a.platforms) || !a.platforms.length) {
+        return { result: { error: 'platforms must be a non-empty list, for example ["facebook","mercari"].' } };
+      }
+      const normalized: string[] = (a.platforms as any[]).map((m: any) => String(m || "").trim().toLowerCase());
+      const bad = normalized.filter((m) => !MANUAL_PLATFORMS[m]);
+      if (bad.length) {
+        return { result: { error: `Not a manual channel: ${bad.slice(0, 4).join(", ")}. Supported: ${MANUAL_PLATFORM_IDS.join(", ")}.` } };
+      }
+      platforms = [...new Set(normalized)];
+    }
+    if (!deps.manualListingPackage) {
+      return { result: { error: "Manual listing packages are not available right now." } };
+    }
+    try {
+      const out = await deps.manualListingPackage({ product, platforms });
+      if (out?.error) return { result: { ok: false, error: out.error } };
+      return { result: { ok: true, packages: out.packages, note: "Copy-paste packages only — nothing was posted, saved or uploaded anywhere. Paste them into each manual marketplace yourself, or mark the listing once you posted it." } };
+    } catch {
+      return { result: { ok: false, error: "Building the packages failed. Please try again." } };
+    }
+  }
+  if (name === "propose_manual_status") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    const sku = String(a.sku || "").trim();
+    if (!INVENTORY_SKU_RE.test(sku)) {
+      return { result: { error: "SKU may use letters, numbers, dots, dashes and underscores only (up to 60)." } };
+    }
+    const marketplace = String(a.marketplace || "").trim().toLowerCase();
+    if (!MANUAL_PLATFORMS[marketplace]) {
+      return { result: { error: `Not a manual channel: ${marketplace || "?"}. Supported: ${MANUAL_PLATFORM_IDS.join(", ")}.` } };
+    }
+    const status = String(a.status || "").trim().toLowerCase();
+    if (!(MANUAL_STATUSES as readonly string[]).includes(status)) {
+      return { result: { error: `status must be one of: ${MANUAL_STATUSES.join(", ")}.` } };
+    }
+    const listingUrl = a.listingUrl != null ? String(a.listingUrl).trim().slice(0, 500) : undefined;
+    if (listingUrl && !/^https?:\/\//i.test(listingUrl)) {
+      return { result: { error: "listingUrl must be an https link." } };
+    }
+    const listingId = a.listingId != null ? String(a.listingId).trim().slice(0, 120) : undefined;
+    const notes = a.notes != null ? String(a.notes).slice(0, 1000) : undefined;
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Only the tracking row on marketplace_listings changes — nothing is posted anywhere." },
+      action: {
+        type: "manual_status_mark",
+        sku,
+        marketplace,
+        status,
+        listingUrl,
+        listingId,
+        notes,
+        summary: `Mark ${sku} as "${status}" on ${MANUAL_PLATFORMS[marketplace].label}. Only the manual-listing tracking row changes; nothing is posted anywhere. The previous status comes back with the confirmation.`,
+      },
+    };
+  }
+  if (name === "propose_intake_run") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: secretRefusal } };
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Drafts move forward only — nothing is posted or published. Free models first; paid only when the Lounge allows." },
+      action: {
+        type: "intake_run",
+        summary: "Advance queued Lounge items through the intake pipeline (free models; paid only when the Lounge allows paid models). Drafts move forward only — nothing goes live.",
+      },
+    };
+  }
+  if (name === "propose_inventory_save") {
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} Photos never go through chat.` } };
+    }
+    const parsed = parseInventorySaveArgs(a);
+    if (parsed.error) return { result: { error: parsed.error } };
+    const product = parsed.product;
+    if (isBlockedItem({ ...product, sku: product.sku })) {
+      return { result: { error: "This item can't be listed or posted from Boss Listers." } };
+    }
+    return {
+      result: { ok: true, note: "Confirm card shown to Josh. Nothing is in inventory until he confirms; an existing row with this SKU is replaced and its previous values come back with the confirmation." },
+      action: {
+        type: "inventory_save",
+        product,
+        summary: `Save "${product.title}" (sku ${product.sku}, $${product.price.toFixed(2)}) to your BossListers inventory as an UNPUBLISHED draft. Nothing goes live. Blocked items are refused.`,
       },
     };
   }

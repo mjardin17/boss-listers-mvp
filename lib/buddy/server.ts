@@ -917,6 +917,23 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
           }
         }
       : undefined,
+    manualListingPackage: isOwner
+      ? async ({ product, platforms }: { product: any; platforms?: string[] }) => {
+          // Copy-paste packages for manual marketplaces. Pure computation
+          // over the product (blocked-item guard runs inside the shared
+          // builder). Nothing is posted, saved or uploaded anywhere.
+          const { buildManualPackage, MANUAL_PLATFORMS } = require("../channels/manualPackage");
+          try {
+            const ids = Array.isArray(platforms) && platforms.length ? platforms : Object.keys(MANUAL_PLATFORMS);
+            const packages = ids.map((platform) => buildManualPackage(product, platform));
+            return { ok: true, packages };
+          } catch (error: any) {
+            const status = Number.isInteger(error?.statusCode) ? Number(error.statusCode) : 500;
+            if (status < 500) return { ok: false, error: error.message };
+            return { ok: false, error: "Building the listing packages failed. Please try again." };
+          }
+        }
+      : undefined,
     removePhotoBackground: isOwner
       ? async ({ photoUrl, backgroundId, edit }: { photoUrl: string; backgroundId?: string; edit?: { brightness?: number; contrast?: number; rotate?: number; cropAspect?: string } }) => {
           // The page route /api/omni-lister/remove-bg pays for housekeeping under a

@@ -42,6 +42,7 @@ const {
   publishToInventory,
   syncToFacebook,
   syncToInstagram,
+  listInventory,
 } = require("../../../lib/supabaseInventory");
 const { ShopifyConnector } = require("../../../lib/channels/apiConnectors");
 const { validateOrderUpdate, OUTBOUND_SYNC_SITES } = require("../../../lib/buddy/moneySync");
@@ -1959,6 +1960,123 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       // server-side, never from chat.
       const out = await actOnEbayOffer({ action: offerAction, offerId, confirm: PHRASES[offerAction] });
       return res.status(out.status).json(out.json);
+    }
+    if (action?.type === "manual_status_mark") {
+      const sku = String(action.sku || "").trim();
+      const marketplace = String(action.marketplace || "").trim().toLowerCase();
+      const status = String(action.status || "").trim().toLowerCase();
+      const allowedStatuses = ["draft", "ready_to_post", "posted", "sold", "ended"];
+      const { MANUAL_PLATFORMS } = require("../../../lib/channels/manualPackage");
+      if (!/^[A-Za-z0-9._-]{1,60}$/.test(sku)) return res.status(400).json({ ok: false, error: "Bad sku." });
+      if (!MANUAL_PLATFORMS[marketplace]) return res.status(400).json({ ok: false, error: "Not a manual channel." });
+      if (!allowedStatuses.includes(status)) return res.status(400).json({ ok: false, error: `status must be one of: ${allowedStatuses.join(", ")}.` });
+      const listingUrl = typeof action.listingUrl === "string" && /^https?:\/\//i.test(action.listingUrl) ? action.listingUrl.slice(0, 500) : undefined;
+      const listingId = action.listingId != null ? String(action.listingId).slice(0, 120) : undefined;
+      const notes = action.notes != null ? String(action.notes).slice(0, 1000) : undefined;
+      // Keep the previous value for the reply (Undo = one card back).
+      let previous: any = null;
+      try {
+        const { createClient } = require("@supabase/supabase-js");
+        const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+        const { data: prod } = await supabase.from("products").select("id").eq("tenant_id", session.tenantId).eq("sku", sku).maybeSingle();
+        if (prod?.id) {
+          const { data: prev } = await supabase.from("marketplace_listings").select("status,listing_id,listing_url,notes").eq("product_id", prod.id).eq("marketplace", marketplace).maybeSingle();
+          previous = prev || null;
+        }
+      } catch {
+        previous = null;
+      }
+      try {
+        const { upsertManualListing } = require("../../../lib/supabaseInventory");
+        const rows = await upsertManualListing({ tenantId: session.tenantId, sku, marketplace, status, listingUrl, listingId, notes });
+        const message = previous
+          ? `Marked ${sku} as "${status}" on ${MANUAL_PLATFORMS[marketplace].label}. Was: "${previous.status}"${previous.listing_url ? ` (${previous.listing_url.slice(0, 80)})` : ""}. Put it back with one more card if that was wrong.`
+          : `Marked ${sku} as "${status}" on ${MANUAL_PLATFORMS[marketplace].label}. No previous tracking row.`;
+        return res.status(200).json({ ok: true, message, listing: rows && rows[0], previous });
+      } catch (err: any) {
+        const statusCode = err?.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+        return res.status(statusCode).json({ ok: false, error: statusCode < 500 ? err.message : "Marking the listing failed. Nothing was changed." });
+      }
+    }
+    if (action?.type === "intake_run") {
+      const { checkTenantRateLimit } = require("../../../lib/rateLimit");
+      if (!checkTenantRateLimit(session.tenantId, "intake-run", { max: 30 }).allowed) {
+        return res.status(429).json({ ok: false, error: "Customer usage limit reached. Please try again later." });
+      }
+      const { listItems } = require("../../../lib/intake/store");
+      const { runQueue, scheduleWorker, drainAllQueues } = require("../../../lib/intake/pipeline");
+      const { depsForIntake } = require("../../../lib/intake/server");
+      const queuedIds = () => listItems(session.tenantId).filter((i: any) => i.status === "queued").map((i: any) => i.id);
+      const before = queuedIds();
+      await runQueue(session.tenantId, before, await depsForIntake());
+      scheduleWorker();
+      void drainAllQueues();
+      const after = queuedIds().length;
+      return res.status(200).json({ ok: true, message: `Intake pipeline ran — ${before.length} queued item(s) were advanced; ${after} remain queued. Drafts only — nothing went live.`, queuedBefore: before.length, queuedAfter: after });
+    }
+    if (action?.type === "inventory_save") {
+      // Shared with POST /api/inventory (POST branch): unpublished draft row.
+      const raw = action.product && typeof action.product === "object" ? action.product : {};
+      const sku = String(raw.sku || "").trim();
+      const title = String(raw.title || "").trim().slice(0, 300);
+      const price = Number(raw.price);
+      if (!/^[A-Za-z0-9._-]{1,60}$/.test(sku)) return res.status(400).json({ ok: false, error: "Bad sku." });
+      if (!title) return res.status(400).json({ ok: false, error: "A title is required." });
+      if (!Number.isFinite(price) || price < 0) return res.status(400).json({ ok: false, error: "price must be a number of 0 or more." });
+      const product: any = {
+        sku,
+        title,
+        description: raw.description != null ? String(raw.description).slice(0, 5000) : undefined,
+        price: Math.round(price * 100) / 100,
+        quantity: raw.quantity != null ? Math.max(0, parseInt(String(raw.quantity), 10) || 0) : undefined,
+        condition: raw.condition != null ? String(raw.condition).slice(0, 60) : undefined,
+        category: raw.category != null ? String(raw.category).slice(0, 120) : undefined,
+        imageUrl: raw.imageUrl != null ? String(raw.imageUrl).slice(0, 2000) : undefined,
+        image_url: raw.imageUrl == null && raw.image_url != null ? String(raw.image_url).slice(0, 2000) : undefined,
+        imageBase64: raw.imageBase64 != null ? String(raw.imageBase64) : undefined,
+        imageMediaType: raw.imageMediaType != null ? String(raw.imageMediaType).slice(0, 40) : undefined,
+        imageFilename: raw.imageFilename != null ? String(raw.imageFilename).slice(0, 80) : undefined,
+        cardDetails: raw.cardDetails && typeof raw.cardDetails === "object" ? raw.cardDetails : undefined,
+        card_details: raw.card_details && typeof raw.card_details === "object" ? raw.card_details : undefined,
+      };
+      if (product.imageBase64 && product.imageBase64.length > 14 * 1024 * 1024) {
+        return res.status(400).json({ ok: false, error: "imageBase64 is too large (10 MB at most)." });
+      }
+      try {
+        assertListable({ ...product, sku });
+      } catch (err: any) {
+        return res.status(err.statusCode || 403).json({ ok: false, error: err.message });
+      }
+      try {
+        await assertTrialAvailable(session, "draft");
+      } catch (err: any) {
+        if (err?.statusCode === 402) return res.status(402).json({ ok: false, error: err.message, trial: err.trial, plans: PLAN_CHOICES });
+        throw err;
+      }
+      // Previous row values for the reply (Undo = re-save one card back).
+      let previous: any = null;
+      try {
+        const rows = await listInventory(session.tenantId);
+        const hit = Array.isArray(rows) ? rows.find((r: any) => r && r.sku === sku) : null;
+        if (hit) previous = { sku: hit.sku, title: hit.title, price: hit.price, quantity: hit.quantity, published: hit.published, status: hit.status, image_url: hit.image_url || null };
+      } catch {
+        previous = null;
+      }
+      try {
+        const rows = await publishToInventory(product, session.tenantId, { published: false });
+        try {
+          await recordTrialAction(session, "draft", sku);
+        } catch {
+          // never fail the save because the meter could not be written
+        }
+        const message = previous
+          ? `Saved "${title}" (sku ${sku}) as an unpublished draft. Replaced the existing row — was: "${previous.title}" at $${Number(previous.price || 0).toFixed(2)}${previous.published ? ", published" : ", unpublished"}. Those values are in this reply if you want them back.`
+          : `Saved "${title}" (sku ${sku}) as an unpublished draft.`;
+        return res.status(200).json({ ok: true, message, product: rows && rows[0], previous });
+      } catch (err: any) {
+        const statusCode = err?.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+        return res.status(statusCode).json({ ok: false, error: statusCode < 500 ? err.message : "Saving the listing failed. Nothing was changed." });
+      }
     }
     return res.status(400).json({ ok: false, error: "I don't know that action." });
   } catch (error: unknown) {
