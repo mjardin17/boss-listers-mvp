@@ -26,25 +26,8 @@ export const config = { maxDuration: 180 };
 let localStation = null;
 function ensureStation() {
   if (localStation) return localStation;
-  const { createKeyStation } = require("../../../lib/keyStation");
-  localStation = createKeyStation({
-    profileFor: async ({ tenantId, email }) => {
-      // Saved settings only: the public contact line on the buy banner
-      // (lib/stockBannerSettings.js) and the workspace name. Values are
-      // filled into matching public fields and never echoed in steps/logs.
-      let contactLine = "";
-      try {
-        contactLine = require("../../../lib/stockBannerSettings").readBannerSettings(tenantId).contactLine || "";
-      } catch {}
-      let businessName = "";
-      try {
-        const { rest } = require("../../../lib/supabaseRest");
-        const rows = await rest(process.env, "GET", `/tenants?select=name&id=eq.${tenantId}&limit=1`);
-        businessName = rows?.[0]?.name || "";
-      } catch {}
-      return { email: email || "", shopName: businessName, businessName, category: "", contactLine };
-    },
-  });
+  const { station } = require("../../../lib/keyStation");
+  localStation = station;
   return localStation;
 }
 
