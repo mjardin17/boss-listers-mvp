@@ -49,6 +49,7 @@ const {
   markDeclined,
   scheduleDraft,
   updateDraftStatus,
+  setDraftYouTubeChannel,
 } = require("../videoDraft");
 const { listVideoLinks } = require("../videoTracking");
 const { listChannels, getCategoryMapping } = require("../channelVideos");
@@ -176,6 +177,16 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
       if (!draft || draft.tenantId !== tenantId) return null;
       return updateDraftStatus(id, updates);
     },
+    setVideoDraftChannel: async (id: string, channelId: string) => {
+      const draft = await getDraft(id);
+      if (!draft || draft.tenantId !== tenantId) return { ok: false, error: "Video draft not found." };
+      try {
+        const updated = await setDraftYouTubeChannel(id, channelId, { source: "manual" });
+        return { ok: true, draft: updated };
+      } catch (e: any) {
+        return { ok: false, error: String(e?.message || "Could not set the YouTube channel.").slice(0, 300) };
+      }
+    },
     resolveVideoSiteConnections: (draft: any) =>
       resolveSiteConnections({ userId, isOwner, draft, env: process.env }),
     previewVideoSiteVariant: (variant: any, draft: any) =>
@@ -262,7 +273,7 @@ export function depsForTenant(tenantId: string, options: { userId?: string; role
     getConnectionHealth: () =>
       getConnectionHealth(tenantId, process.env, userId, { persist: false, includeSocial: true }),
     loadConnectionProof: () => loadConnectionProof(tenantId, userId, { env: process.env }),
-    userId,
+    userId: userId || undefined,
     listYouTubeChannels: async () => {
       if (!userId) return [];
       return require("../supabaseCredentials").listYouTubeChannels(process.env, userId);

@@ -302,3 +302,93 @@ test("channel options for the picker list connected channels only, safe metadata
   assert.deepEqual(options.map((c) => c.channelTitle), ["Cards", "Diecast", "Retro Toys"]);
   assert.equal(JSON.stringify(options).includes("secret"), false);
 });
+
+// --- Step 4: Buddy tool video_draft_channel (real tool handler + real draft files) ---
+const { loadTsModule } = require("./helpers/load-ts");
+const buddyTools = loadTsModule("lib/buddy/tools.ts");
+const { listDrafts } = require("../lib/videoDraft");
+
+const buddyDeps = {
+  listYouTubeChannels: async () => CHANNELS,
+  getVideoDraft: async (id) => getDraft(id),
+  listVideoDrafts: async () => listDrafts("tenant-yt-test"),
+  setVideoDraftChannel: async (id, channelId) => {
+    try {
+      const draft = await setDraftYouTubeChannel(id, channelId, { source: "manual", youtubeChannels: CHANNELS });
+      return { ok: true, draft };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  },
+};
+
+test("Buddy video_draft_channel list shows connected channels and the draft's current pick", async () => {
+  const draft = await createDraft({
+    items: [cardItem],
+    channel: { id: "ch-cards", name: "Cards", niche: "cards", group: "Cards", status: "not_connected" },
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+  });
+  const r = await buddyTools.runTool("video_draft_channel", { action: "list", draftId: draft.id }, buddyDeps);
+  assert.equal(r.result.ok, true);
+  assert.deepEqual(r.result.channels.map((c) => c.channelTitle), ["Cards", "Diecast", "Retro Toys"]);
+  assert.equal(r.result.draft.currentChannel, "Cards");
+  assert.equal(r.result.draft.source, "category-default");
+  assert.equal(JSON.stringify(r).includes("secret"), false);
+  assert.equal(JSON.stringify(r).includes("accessToken"), false);
+});
+
+test("Buddy video_draft_channel set changes the pick and it survives a reload", async () => {
+  const draft = await createDraft({
+    items: [diecastItem],
+    channel: { id: "ch-diecast", name: "Diecast", niche: "diecast", group: "Diecast", status: "not_connected" },
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+  });
+  assert.equal(draft.youtubeChannelId, "UC-diecast-test");
+  const r = await buddyTools.runTool("video_draft_channel", { action: "set", draftId: draft.id, channelId: "UC-cards-test" }, buddyDeps);
+  assert.equal(r.result.ok, true);
+  assert.equal(r.result.draft.youtubeChannelTitle, "Cards");
+  assert.match(r.result.note, /nothing posts/i);
+  const stored = await getDraft(draft.id);
+  assert.equal(stored.youtubeChannelId, "UC-cards-test");
+  assert.equal(stored.youtubeChannelSource, "manual");
+});
+
+test("Buddy video_draft_channel set refuses an unconnected channel and leaves the draft alone", async () => {
+  const draft = await createDraft({
+    items: [diecastItem],
+    channel: { id: "ch-diecast", name: "Diecast", niche: "diecast", group: "Diecast", status: "not_connected" },
+    format: "short",
+    tenantId: "tenant-yt-test",
+    ownerUserId: "user-yt-test",
+    fetchImpl: fakeFetch,
+    youtubeChannels: CHANNELS,
+  });
+  const r = await buddyTools.runTool("video_draft_channel", { action: "set", draftId: draft.id, channelId: "UC-unconnected" }, buddyDeps);
+  assert.ok(r.result.error);
+  assert.match(r.result.error, /not connected/i);
+  const stored = await getDraft(draft.id);
+  assert.equal(stored.youtubeChannelId, "UC-diecast-test");
+});
+
+test("Buddy video_draft_channel set needs both draftId and channelId", async () => {
+  const missingDraft = await buddyTools.runTool("video_draft_channel", { action: "set", channelId: "UC-cards-test" }, buddyDeps);
+  assert.match(missingDraft.result.error, /draftId/i);
+  const missingChannel = await buddyTools.runTool("video_draft_channel", { action: "set", draftId: "some-draft" }, buddyDeps);
+  assert.match(missingChannel.result.error, /channelId/i);
+  const badAction = await buddyTools.runTool("video_draft_channel", { action: "explode" }, buddyDeps);
+  assert.match(badAction.result.error, /list|set/i);
+});
+
+test("Buddy video_draft_channel refuses secrets in args like every other tool", async () => {
+  const r = await buddyTools.runTool("video_draft_channel", { action: "list", refreshToken: "secret-token-value" }, buddyDeps);
+  assert.ok(r.result.error);
+  assert.match(JSON.stringify(r), /token|secret/i);
+});

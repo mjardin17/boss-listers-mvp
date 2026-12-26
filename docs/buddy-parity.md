@@ -14,8 +14,8 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | Action routes in `app/api/` | 26 | 0 | — | 3 | 23 |
 | **Total action routes** | **224** | **62** | — | **49** | **113** |
 
-- Registered Buddy tools in `lib/buddy/tools.ts` today: **86**
-- Read-only `GET` API routes (not counted as action routes): **82** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
+- Registered Buddy tools in `lib/buddy/tools.ts` today: **87**
+- Read-only `GET` API routes (not counted as action routes): **83** in `pages/api/` (including `/api/intake/ebay-preview` -> `lounge_ebay_preview`, `/api/buddy/connection-health` -> `connected_accounts_status`, `/api/signin/sites` -> `signin_checklist`, `/api/orders` -> `orders_list`, `/api/inventory/ebay-sync-status` -> `stock_counts_and_sync_status`, `/api/video-drafts/youtube-channels` -> `video_draft_channel`), **12** in `app/api/` (including `/api/market/shipping` -> `shipping_plan`)
 - App Router Empire OS contract rewrites (`app/empire/*/route.js`, outside `app/api/`): **8** mutating bridge endpoints mirroring `/api/empire/*` (`X-Empire-Key` server-to-server only).
 
 ### MISSING Action Routes by Planned Step
@@ -126,7 +126,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/keyword-research/saved` | `app/keyword-research/saved/page.tsx` | MISSING | MISSING |
 | `/upload` | `app/upload/page.tsx` | MISSING | MISSING |
 | `/video-calendar` | `app/video-calendar/page.tsx` | `open_page`, `video_calendar`, `video_draft_manage` | COVERED |
-| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `make_video_draft`, `propose_send_video_to_shelfline`, `propose_video_draft_to_ebay` | COVERED |
+| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `video_draft_channel`, `make_video_draft`, `propose_send_video_to_shelfline`, `propose_video_draft_to_ebay` | COVERED |
 | `/video-scoreboard` | `app/video-scoreboard/page.tsx` | `open_page`, `video_suggestions` | COVERED (partial — see action routes) |
 | `/video-studio` | `app/video-studio/page.tsx` | MISSING | MISSING |
 
@@ -330,8 +330,9 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/tcgplayer/upload-file` | GET, POST | `pages/api/tcgplayer/upload-file.js` | MISSING (Backlog) — Build TCGplayer Seller Portal upload CSV. |
 | `/api/uploads/image` | POST | `pages/api/uploads/image.js` | `propose_add_draft_photos` |
 | `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | `video_calendar` |
-| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | `make_video_draft`, `video_drafts_list` |
-| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | `video_drafts_list`, `video_draft_manage`, `propose_video_draft_to_ebay` |
+| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | `make_video_draft` (accepts optional `youtubeChannelId`), `video_drafts_list` |
+| `/api/video-drafts/youtube-channels` | GET | `pages/api/video-drafts/youtube-channels.js` | `video_draft_channel` (read-only list of connected YouTube channels; safe metadata, never tokens) |
+| `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | `video_drafts_list`, `video_draft_manage`, `video_draft_channel` (PUT `set_youtube_channel`), `propose_video_draft_to_ebay` |
 | `/api/video-drafts/[id]/variants` | GET, POST | `pages/api/video-drafts/[id]/variants.js` | `video_draft_manage` |
 | `/api/whatnot/show-prep` | GET, POST | `pages/api/whatnot/show-prep.js` | MISSING (Backlog) — Save a Whatnot show-prep run list. |
 | `/api/where-to-post/find` | POST | `pages/api/where-to-post/find.js` | MISSING (Backlog) — Search/discover communities in Group Finder. |

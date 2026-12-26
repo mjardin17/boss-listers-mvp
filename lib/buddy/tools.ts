@@ -220,7 +220,9 @@ export type BuddyDeps = {
   /** List this user's connected YouTube channels (safe metadata, never tokens). */
   listYouTubeChannels?: () => Promise<any[]>;
   /** Hand the Google sign-in link to add one more YouTube channel. */
-  startYouTubeChannelConnection?: () => Promise<{ authUrl: string }>;
+  startYouTubeChannelConnection?: () => Promise<{ authUrl: string | null; error?: string }>;
+  /** Choose or change which connected YouTube channel a video draft goes to (stored with the draft). */
+  setVideoDraftChannel?: (draftId: string, channelId: string) => Promise<{ ok: boolean; draft?: any; error?: string }>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
   listGroupDrafts?: () => Promise<GroupDraft[]>;
@@ -614,6 +616,7 @@ export const BUDDY_TOOL_NAMES = [
   "make_video_draft",
   "video_drafts_list",
   "video_draft_manage",
+  "video_draft_channel",
   "propose_send_video_to_shelfline",
   "video_calendar",
   "ebay_listing_video",
@@ -713,6 +716,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   make_video_draft: ["/api/video-drafts", "/api/social/make-commercial"],
   video_drafts_list: ["/api/video-drafts", "/api/video-drafts/[id]"],
   video_draft_manage: ["/api/video-drafts/[id]", "/api/video-drafts/[id]/variants"],
+  video_draft_channel: ["/api/video-drafts/[id]", "/api/video-drafts/youtube-channels"],
   propose_send_video_to_shelfline: ["/api/shelfline/drafts"],
   video_calendar: ["/api/video-calendar"],
   ebay_listing_video: ["/api/channels/ebay/listing-video"],
@@ -827,6 +831,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - make_video_draft {"option":"just|stock|local_commercial","sku":"optional single stock sku","skus":["optional 1 or 3-6 skus"],"groupId":"optional Lounge group id","format":"short|walkthrough","channel":"optional Cards|Diecast|Main","category":"optional cards|comics|diecast|figures|other","backgroundId":"optional background id","styleId":"optional style id","styleName":"optional style name","introText":"optional","outroText":"optional","fontSize":"small|medium|big","speed":"calm|normal|fast","voice":"optional michael|bella|adam","voiceoverEnabled":true,"captionsEnabled":true,"captionStyle":{"size":"medium|big|extra","position":"lower|middle|top","color":"white|yellow|cyan"},"bannerMode":"off|start-end|whole","bannerText":"optional","scheduledFor":"optional YYYY-MM-DD"} : create a draft video using the exact Make video options ("just" = Just this item/these items, "stock" = Stock commercial single or 3-6 item roundup, or "local_commercial" = local MP4 commercial file) with Voiceover and Captions toggles (default on). Draft/local only — does not need a Confirm card, never publishes, and blocks forbidden items.
 - video_drafts_list {"draftId":"optional exact draft id","status":"optional drafting|ready_for_review|approved|declined|published|failed","kind":"optional stock-commercial","limit":20} : read-only list or inspect of video drafts in the queue (including stock commercials, tracked links, schedules, and per-site variants).
 - video_draft_manage {"draftId":"exact video draft id","action":"approve|decline|schedule|set_voice_captions|generate_variants|approve_variant|preview_variant","voiceoverEnabled":"optional boolean","captionsEnabled":"optional boolean","voice":"optional michael|bella|adam","captionStyle":"optional {size,position,color}","reason":"optional decline reason","scheduledFor":"optional YYYY-MM-DD or null to clear","site":"optional youtube|tiktok|instagram"} : approve (marks ready_for_review), decline, schedule/unschedule on the calendar, toggle Voiceover and Captions on a draft, or create/approve/preview YouTube Short, TikTok, and Instagram Reel draft variants. Draft-only in BossListers — never posts live.
+- video_draft_channel {"action":"list","draftId":"optional exact draft id"} or {"action":"set","draftId":"exact video draft id","channelId":"connected YouTube channel id"} : list the connected YouTube channels (Cards, Diecast, or any channel Josh added) with safe metadata only, or choose/change which connected YouTube channel a video draft goes to. The pick is stored with the draft; the default comes from the item category and is always changeable; never uploads, posts, or touches tokens — publishing still waits for Josh's approval.
 - propose_send_video_to_shelfline {"draftId":"exact approved/ready video draft id","channelId":"optional Shelfline channel id override"} : prepare ONE Confirm card to hand a ready video draft to Shelfline for review. Waits for Confirm before calling Shelfline.
 - video_calendar {"action":"read|build","weekStart":"optional YYYY-MM-DD Monday"} : read this week's saved video calendar + stock commercial drafts + learn-loop best days, or run "Build my week" (action:"build") to generate draft-only video slots from real stock. Never publishes.
 - ebay_listing_video {"action":"list|preview|poll","sku":"optional stock sku","listingId":"optional eBay listing id","offerId":"optional eBay offer id","draftId":"optional approved video draft id","videoPath":"optional commercial/upload video path for preview","idempotencyKey":"optional job key for poll"} : read-only list of commercials/videos for an eBay listing, dry-run preview check (zero eBay calls), or poll status of an uploaded video job (including approved video drafts).
@@ -3212,6 +3217,104 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
       },
     };
   }
+  if (name === "video_draft_channel") {
+    const links = [
+      { label: "Open Video Drafts", path: "/video-drafts" },
+      { label: "Open Connected accounts", path: "/connected-accounts" },
+    ];
+    const secretRefusal = detectSecretInput(a);
+    if (secretRefusal) {
+      return { result: { error: `${secretRefusal} YouTube channels and tokens never go through chat.` }, links };
+    }
+    const action = String(a.action || "list").trim().toLowerCase();
+    if (!["list", "set"].includes(action)) {
+      return { result: { error: 'Use action "list" to see your connected YouTube channels, or "set" to choose/change a video draft\'s channel.' }, links };
+    }
+    const draftId = String(a.draftId || a.id || "").trim();
+    const findDraft = async () =>
+      deps.getVideoDraft
+        ? deps.getVideoDraft(draftId)
+        : deps.listVideoDrafts
+          ? (await deps.listVideoDrafts()).find((d: any) => d.id === draftId) || null
+          : null;
+
+    const listConnected = async () => {
+      if (!deps.listYouTubeChannels) return null;
+      try {
+        const raw = stripSecrets(await deps.listYouTubeChannels());
+        return (Array.isArray(raw) ? raw : []).map((ch: any) => ({
+          channelId: ch.channelId || null,
+          channelTitle: ch.channelTitle || ch.accountIdentifier || null,
+          channelSubscriberCount: ch.channelSubscriberCount || null,
+          status: ch.status || "connected",
+        }));
+      } catch {
+        return [];
+      }
+    };
+
+    if (action === "list") {
+      const channels = await listConnected();
+      if (channels === null) {
+        return { result: { error: "Connected YouTube channels are not available right now." }, links };
+      }
+      let draftSummary = null;
+      if (draftId) {
+        const draft = await findDraft();
+        if (!draft) return { result: { error: "Video draft not found." }, links };
+        draftSummary = {
+          id: draft.id,
+          title: draft.title,
+          currentChannel: draft.youtubeChannelTitle || null,
+          source: draft.youtubeChannelSource || null,
+          note:
+            draft.youtubeChannelSource === "category-default"
+              ? "Default picked from the item category. Change it any time with action set."
+              : draft.youtubeChannelSource === "manual"
+                ? "Your pick. Change it any time with action set."
+                : "No channel picked yet. Choose one with action set.",
+        };
+      }
+      return {
+        result: {
+          ok: true,
+          count: channels.length,
+          channels,
+          ...(draftSummary ? { draft: draftSummary } : {}),
+          note: "Connected YouTube channels only, safe metadata — never tokens. Picking a channel for a draft never publishes anything.",
+        },
+        links,
+      };
+    }
+
+    // action === "set" — metadata change stored with the draft; never publishes
+    const channelId = String(a.channelId || a.channel || "").trim();
+    if (!draftId) return { result: { error: "Give the exact video draftId first. List video drafts to find it." }, links };
+    if (!channelId) return { result: { error: 'Give the connected "channelId" to use. Use action "list" to see them.' }, links };
+    const draft = await findDraft();
+    if (!draft) return { result: { error: "Video draft not found." }, links };
+    if (!deps.setVideoDraftChannel) {
+      return { result: { error: "Setting a draft's YouTube channel is not available right now. Open /video-drafts and use the channel dropdown instead." }, links };
+    }
+    const out = await deps.setVideoDraftChannel(draftId, channelId);
+    if (!out?.ok) {
+      return { result: { error: out?.error || "That YouTube channel is not connected. Use action list to see the connected ones." }, links };
+    }
+    return {
+      result: {
+        ok: true,
+        draft: {
+          id: out.draft?.id || draftId,
+          title: out.draft?.title || draft.title,
+          youtubeChannelId: out.draft?.youtubeChannelId || channelId,
+          youtubeChannelTitle: out.draft?.youtubeChannelTitle || null,
+          youtubeChannelSource: out.draft?.youtubeChannelSource || "manual",
+        },
+        note: `Draft "${out.draft?.title || draft.title}" now goes to ${out.draft?.youtubeChannelTitle || "the picked channel"}. Stored with the draft — nothing posts until you approve it and publish in Shelfline.`,
+      },
+      links,
+    };
+  }
   if (name === "propose_send_video_to_shelfline") {
     const draftId = String(a.draftId || a.id || "").trim();
     if (!draftId) return { result: { error: "Give the exact video draftId to send to Shelfline." } };
@@ -3803,7 +3906,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           },
           links: [{ label: "Add a YouTube channel", path: out.authUrl }],
         };
-      } catch (e) {
+      } catch (e: any) {
         return { result: { error: String(e?.message || "The YouTube sign-in link could not be created.").slice(0, 260) }, links };
       }
     }
@@ -3827,7 +3930,7 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
         },
         links,
       };
-    } catch (e) {
+    } catch (e: any) {
       return { result: { error: String(e?.message || "Connected YouTube channels could not be read.").slice(0, 260) }, links };
     }
   }
