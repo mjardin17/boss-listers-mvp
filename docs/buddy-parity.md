@@ -126,7 +126,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/keyword-research/saved` | `app/keyword-research/saved/page.tsx` | MISSING | MISSING |
 | `/upload` | `app/upload/page.tsx` | MISSING | MISSING |
 | `/video-calendar` | `app/video-calendar/page.tsx` | `open_page`, `video_calendar`, `video_draft_manage` | COVERED |
-| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `video_draft_channel`, `make_video_draft`, `propose_send_video_to_shelfline`, `propose_video_draft_to_ebay` | COVERED |
+| `/video-drafts` | `app/video-drafts/page.tsx` | `open_page`, `video_drafts_list`, `video_draft_manage`, `video_draft_channel`, `make_video_draft`, `lot_video_draft`, `propose_send_video_to_shelfline`, `propose_video_draft_to_ebay` | COVERED |
 | `/video-scoreboard` | `app/video-scoreboard/page.tsx` | `open_page`, `video_suggestions` | COVERED (partial — see action routes) |
 | `/video-studio` | `app/video-studio/page.tsx` | MISSING | MISSING |
 
@@ -332,7 +332,7 @@ Enforced automatically by `scripts/test-buddy-parity.js` (wired into `npm test`)
 | `/api/tcgplayer/upload-file` | GET, POST | `pages/api/tcgplayer/upload-file.js` | MISSING (Backlog) — Build TCGplayer Seller Portal upload CSV. |
 | `/api/uploads/image` | POST | `pages/api/uploads/image.js` | `propose_add_draft_photos` |
 | `/api/video-calendar` | GET, POST | `pages/api/video-calendar/index.js` | `video_calendar` |
-| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | `make_video_draft` (accepts optional `youtubeChannelId`), `video_drafts_list` |
+| `/api/video-drafts` | GET, POST | `pages/api/video-drafts/index.js` | `make_video_draft` (accepts optional `youtubeChannelId`), `video_drafts_list`, `lot_video_draft` (lot-aware `kind: "lot-commercial"` draft via the same createDraft pipeline; accepts optional `youtubeChannelId`) |
 | `/api/video-drafts/youtube-channels` | GET | `pages/api/video-drafts/youtube-channels.js` | `video_draft_channel` (read-only list of connected YouTube channels; safe metadata, never tokens) |
 | `/api/video-drafts/[id]` | GET, PUT | `pages/api/video-drafts/[id]/index.js` | `video_drafts_list`, `video_draft_manage`, `video_draft_channel` (PUT `set_youtube_channel`), `propose_video_draft_to_ebay` |
 | `/api/video-drafts/[id]/variants` | GET, POST | `pages/api/video-drafts/[id]/variants.js` | `video_draft_manage` |
@@ -507,7 +507,7 @@ Only routes that structurally cannot or must not be invoked as Buddy tools belon
 - `propose_commercial_job` -> covers `/api/commercials` (POST); Confirm card required; listing ownership verified before any job is created or any pipeline spend
 - `lot_preview` -> covers `/api/lots/preview` (POST); read-only dry run; no Confirm card needed; live posting stays behind the create-listing live gates and Josh's Approve
 - `lot_create` / `lot_edit` (private lot drafts; writes only via Confirm cards; not backed by an API route — executed in `/api/buddy/confirm` like other private-draft actions)
-- `lot_video_draft` (lot commercial video draft via lib/videoDraft.js; draft-only like `make_video_draft`; refuses when the lot has no group photo or fewer than 2 member photos; shows on /video-drafts with the channel dropdown)
+- `lot_video_draft` -> covers `/api/video-drafts` (lot-aware `kind: "lot-commercial"` draft via the same `createDraft` pipeline the POST route uses; draft-only like `make_video_draft`; refuses when the lot has no group photo or fewer than 2 member photos; shows on /video-drafts with the channel dropdown)
 - `weekly_mission` (read-only / advisory / navigation / confirm-card helper)
 - `promotion_capabilities` (read-only / advisory / navigation / confirm-card helper)
 - `start_book_draft` -> covers `/api/kdp/book-draft`

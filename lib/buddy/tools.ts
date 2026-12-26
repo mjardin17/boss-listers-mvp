@@ -1096,6 +1096,8 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   commercial_job_status: ["/api/commercials"],
   propose_commercial_job: ["/api/commercials"],
   lot_preview: ["/api/lots/preview"],
+  // Lot commercial drafts are built with lib/videoDraft.js — the same pipeline POST /api/video-drafts uses (draft-only).
+  lot_video_draft: ["/api/video-drafts"],
 };
 
 /** Returns a map of action route -> list of Buddy tool names covering it. */
