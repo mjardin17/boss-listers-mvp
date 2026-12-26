@@ -214,6 +214,7 @@ export type BuddyDeps = {
   listProducts: () => Promise<Product[]>;
   searchStockPhotosForSku?: (sku: string) => Promise<any>;
   keyStationAction?: (action: string, payload: Record<string, unknown>) => Promise<any>;
+  listNewEbayListings?: (tenantId?: string) => Promise<any[]>;
   listOrders: (sinceIso: string) => Promise<any[]>;
   listLoungeItems?: () => Promise<IntakeItem[]>;
   listGroupDrafts?: () => Promise<GroupDraft[]>;
@@ -638,6 +639,7 @@ export const BUDDY_TOOL_NAMES = [
   "inventory_search",
   "stock_photo_finder",
   "key_station",
+  "new_ebay_listings",
   "broken_listings",
   "sales_recent",
   "propose_store_request",
@@ -686,6 +688,7 @@ export const BUDDY_TOOL_ROUTES: Partial<Record<BuddyToolName, readonly string[]>
   propose_add_draft_photos: ["/api/intake", "/api/intake/bulk", "/api/uploads/image", "/api/stock"],
   stock_photo_finder: ["/api/stock/find-photo"],
   key_station: ["/api/buddy/key-station"],
+  new_ebay_listings: ["/api/inventory/new-ebay-listings"],
   draft_ebay_matches: ["/api/intake/matches"],
   propose_draft_edit: ["/api/stock", "/api/intake/matches"],
   variation_drafts_list: ["/api/intake/group-drafts", "/api/listings/variation-drafts"],
@@ -847,6 +850,7 @@ export const TOOL_HELP = `Tools (reply with JSON {"tool":"name","args":{...}} to
 - inventory_search {"query":"words from the title","limit":10} : find items; returns sku, title, price, quantity, status.
 - stock_photo_finder {"sku":"exact stock sku","action":"search|use","index":0} : find free stock photos for a NEW / New-with-tags stock item (Openverse + Wikimedia Commons commercial-use-allowed, plus existing catalog lookups), showing each candidate's source and licence in plain words. Used items get a plain warning instead — eBay needs real photos of used items. action:"use" with a candidate index prepares ONE Confirm card to make that photo photo 1 (Josh's own photos stay after it, never removed; source + licence saved with it). Nothing is ever applied automatically.
 - key_station {"action":"status|start|continue","site":"youtube","mode":"signin|signup|reconnect"} : the Key Station in Buddy's browser (live page at /key-station). status reads the plain step list and any Waiting-for-YOU reason. start opens the sign-in/sign-up/reconnect walk-through in the browser — Josh asking (here or in the Station) IS the permission, so no Confirm card. Buddy fills only shop/business/category/public-contact fields from saved settings; a password comes only from the vault; one-time codes, CAPTCHAs, payment, terms and consent always wait for Josh himself in the browser window. Never put a password, code, or token in this tool — it refuses them.
+- new_ebay_listings {"action":"status","sku":"optional exact sku"} : read-only list of eBay listings the scheduled stock sync picked up for the first time (photo, title, price, when first seen), each with its carry-over report: which other connected sites already got it, which are connected but were not carried (nothing copies a new eBay listing there automatically — Outbound sync or a Confirm card puts it there), which are not connected, and Amazon/Etsy/TikTok Shop as Not used. Never posts anything.
 - broken_listings {} : find active listings priced $0.01 or less, or with no photos. Propose saved-price updates only from verified sold-comps medians and open the actual eBay listing for photo repair; both require Josh to confirm first.
 - open_page {"page":"sourcing"} : show a button for the Sourcing Finder: rising items, source comparisons and the saved buy list. Nothing is purchased.
 - sales_recent {"days":7} : orders and money in the last N days.
@@ -3718,6 +3722,49 @@ export async function runTool(name: string, args: any, deps: BuddyDeps): Promise
           : "Read-only step list. Secrets never appear here: passwords stay in the vault, and codes/CAPTCHAs/payment/terms always wait for Josh in the browser window.",
       },
       links: out?.siteId ? [{ label: "Open Key Station", path: `/key-station?site=${encodeURIComponent(out.siteId)}&mode=${encodeURIComponent(out.mode || "signin")}` }] : links,
+    };
+  }
+  if (name === "new_ebay_listings") {
+    const links = [{ label: "Open Command — New from eBay", path: "/command" }];
+    const action = String(a.action || "status").trim().toLowerCase();
+    if (action !== "status") {
+      return { result: { error: 'Read-only tool: use action "status", optionally with an exact "sku" to focus one new listing.' }, links };
+    }
+    let rows: any[];
+    try {
+      if (deps.listNewEbayListings) {
+        rows = await deps.listNewEbayListings(deps.tenantId);
+      } else {
+        const { listNewEbayListings } = require("../newEbayListings");
+        rows = await listNewEbayListings(deps.tenantId, {});
+      }
+    } catch {
+      return { result: { error: "New-from-eBay list is not available right now. The scheduled stock sync keeps recording new eBay listings; check Command again shortly." }, links };
+    }
+    const wantedSku = String(a.sku || "").trim();
+    const shaped = (Array.isArray(rows) ? rows : [])
+      .filter((r: any) => !wantedSku || String(r.sku || "") === wantedSku)
+      .slice(0, 10)
+      .map((r: any) => ({
+        sku: r.sku || null,
+        title: r.title || null,
+        price: r.price != null ? Number(r.price) : null,
+        imageUrl: r.image_url || r.imageUrl || null,
+        firstSeenAt: r.first_seen_at || null,
+        videoDraftWaiting: Boolean(r.video_draft_id),
+        carryOver: r.carry_over?.summary || "Not checked yet — the next stock sync after this listing appeared writes the report.",
+        carryOverSites: Array.isArray(r.carry_over?.sites)
+          ? r.carry_over.sites.map((s: any) => ({ site: s.site, label: s.label, state: s.state, reason: s.reason }))
+          : [],
+      }));
+    return {
+      result: {
+        ok: true,
+        count: shaped.length,
+        newListings: shaped,
+        note: "Read-only. These are eBay listings the scheduled stock sync saw for the first time, recorded once each. Nothing here posts anywhere; to carry one to another connected site use Outbound sync or propose_outbound_stock_sync (Confirm card first).",
+      },
+      links,
     };
   }
   if (name === "sales_recent" || name === "morning_money") {

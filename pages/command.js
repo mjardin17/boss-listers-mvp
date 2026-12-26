@@ -37,6 +37,7 @@ const getDrafts = () => getJson("/api/intake").then((j) => (j.items || []).filte
 const getOrders = () => getJson("/api/orders?limit=5").then((j) => ({ total: j.total, orders: j.orders || [] }));
 const getMessages = () => getJson("/api/assistant/inbox").then((j) => j.unansweredByStore || {});
 const getStock = () => getJson("/api/stock").then((j) => ({ stages: j.stages || [], summary: j.summary || {} }));
+const getNewEbay = () => getJson("/api/inventory/new-ebay-listings").then((j) => j.newListings || []);
 async function getStorefronts() {
   const [status, fronts] = await Promise.allSettled([getJson("/api/channels/status"), getJson("/api/storefronts")]);
   if (status.status === "rejected" && fronts.status === "rejected") throw new Error("failed");
@@ -83,6 +84,7 @@ function CommandDashboard() {
   const orders = useSection(getOrders);
   const messages = useSection(getMessages);
   const stock = useSection(getStock);
+  const newEbay = useSection(getNewEbay);
 
   const unanswered = messages.data ? Object.values(messages.data).reduce((a, b) => a + (Number(b) || 0), 0) : null;
 
@@ -119,7 +121,23 @@ function CommandDashboard() {
             )))}
           </Section>
 
-          <Section n="3" title="Storefronts">
+          <Section n="3" title="New from eBay">
+            {show(newEbay, (list) => list.length === 0 ? <Muted>Nothing new from eBay yet. New eBay listings show up here automatically on the next stock sync.</Muted> : list.slice(0, 10).map((item) => (
+              <div key={item.id || item.sku} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "8px 0", borderTop: "1px solid #232c3a" }}>
+                {item.image_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={item.image_url} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8, border: "1px solid #232c3a" }} />
+                ) : null}
+                <div style={{ fontSize: 14 }}>
+                  <div>{item.title || "Untitled eBay listing"}{item.price != null ? ` · $${Number(item.price).toFixed(2)}` : ""}</div>
+                  {item.carry_over?.summary ? <div style={{ color: "#8e9db3", fontSize: 13, marginTop: 2 }}>{item.carry_over.summary}</div> : null}
+                  {item.video_draft_id ? <div style={{ marginTop: 2 }}><Link href="/video-drafts" style={{ color: "#f2b632" }}>Video draft waiting in Video drafts</Link></div> : null}
+                </div>
+              </div>
+            )))}
+          </Section>
+
+          <Section n="4" title="Storefronts">
             {show(fronts, (byKey) => (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
                 {SITES.map(([key, label]) => {
@@ -137,7 +155,7 @@ function CommandDashboard() {
             ))}
           </Section>
 
-          <Section n="4" title="New orders and buyer messages">
+          <Section n="5" title="New orders and buyer messages">
             {show(orders, ({ orders: list }) => list.length === 0 ? <Muted>No orders.</Muted> : list.map((o, i) => (
               <div key={o.id || i} style={{ padding: "6px 0", borderTop: "1px solid #232c3a", fontSize: 14 }}>
                 {o.title || o.item_title || o.order_id || "Order"} {o.marketplace ? `· ${o.marketplace}` : ""} {o.total ?? o.amount ? `· $${o.total ?? o.amount}` : ""}
@@ -148,7 +166,7 @@ function CommandDashboard() {
             ))}</div>
           </Section>
 
-          <Section n="5" title="Stock and sync">
+          <Section n="6" title="Stock and sync">
             {show(stock, ({ stages, summary }) => (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
                 {stages.map((s) => <span key={s.id} style={{ fontSize: 14 }}>{s.label}: <b>{summary[s.id]?.items ?? 0}</b></span>)}
@@ -157,7 +175,7 @@ function CommandDashboard() {
             ))}
           </Section>
 
-          <Section n="6" title="Every tool">
+          <Section n="7" title="Every tool">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8 }}>
               {TOOLS.map(([label, href]) => (
                 <Link key={href} href={href} style={{ textAlign: "center", padding: "12px 8px", background: "#1b2330", borderRadius: 10, color: "#eef2f7", textDecoration: "none" }}>{label}</Link>
