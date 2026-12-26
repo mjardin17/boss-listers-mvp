@@ -36,12 +36,17 @@ const MARKETPLACE_IDS = ["ebay", "etsy", "amazon", "tiktok-shop", "shopify", "wh
 const SOCIAL_LABELS = {
   "social-tiktok": "TikTok",
   "social-twitter": "X",
-  "social-youtube": "YouTube",
   "social-threads": "Threads",
   "social-linkedin": "LinkedIn",
   "social-instagram": "Instagram",
   "social-facebook": "Facebook",
 };
+
+// YouTube is rendered as its own channel list (one row per connected
+// channel) instead of a single social row: Josh can connect several
+// channels (Cards, Diecast, brand accounts ...), each with its own vault
+// slot, status, auto-refresh and remove button.
+const YOUTUBE_LABEL = "YouTube";
 
 const LABELS = {
   ebay: "eBay",
@@ -222,6 +227,11 @@ export default function ConnectedAccountsPage() {
   const [pinterestCanManage, setPinterestCanManage] = useState(false);
   const [pinterestIssue, setPinterestIssue] = useState(null);
   const [pinterestBoardIssue, setPinterestBoardIssue] = useState(null);
+  const [youtubeChannels, setYoutubeChannels] = useState([]);
+  const [youtubeLoading, setYoutubeLoading] = useState(false);
+  const [youtubeRemoving, setYoutubeRemoving] = useState(null);
+  const [youtubeSelectPending, setYoutubeSelectPending] = useState(false);
+  const [youtubePendingChannels, setYoutubePendingChannels] = useState([]);
   const [keySites, setKeySites] = useState({});
   const [keyFormOpen, setKeyFormOpen] = useState({});
   const [keyValues, setKeyValues] = useState(emptyKeyValues);
@@ -241,7 +251,83 @@ export default function ConnectedAccountsPage() {
     }
   }, []);
 
+  // Load this user's connected YouTube channels (one row per channel) with
+  // per-channel live status. Replaces the single social-youtube row.
+  const loadYouTubeChannels = useCallback(async () => {
+    setYoutubeLoading(true);
+    try {
+      const response = await authedFetch("/api/social/youtube/status?live=true");
+      const data = await response.json();
+      if (data.ok) setYoutubeChannels(Array.isArray(data.channels) ? data.channels : []);
+      else setYoutubeChannels([]);
+    } catch {
+      setYoutubeChannels([]);
+    } finally {
+      setYoutubeLoading(false);
+    }
+  }, []);
+
+  // List the pending YouTube channel selection (after OAuth with several
+  // channels) so Josh can pick exactly one to connect.
+  const loadYouTubePendingChannels = useCallback(async () => {
+    try {
+      const response = await authedFetch("/api/social/youtube/select-channel");
+      const data = await response.json();
+      if (data.ok) setYoutubePendingChannels(Array.isArray(data.channels) ? data.channels : []);
+      else setYoutubePendingChannels([]);
+    } catch {
+      setYoutubePendingChannels([]);
+    }
+  }, []);
+
+  const handleSelectYouTubeChannel = async (channelId) => {
+    setBusy((prev) => ({ ...prev, [channelId]: "connecting" }));
+    setError("");
+    try {
+      const response = await authedFetch("/api/social/youtube/select-channel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId }),
+      });
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.error || "Could not connect that channel.");
+      setNotice(`Connected YouTube channel "${data.channel?.channelTitle || channelId}".`);
+      setYoutubeSelectPending(false);
+      setYoutubePendingChannels([]);
+      await loadYouTubeChannels();
+    } catch (err) {
+      setError(err.message || "Could not connect that channel.");
+    } finally {
+      setBusy((prev) => ({ ...prev, [channelId]: null }));
+    }
+  };
+
+  const handleRemoveYouTubeChannel = async (channelId, channelTitle) => {
+    if (!window.confirm(`Remove the YouTube channel "${channelTitle || channelId}"? Videos posted to it will stop until you reconnect.`)) return;
+    setYoutubeRemoving(channelId);
+    setError("");
+    try {
+      const response = await authedFetch("/api/social/disconnect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform: "youtube", channelId }),
+      });
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.error || "Could not remove that channel.");
+      setNotice(`Removed YouTube channel "${channelTitle || channelId}".`);
+      await loadYouTubeChannels();
+    } catch (err) {
+      setError(err.message || "Could not remove that channel.");
+    } finally {
+      setYoutubeRemoving(null);
+    }
+  };
+
   const checkOne = useCallback(async (id, { retest = false } = {}) => {
+    if (id === "social-youtube") {
+      await loadYouTubeChannels();
+      return;
+    }
     if (["amazon", "etsy", "tiktok-shop"].includes(id)) {
       const label = LABELS[id];
       setRows((prev) => ({ ...prev, [id]: { label, status: "not_used", detail: `${label} is not used for this workspace.`, canConnect: false, canDisconnect: false } }));
@@ -406,10 +492,11 @@ export default function ConnectedAccountsPage() {
       checkOne("bonanza"),
       checkOne("pinterest"),
       loadProof(),
+      loadYouTubeChannels(),
     ]);
     await checkSocialAll();
     setLoading(false);
-  }, [checkOne, checkSocialAll, loadProof]);
+  }, [checkOne, checkSocialAll, loadProof, loadYouTubeChannels]);
 
   useEffect(() => {
     if (!requireSession(window.location.pathname + window.location.search)) return;
@@ -418,6 +505,9 @@ export default function ConnectedAccountsPage() {
     if (params.get("pinterest") === "connected") {
       setThanksSite("Pinterest");
       setNotice("Pinterest connected successfully. Pick your default board below if you have not chosen one yet.");
+    } else if (connectedParam === "social-youtube") {
+      setThanksSite(YOUTUBE_LABEL);
+      setNotice(`${YOUTUBE_LABEL} is connected. Pick which channel to use below if you have more than one.`);
     } else if (connectedParam) {
       setThanksSite(displayLabel(connectedParam));
       setNotice(`${displayLabel(connectedParam)} is connected and Boss Listers will keep it logged in automatically.`);
@@ -426,6 +516,10 @@ export default function ConnectedAccountsPage() {
     } else if (params.get("shopify") === "connected") {
       setThanksSite("Shopify");
     }
+    if (params.get("youtube_select") === "1") {
+      setYoutubeSelectPending(true);
+      loadYouTubePendingChannels();
+    }
     const pinterestError = params.get("pinterest_error");
     if (pinterestError) {
       const detail = PINTEREST_CALLBACK_MESSAGES[pinterestError] || PINTEREST_CALLBACK_MESSAGES.connection_failed;
@@ -433,7 +527,7 @@ export default function ConnectedAccountsPage() {
     }
     if (params.get("connect_error")) setError(`Could not finish connecting ${displayLabel(params.get("connect_error"))}. Tap Reconnect to try again.`);
     checkAll();
-  }, [checkAll]);
+  }, [checkAll, loadYouTubePendingChannels]);
 
   async function handleConnect(id) {
     if (id.startsWith("social-")) {
@@ -930,6 +1024,80 @@ export default function ConnectedAccountsPage() {
           );
         })}
       </div>
+
+      {/* YouTube: one panel per connected channel, each its own vault slot. */}
+      <section style={{ marginTop: 24 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>{YOUTUBE_LABEL} channels</h2>
+          {youtubeSelectPending ? (
+            <button type="button" onClick={() => setYoutubeSelectPending(false)} style={{ fontSize: 12, marginRight: 8 }}>Cancel</button>
+          ) : null}
+          <button type="button" disabled={youtubeLoading} onClick={() => handleConnect("social-youtube")}>
+            {youtubeSelectPending ? "" : (youtubeLoading ? "Signing in…" : "Add another YouTube channel")}
+          </button>
+        </div>
+        <p style={{ fontSize: 13, color: "#6b7280", marginBottom: 12 }}>
+          Each connected channel is its own vault slot with its own refresh token, name, thumbnail and subscriber count. Cards go to the Cards channel, diecast to the Diecast channel — the channel-to-item mapping is editable when you post or build a video.
+        </p>
+
+        {youtubeSelectPending && (
+          <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 12, marginBottom: 12, background: "#f9fafb" }}>
+            <p style={{ fontSize: 13, margin: "0 0 10px", fontWeight: 600 }}>Pick the YouTube channel to connect</p>
+            {youtubePendingChannels.length === 0 ? (
+              <p style={{ fontSize: 12, color: "#6b7280", margin: 0 }}>No channel was returned by Google. Sign in to a YouTube channel, then try again.</p>
+            ) : (
+              youtubePendingChannels.map((ch) => (
+                <div key={ch.channelId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 0", borderBottom: "1px solid #e5e7eb" }}>
+                  {ch.channelThumbnailUrl && <img src={ch.channelThumbnailUrl} alt="" style={{ width: 32, height: 32, borderRadius: 50 }} />}
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 600 }}>{ch.channelTitle}</div>
+                    <div style={{ fontSize: 11, color: "#6b7280" }}>{ch.channelSubscriberCount != null ? `${ch.channelSubscriberCount} subscribers` : "subscriber count n/a"}</div>
+                  </div>
+                  <button type="button" disabled={Boolean(youtubeRemoving === ch.channelId)} onClick={() => handleSelectYouTubeChannel(ch.channelId)}>
+                    {youtubeRemoving === ch.channelId ? "Connecting…" : "Connect this channel"}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {!youtubeSelectPending && youtubeChannels.length === 0 && !youtubeLoading && (
+          <p style={{ fontSize: 13, color: "#6b7280", margin: 0 }}>No YouTube channels connected yet. Tap "Add another YouTube channel" to sign in to Google and pick a channel (brand accounts included).</p>
+        )}
+
+        {!youtubeSelectPending && youtubeChannels.length > 0 && (
+          <div style={{ display: "grid", gap: 10 }}>
+            {youtubeChannels.map((ch) => {
+              const busy = youtubeRemoving === ch.channelId;
+              const statusColor = ch.status === "connected" ? "#16a34a" : ch.status === "expired" ? "#dc2626" : "#b45309";
+              return (
+                <div key={ch.channelId} className="panel" style={{ padding: 12, display: "grid", gridTemplateColumns: "40px 1fr auto auto 70px", gap: 10, alignItems: "center", border: "1px solid #e5e7eb", borderRadius: 10 }}>
+                  {ch.channelThumbnailUrl && <img src={ch.channelThumbnailUrl} alt="" style={{ width: 40, height: 40, borderRadius: 50 }} />}
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>{ch.channelTitle || "Untitled channel"}</div>
+                    <div style={{ fontSize: 11, color: "#6b7280" }}>{ch.channelSubscriberCount != null ? `${Number(ch.channelSubscriberCount).toLocaleString()} subscribers` : ""}</div>
+                  </div>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: statusColor, textTransform: "uppercase" }}>{ch.status}</span>
+                  <div style={{ fontSize: 11, color: "#6b7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 260 }}>
+                    {ch.lastUploadAt ? `Last upload: ${new Date(ch.lastUploadAt).toLocaleDateString()}` : "Last upload: none recorded yet"}
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button type="button" disabled={busy || youtubeLoading} onClick={() => loadYouTubeChannels()} style={{ fontSize: 11, padding: "2px 8px" }}>{busy ? "Removing…" : "Re-check"}</button>
+                    <button type="button" disabled={busy || youtubeLoading} onClick={() => handleRemoveYouTubeChannel(ch.channelId, ch.channelTitle)} style={{ fontSize: 11, padding: "2px 8px", color: "#dc2626" }}>{busy ? "Removing…" : "Remove"}</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {!youtubeSelectPending && (
+          <button type="button" disabled={youtubeLoading} onClick={() => handleConnect("social-youtube")} style={{ marginTop: 10 }}>
+            {youtubeLoading ? "Signing in…" : "Add another YouTube channel"}
+          </button>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,8 +1,8 @@
-// POST /api/social/disconnect   body: { platform }
-// Removes THIS user's stored OAuth credentials for one social platform via
-// lib/supabaseCredentials.deleteSocialMediaCredentials(). Mirrors the
-// marketplace disconnect routes' shape (pages/api/channels/*/disconnect.js)
-// but keyed by user_id, matching how social credentials are stored.
+// POST /api/social/disconnect   body: { platform, channelId? }
+// Removes THIS user's stored OAuth credentials for one social platform.
+// For YouTube, an optional channelId removes just that channel's vault slot
+// (each connected YouTube channel is its own row keyed by channel_id).
+// Mirrors the marketplace disconnect routes' shape but keyed by user_id.
 
 const socialMediaAuth = require('../../../lib/socialMediaAuth');
 const supabaseAuth = require('../../../lib/supabaseAuth');
@@ -20,7 +20,7 @@ export default async function handler(req, res) {
     return res.status(401).json({ ok: false, error: 'Authentication required' });
   }
 
-  const { platform } = req.body || {};
+  const { platform, channelId } = req.body || {};
   const normalizedPlatform = String(platform || '').toLowerCase();
   if (!normalizedPlatform || !socialMediaAuth.OAUTH_CONFIGS[normalizedPlatform]) {
     return res.status(400).json({ ok: false, error: `Unknown platform: ${platform}` });
@@ -38,8 +38,10 @@ export default async function handler(req, res) {
     if (!user || !user.id) {
       return res.status(401).json({ ok: false, error: 'Invalid session' });
     }
-    await supabaseCredentials.deleteSocialMediaCredentials(env, user.id, normalizedPlatform);
-    return res.status(200).json({ ok: true, platform: normalizedPlatform });
+    await supabaseCredentials.deleteSocialMediaCredentials(env, user.id, normalizedPlatform, {
+      channelId: channelId || null,
+    });
+    return res.status(200).json({ ok: true, platform: normalizedPlatform, channelId: channelId || null });
   } catch (err) {
     console.error('[api/social/disconnect]', err.message);
     return res.status(502).json({ ok: false, error: err.message });
